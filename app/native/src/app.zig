@@ -128,6 +128,7 @@ pub const Msg = union(enum) {
     fleet_filter_edit: canvas.TextInputEvent,
     toggle_group: u8,
     show_section: []const u8,
+    toggle_pane_menu,
     show_overview,
     show_servers,
     show_activity,
@@ -152,7 +153,7 @@ pub const Msg = union(enum) {
     refresh_profiles,
     drain: native_sdk.EffectTimer,
 
-    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section" };
+    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile" };
 };
 
 pub const Model = struct {
@@ -171,6 +172,7 @@ pub const Model = struct {
     settings_open: bool = false,
     sidebar_collapsed: bool = false,
     views_menu_open: bool = false,
+    pane_menu_open: bool = false,
     dark: bool = true,
     connected: bool = false,
     status_line: []const u8 = "Ready",
@@ -214,7 +216,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "dark" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "dark" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -404,6 +406,10 @@ pub const Model = struct {
 
     pub fn views_menu_shown(model: *const Model) bool {
         return model.views_menu_open;
+    }
+
+    pub fn pane_menu_shown(model: *const Model) bool {
+        return model.pane_menu_open;
     }
 
     pub fn sidebar_expanded(model: *const Model) bool {
@@ -774,6 +780,7 @@ fn openTab(model: *Model, id: []const u8, view: Route) void {
     }
     model.route = view;
     model.views_menu_open = false;
+    model.pane_menu_open = false;
     for (0..model.tabs_len) |index| {
         if (!std.mem.eql(u8, model.tabs[index].server_id, id)) continue;
         model.tabs[index].view = view;
@@ -800,6 +807,7 @@ fn activateTab(model: *Model, index: usize) void {
     model.route = model.tabs[index].view;
     model.active_tab = index;
     model.views_menu_open = false;
+    model.pane_menu_open = false;
     refreshShell(model);
 }
 
@@ -835,6 +843,7 @@ fn setView(model: *Model, view: Route) void {
     model.tabs[model.active_tab].view = view;
     model.route = view;
     model.views_menu_open = false;
+    model.pane_menu_open = false;
     if (view == .monitor and model.connected) requestMonitor(model);
     refreshShell(model);
 }
@@ -2035,6 +2044,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             setView(model, view);
         },
         .toggle_views_menu => model.views_menu_open = !model.views_menu_open,
+        .toggle_pane_menu => model.pane_menu_open = !model.pane_menu_open,
         .refresh_profiles => {
             reloadProfiles(model);
             model.status_line = "Fleet refreshed";

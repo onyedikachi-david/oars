@@ -210,6 +210,15 @@
           <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
           <button size="icon" variant="ghost" icon="panel-right" label="Focus pane" />
           <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings" />
+          <stack>
+            <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu" />
+            <if test="{pane_menu_shown}">
+              <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu">
+                <menu-item on-press="open_edit_profile">Edit profile</menu-item>
+                <menu-item on-press="close_tab:{active_tab_index}">Close pane</menu-item>
+              </dropdown-menu>
+            </if>
+          </stack>
           <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_tab:{active_tab_index}" />
         </row>
         <row gap="4" padding="8" cross="center">
@@ -235,8 +244,16 @@
         </row>
         <separator />
         <if test="{is_terminal}">
-          <column grow="1" padding="10">
-            <terminal pty="{terminal_key}" height="500" label="Terminal" />
+          <column grow="1" padding="10" gap="0">
+            <column grow="1" background="surface" radius="lg" gap="0">
+              <row padding="8" gap="8" cross="center">
+                <icon name="terminal" width="15" height="15" foreground="accent" />
+                <text grow="1">Terminal</text>
+                <text foreground="text_muted">{status_text}</text>
+              </row>
+              <separator />
+              <terminal pty="{terminal_key}" height="470" label="Terminal" />
+            </column>
           </column>
         </if>
         <else>
