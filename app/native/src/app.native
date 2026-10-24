@@ -184,18 +184,13 @@
       <row gap="6" padding="12" cross="center">
         <for each="tabs_view" key="index" as="t">
           <row gap="2" cross="center" background="surface" radius="md" padding="1">
-            <if test="{t.ready}"><text foreground="success">●</text></if>
-            <else>
-              <if test="{t.attention}"><text foreground="warning">●</text></if>
-              <else><text foreground="text_muted">●</text></else>
-            </else>
-            <button size="sm" variant="ghost" selected="{t.active}" on-press="activate_tab:{t.index}">{t.name}</button>
+            <list-item selected="{t.active}" icon="circle-dot" height="28" on-press="activate_tab:{t.index}">{t.name}</list-item>
             <button size="icon" variant="ghost" icon="x" label="Close tab" on-press="close_tab:{t.index}" />
           </row>
         </for>
         <spacer grow="1" />
         <text foreground="text_muted">{tab_count} open</text>
-        <button size="icon" variant="ghost" icon="panel-left" label="Workspace layout" />
+        <button size="icon" variant="ghost" icon="panel-left" label="Workspace layout" on-press="shell_notice" />
       </row>
       <separator />
     </if>
@@ -212,7 +207,7 @@
           <text foreground="text_muted">{status_text}</text>
           <button size="sm" variant="primary" on-press="connect_ssh">Connect</button>
           <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
-          <button size="icon" variant="ghost" icon="panel-right" label="Focus pane" />
+          <button size="icon" variant="ghost" icon="panel-right" label="Focus pane" on-press="shell_notice" />
           <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings" />
           <stack>
             <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu" />
@@ -325,7 +320,8 @@
     </if>
     <else>
       <scroll grow="1">
-        <column padding="42" gap="22" max-width="1480">
+        <row grow="1" main="center">
+        <column grow="1" padding="42" gap="22" max-width="1480">
           <row gap="24" cross="end">
             <column grow="1" gap="6">
               <text foreground="accent">{section_eyebrow}</text>
@@ -461,6 +457,7 @@
             </else>
           </else>
         </column>
+        </row>
       </scroll>
     </else>
     <if test="{palette_shown}">
@@ -575,17 +572,20 @@
     <dialog text="Server profile" on-dismiss="close_editor">
       <column width="560" gap="10" padding="16">
         <spacer height="24" />
+        <text foreground="text_muted">CONNECTION</text>
         <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
         <input text="{editor_host_text}" placeholder="Host" label="Host" on-input="editor_host_edit" />
         <row gap="8">
           <input text="{editor_user_text}" placeholder="User" label="User" on-input="editor_user_edit" grow="1" />
           <input text="{editor_port_text}" placeholder="Port" label="Port" width="96" on-input="editor_port_edit" />
         </row>
+        <text foreground="text_muted">AUTHENTICATION</text>
         <row gap="4">
           <button selected="{editor_is_password}" on-press="editor_auth_password">Password</button>
           <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
           <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
         </row>
+        <text foreground="text_muted">GROUP AND TAGS</text>
         <row gap="8">
           <input text="{editor_group_text}" placeholder="production or production/api" label="Group" on-input="editor_group_edit" grow="1" />
           <input text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />

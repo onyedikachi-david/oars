@@ -134,6 +134,7 @@ pub const Msg = union(enum) {
     theme_light,
     theme_dark,
     toggle_theme,
+    shell_notice,
     toggle_sidebar,
     fleet_filter_edit: canvas.TextInputEvent,
     toggle_group: u8,
@@ -237,7 +238,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history", "core_note" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -2136,6 +2137,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .toggle_theme => model.dark = !model.dark,
         .theme_light => model.dark = false,
         .theme_dark => model.dark = true,
+        .shell_notice => showToast(model, "Multi-pane layout arrives with multi-session support"),
         .toggle_sidebar => model.sidebar_collapsed = !model.sidebar_collapsed,
         .fleet_filter_edit => |edit| {
             model.fleet_filter.apply(edit);

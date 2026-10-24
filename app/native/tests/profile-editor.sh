@@ -22,6 +22,11 @@ rm -rf "$AUTOMATION"
 APP_PID=$!
 cleanup() {
     kill "$APP_PID" >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+        kill -0 "$APP_PID" >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    kill -9 "$APP_PID" >/dev/null 2>&1 || true
     wait "$APP_PID" 2>/dev/null || true
     rm -rf "$DATA_DIR"
 }
