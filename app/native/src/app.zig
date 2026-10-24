@@ -189,6 +189,9 @@ pub const Model = struct {
     pane_menu_open: bool = false,
     palette_open: bool = false,
     palette_query: canvas.TextBuffer(64) = .{},
+    toast_buf: [256]u8 = undefined,
+    toast_len: usize = 0,
+    toast_ticks: u32 = 0,
     dark: bool = true,
     connected: bool = false,
     status_line: []const u8 = "Ready",
@@ -234,7 +237,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark", "is_settings", "is_agent" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -456,6 +459,14 @@ pub const Model = struct {
 
     pub fn palette_query_text(model: *const Model) []const u8 {
         return model.palette_query.text();
+    }
+
+    pub fn toast_visible(model: *const Model) bool {
+        return model.toast_len > 0;
+    }
+
+    pub fn toast_text(model: *const Model) []const u8 {
+        return model.toast_buf[0..model.toast_len];
     }
 
     pub fn sidebar_expanded(model: *const Model) bool {
@@ -754,7 +765,7 @@ fn rebuildFleetRows(model: *Model) void {
             const right = groups[j].name;
             const left_ungrouped = std.mem.eql(u8, left, "Ungrouped");
             const right_ungrouped = std.mem.eql(u8, right, "Ungrouped");
-            const swap = if (left_ungrouped != right_ungrouped) right_ungrouped else std.mem.order(u8, left, right) == .gt;
+            const swap = if (left_ungrouped != right_ungrouped) left_ungrouped else std.mem.order(u8, left, right) == .gt;
             if (!swap) break;
             std.mem.swap(GroupBuild, &groups[j - 1], &groups[j]);
             j -= 1;
@@ -1689,6 +1700,14 @@ fn forgetPassword(model: *Model, fx: *Effects) void {
     model.status_line = "Removing credential...";
 }
 
+fn showToast(model: *Model, message: []const u8) void {
+    if (message.len == 0) return;
+    const length = @min(message.len, model.toast_buf.len);
+    @memcpy(model.toast_buf[0..length], message[0..length]);
+    model.toast_len = length;
+    model.toast_ticks = 0;
+}
+
 fn requestMonitor(model: *Model) void {
     if (model.monitor_pending) return;
     const connection = active_connection orelse {
@@ -1878,6 +1897,7 @@ fn saveProfile(model: *Model) void {
     }
     resetEditor(model);
     model.status_line = "Profile saved";
+    showToast(model, "Profile saved");
 }
 
 fn deleteProfile(model: *Model, confirm: bool) void {
@@ -1895,6 +1915,7 @@ fn deleteProfile(model: *Model, confirm: bool) void {
     reloadProfiles(model);
     resetEditor(model);
     model.status_line = "Profile deleted";
+    showToast(model, "Profile deleted");
 }
 
 fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsResult) void {
@@ -1941,8 +1962,10 @@ fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsRes
         if (result.operation == .set) {
             model.password_buffer.clear();
             model.status_line = "Credential saved";
+            showToast(model, "Credential saved");
         } else {
             model.status_line = "Credential removed";
+            showToast(model, "Credential removed");
         }
         return;
     }
@@ -2029,6 +2052,10 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         },
         .drain => |timer| {
             if (timer.outcome != .fired) return;
+            if (model.toast_len > 0) {
+                model.toast_ticks +%= 1;
+                if (model.toast_ticks > 150) model.toast_len = 0;
+            }
             const connection = active_connection orelse return;
 
             if (connection.trustPending() and !model.trust_visible) {
@@ -2069,6 +2096,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             if (connection.connected.load(.acquire) and !model.connected) {
                 model.connected = true;
                 model.status_line = "Connected";
+                showToast(model, "Connected");
                 refreshShell(model);
             }
 
@@ -2160,6 +2188,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .refresh_profiles => {
             reloadProfiles(model);
             model.status_line = "Fleet refreshed";
+            showToast(model, "Fleet refreshed");
         },
     }
 }

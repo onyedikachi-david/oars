@@ -1,3 +1,4 @@
+<stack grow="1">
 <row grow="1" background="background">
   <column width="{sidebar_width}" background="surface_subtle">
     <row height="76" padding="16" gap="10" cross="center">
@@ -330,7 +331,6 @@
               <text foreground="accent">{section_eyebrow}</text>
               <text size="heading">{section_title}</text>
               <text foreground="text_muted">{section_description}</text>
-              <text foreground="accent">{status_line}</text>
             </column>
             <button variant="primary" icon="plus" on-press="open_add_profile">Add server</button>
           </row>
@@ -638,3 +638,12 @@
     </dialog>
   </if>
 </row>
+  <if test="{toast_visible}">
+    <column grow="1" main="end" cross="end" padding="20">
+      <row background="surface" radius="md" padding="10" gap="8">
+        <icon name="check-circle" width="15" height="15" foreground="accent" />
+        <text>{toast_text}</text>
+      </row>
+    </column>
+  </if>
+</stack>
