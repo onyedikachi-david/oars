@@ -35,6 +35,10 @@ MINIO_NAME="oars-dev-minio"
 MINIO_IMAGE="cgr.dev/chainguard/minio:latest"
 PORT="${OARS_DEV_SSHD_PORT:-2222}"
 MINIO_PORT="${OARS_DEV_MINIO_PORT:-9000}"
+# Loopback by default: the dev host must not be reachable from the network
+# unless a device test explicitly asks for it.
+SSHD_BIND="${OARS_DEV_SSHD_BIND:-127.0.0.1}"
+SSHD_HOST="${OARS_DEV_SSHD_HOST:-127.0.0.1}"
 ENV_FILE="$SCRIPT_DIR/.dev-sshd.env"
 KEY_FILE="$SCRIPT_DIR/.dev-sshd-key"
 
@@ -42,7 +46,7 @@ up() {
     docker network create "$NETWORK" >/dev/null 2>&1 || true
     docker build -q -t "$IMAGE" "$SCRIPT_DIR/dev-sshd" >/dev/null
     docker rm -f "$NAME" >/dev/null 2>&1 || true
-    docker run -d --name "$NAME" --network "$NETWORK" -p "127.0.0.1:$PORT:22" "$IMAGE" >/dev/null
+    docker run -d --name "$NAME" --network "$NETWORK" -p "$SSHD_BIND:$PORT:22" "$IMAGE" >/dev/null
 
     docker rm -f "$MINIO_NAME" >/dev/null 2>&1 || true
     docker run -d --name "$MINIO_NAME" --network "$NETWORK" -p "127.0.0.1:$MINIO_PORT:9000" \
@@ -53,7 +57,7 @@ up() {
     # probe is the honest readiness check: the process may be up while
     # the listener is still starting.
     deadline=$((SECONDS + 30))
-    until (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null; do
+    until (exec 3<>/dev/tcp/${SSHD_HOST}/$PORT) 2>/dev/null; do
         if ((SECONDS >= deadline)); then
             echo "error: sshd did not accept connections in the container" >&2
             docker logs "$NAME" >&2 || true
@@ -80,7 +84,7 @@ up() {
     chmod 600 "$KEY_FILE"
 
     {
-        echo "OARS_TEST_SSH_HOST=127.0.0.1"
+        echo "OARS_TEST_SSH_HOST=$SSHD_HOST"
         echo "OARS_TEST_SSH_PORT=$PORT"
         echo "OARS_TEST_SSH_USER=root"
         echo "OARS_TEST_SSH_PASSWORD=oars-test-password"
@@ -91,7 +95,7 @@ up() {
         echo "OARS_TEST_MINIO_SECRET=minioadmin"
     } > "$ENV_FILE"
 
-    echo "dev sshd up: 127.0.0.1:$PORT (root / oars-test-password; key $KEY_FILE)"
+    echo "dev sshd up: $SSHD_BIND:$PORT (host $SSHD_HOST; root / oars-test-password; key $KEY_FILE)"
     echo "dev minio up: 127.0.0.1:$MINIO_PORT (minioadmin / minioadmin; endpoint http://oars-dev-minio:9000)"
     echo "connection env: $ENV_FILE"
 }
