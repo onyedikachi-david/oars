@@ -552,6 +552,10 @@
           <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
           <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
         </row>
+        <row gap="8">
+          <input text="{editor_group_text}" placeholder="production or production/api" label="Group" on-input="editor_group_edit" grow="1" />
+          <input text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />
+        </row>
         <if test="{editor_is_key}">
           <column gap="6">
             <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />

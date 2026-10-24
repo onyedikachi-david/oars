@@ -103,6 +103,8 @@ pub const Msg = union(enum) {
     editor_user_edit: canvas.TextInputEvent,
     editor_port_edit: canvas.TextInputEvent,
     editor_key_edit: canvas.TextInputEvent,
+    editor_group_edit: canvas.TextInputEvent,
+    editor_tags_edit: canvas.TextInputEvent,
     editor_auth_password,
     editor_auth_key,
     editor_auth_agent,
@@ -156,7 +158,7 @@ pub const Msg = union(enum) {
     refresh_profiles,
     drain: native_sdk.EffectTimer,
 
-    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile", "ping_core", "feed_demo" };
+    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile", "ping_core", "feed_demo", "select_server" };
 };
 
 pub const Model = struct {
@@ -197,6 +199,8 @@ pub const Model = struct {
     editor_user_buffer: canvas.TextBuffer(64) = .{},
     editor_port_buffer: canvas.TextBuffer(8) = .{},
     editor_key_buffer: canvas.TextBuffer(256) = .{},
+    editor_group_buffer: canvas.TextBuffer(96) = .{},
+    editor_tags_buffer: canvas.TextBuffer(192) = .{},
     editor_error_buf: [256]u8 = undefined,
     editor_error_len: usize = 0,
     monitor_snapshot: monitor.Snapshot = .{},
@@ -221,7 +225,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark", "is_settings" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -523,6 +527,14 @@ pub const Model = struct {
 
     pub fn editor_key_text(model: *const Model) []const u8 {
         return model.editor_key_buffer.text();
+    }
+
+    pub fn editor_group_text(model: *const Model) []const u8 {
+        return model.editor_group_buffer.text();
+    }
+
+    pub fn editor_tags_text(model: *const Model) []const u8 {
+        return model.editor_tags_buffer.text();
     }
 
     pub fn editor_is_password(model: *const Model) bool {
@@ -1687,6 +1699,8 @@ fn resetEditor(model: *Model) void {
     model.editor_user_buffer.clear();
     model.editor_port_buffer.clear();
     model.editor_key_buffer.clear();
+    model.editor_group_buffer.clear();
+    model.editor_tags_buffer.clear();
     model.editor_error_len = 0;
 }
 
@@ -1716,6 +1730,12 @@ fn openEditProfile(model: *Model) void {
     var port_buffer: [8]u8 = undefined;
     model.editor_port_buffer.set(std.fmt.bufPrint(&port_buffer, "{d}", .{profile.port}) catch "22");
     model.editor_key_buffer.set(profile.key_path);
+    model.editor_group_buffer.set(profile.group);
+    model.editor_tags_buffer.clear();
+    for (profile.tags, 0..) |tag, index| {
+        if (index > 0) model.editor_tags_buffer.apply(.{ .insert_text = ", " });
+        model.editor_tags_buffer.apply(.{ .insert_text = tag });
+    }
     model.editor_auth = profile.auth_method;
     model.editor_key_has_passphrase = profile.key_has_passphrase;
     model.editor_open = true;
@@ -1766,6 +1786,23 @@ fn saveProfile(model: *Model) void {
         existing = found;
     }
 
+    const group = servers.validateGroup(model.editor_group_buffer.text()) catch {
+        setEditorError(model, "Group must be one or two names, like production or production/api");
+        return;
+    };
+    var raw_tags: std.ArrayList([]const u8) = .empty;
+    var tag_iter = std.mem.splitScalar(u8, model.editor_tags_buffer.text(), ',');
+    while (tag_iter.next()) |tag| {
+        raw_tags.append(profile_arena.allocator(), std.mem.trim(u8, tag, " \t")) catch {
+            setEditorError(model, "Cannot store the tags");
+            return;
+        };
+    }
+    const tag_slice = servers.normalizeTags(profile_arena.allocator(), raw_tags.items) catch {
+        setEditorError(model, "Tags cannot contain control characters");
+        return;
+    };
+
     const now_ns = std.Io.Timestamp.now(app_io, .real).nanoseconds;
     const now_s: i64 = @intCast(@divTrunc(now_ns, std.time.ns_per_s));
     const id = if (editing) original else servers.makeId(profile_arena.allocator(), now_ns) catch {
@@ -1784,8 +1821,8 @@ fn saveProfile(model: *Model) void {
         .key_has_passphrase = model.editor_auth == .key and model.editor_key_has_passphrase,
         .host_fingerprint = if (existing) |value| value.host_fingerprint else null,
         .history_shell = if (existing) |value| value.history_shell else .off,
-        .group = if (existing) |value| value.group else "",
-        .tags = if (existing) |value| value.tags else &.{},
+        .group = group,
+        .tags = tag_slice,
         .via_server_id = if (existing) |value| value.via_server_id else null,
         .created_at = if (existing) |value| value.created_at else now_s,
         .updated_at = now_s,
@@ -1924,6 +1961,8 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .editor_user_edit => |edit| model.editor_user_buffer.apply(edit),
         .editor_port_edit => |edit| model.editor_port_buffer.apply(edit),
         .editor_key_edit => |edit| model.editor_key_buffer.apply(edit),
+        .editor_group_edit => |edit| model.editor_group_buffer.apply(edit),
+        .editor_tags_edit => |edit| model.editor_tags_buffer.apply(edit),
         .editor_auth_password => {
             model.editor_auth = .password;
             model.editor_key_has_passphrase = false;
