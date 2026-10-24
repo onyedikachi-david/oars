@@ -124,6 +124,7 @@ fn buildVendoredLibraries(b: *std.Build, target: std.Build.ResolvedTarget) struc
 fn linkSshStack(b: *std.Build, app_mod: *std.Build.Module, vendored: anytype) void {
     app_mod.linkLibrary(vendored.ssh2);
     app_mod.linkLibrary(vendored.mbedtls);
+    app_mod.addIncludePath(b.path("src/c"));
     app_mod.addIncludePath(b.path("third_party/libssh2/include"));
     app_mod.addIncludePath(b.path("third_party/mbedtls/include"));
 }

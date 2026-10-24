@@ -289,9 +289,11 @@ pub const Store = struct {
         std.json.Stringify.value(servers, .{ .whitespace = .indent_2 }, &writer) catch return error.SerializeFailed;
         var file = try cwd.createFile(io, self.path, .{});
         defer file.close(io);
-        if (file.stat(io)) |stat| {
-            if (stat.permissions.toMode() & 0o077 != 0) file.setPermissions(io, .fromMode(0o600)) catch {};
-        } else |_| {}
+        if (builtin.os.tag != .windows) {
+            if (file.stat(io)) |stat| {
+                if (stat.permissions.toMode() & 0o077 != 0) file.setPermissions(io, .fromMode(0o600)) catch {};
+            } else |_| {}
+        }
         try file.writeStreamingAll(io, writer.buffered());
         try file.sync(io);
     }
@@ -300,6 +302,7 @@ pub const Store = struct {
     /// next write. The explicit warning is the frontend's job; the backend
     /// never leaves the file group/other-accessible after a mutation.
     fn tightenPermissions(self: *Store, io: std.Io) void {
+        if (builtin.os.tag == .windows) return;
         const cwd = std.Io.Dir.cwd();
         var file = cwd.openFile(io, self.path, .{ .mode = .read_write }) catch return;
         defer file.close(io);
