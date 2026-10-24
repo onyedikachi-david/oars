@@ -52,6 +52,21 @@ fn expectByText(widget: canvas.Widget, kind: canvas.WidgetKind, text: []const u8
     };
 }
 
+fn findByLabel(widget: canvas.Widget, kind: canvas.WidgetKind, label: []const u8) ?canvas.Widget {
+    if (widget.kind == kind and std.mem.eql(u8, widget.semantics.label, label)) return widget;
+    for (widget.children) |child| {
+        if (findByLabel(child, kind, label)) |found| return found;
+    }
+    return null;
+}
+
+fn expectByLabel(widget: canvas.Widget, kind: canvas.WidgetKind, label: []const u8) !canvas.Widget {
+    return findByLabel(widget, kind, label) orelse {
+        std.debug.print("no {t} with label \"{s}\" in the view\n", .{ kind, label });
+        return error.WidgetNotFound;
+    };
+}
+
 test "selecting a server updates the model and the view" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -63,8 +78,9 @@ test "selecting a server updates the model and the view" {
     var fx = Effects.init(testing.allocator);
     defer fx.deinit();
     fx.executor = .fake;
+    main.update(&model, .{ .open_server = "1" }, &fx);
     var tree = try buildTree(arena, &model);
-    const staging = try expectByText(tree.root, .list_item, "staging-db");
+    const staging = try expectByLabel(tree.root, .list_item, "staging-db");
 
     main.update(&model, tree.msgForPointer(staging.id, .up).?, &fx);
     try testing.expectEqualStrings("2", model.selected);
@@ -96,22 +112,29 @@ test "the shell builds and lays out through the native engine" {
     var model = main.initialModel();
     model.servers = &sample_servers;
     model.selected = "1";
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+    main.update(&model, .{ .open_server = "1" }, &fx);
     const tree = try buildTree(arena, &model);
 
     _ = try expectByText(tree.root, .text, "Oars");
     _ = try expectByText(tree.root, .text, "Fleet");
-    _ = try expectByText(tree.root, .list_item, "prod-web-1");
+    _ = try expectByLabel(tree.root, .list_item, "prod-web-1");
 
-    var nodes: [256]canvas.WidgetLayoutNode = undefined;
+    var nodes: [8192]canvas.WidgetLayoutNode = undefined;
     const layout = try canvas.layoutWidgetTree(tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), &nodes);
     try testing.expect(layout.nodes.len > 0);
 }
 
 test "routing switches through typed messages" {
     var model = main.initialModel();
+    model.servers = &sample_servers;
+    model.selected = "1";
     var fx = Effects.init(testing.allocator);
     defer fx.deinit();
     fx.executor = .fake;
+    main.update(&model, .{ .open_server = "1" }, &fx);
     try testing.expect(model.is_terminal());
 
     main.update(&model, .show_files, &fx);

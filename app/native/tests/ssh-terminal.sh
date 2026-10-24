@@ -95,11 +95,18 @@ done
 }
 
 "$NATIVE" automate snapshot >/dev/null
+PROFILE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="dev-password".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$PROFILE_ID" ]; then
+    echo "could not find the password profile" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$PROFILE_ID" >/dev/null
+"$NATIVE" automate snapshot >/dev/null
 
 CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 
@@ -141,6 +148,11 @@ save_credential() {
     fi
     "$NATIVE" automate widget-click main-canvas "$save_id" >/dev/null
     "$NATIVE" automate assert "Credential saved" >/dev/null
+    "$NATIVE" automate snapshot >/dev/null
+    CLOSE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Close".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    if [ -n "$CLOSE_ID" ]; then
+        "$NATIVE" automate widget-click main-canvas "$CLOSE_ID" >/dev/null
+    fi
     "$NATIVE" automate widget-click main-canvas "$TERMINAL_TAB_ID" >/dev/null
     sleep 0.2
     "$NATIVE" automate snapshot >/dev/null

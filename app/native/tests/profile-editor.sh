@@ -52,7 +52,7 @@ type_text() {
 }
 
 "$NATIVE" automate snapshot >/dev/null
-ADD_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Add".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+ADD_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Add server".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 if [ -z "$ADD_ID" ]; then
     echo "could not find the Add button" >&2
     exit 1
@@ -81,12 +81,8 @@ grep -q 'role=listitem name="test-profile"' "$AUTOMATION/snapshot.txt" || {
 PROFILE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="test-profile".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$PROFILE_ID" >/dev/null
 "$NATIVE" automate snapshot >/dev/null
-EDIT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Edit".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-[ -n "$EDIT_ID" ] || {
-    echo "could not find the Edit button" >&2
-    exit 1
-}
-"$NATIVE" automate widget-click main-canvas "$EDIT_ID" >/dev/null
+"$NATIVE" automate widget-context-press main-canvas "$PROFILE_ID" >/dev/null
+"$NATIVE" automate widget-context-menu main-canvas "$PROFILE_ID" 1 >/dev/null
 sleep 0.3
 "$NATIVE" automate snapshot >/dev/null
 SAVE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Save profile".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
@@ -101,8 +97,8 @@ SAVE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Save profile".*/\1/p' 
 PROFILE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="test-profile".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$PROFILE_ID" >/dev/null
 "$NATIVE" automate snapshot >/dev/null
-EDIT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Edit".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-"$NATIVE" automate widget-click main-canvas "$EDIT_ID" >/dev/null
+"$NATIVE" automate widget-context-press main-canvas "$PROFILE_ID" >/dev/null
+"$NATIVE" automate widget-context-menu main-canvas "$PROFILE_ID" 1 >/dev/null
 sleep 0.3
 "$NATIVE" automate snapshot >/dev/null
 DELETE_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Delete".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"

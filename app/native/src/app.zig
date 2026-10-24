@@ -45,7 +45,49 @@ const shell_windows = [_]native_sdk.ShellWindow{.{
 }};
 pub const shell_scene: native_sdk.ShellConfig = .{ .windows = &shell_windows };
 
-pub const Route = enum { terminal, files, monitor, logs, settings };
+pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, backups, ai, vnc, history, agent, settings };
+
+pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
+
+pub const max_tabs: usize = 8;
+
+pub const LinkState = enum { offline, connecting, ready, attention, failed };
+
+pub const Tab = struct {
+    server_id: []const u8 = "",
+    name: []const u8 = "",
+    view: Route = .terminal,
+    active: bool = false,
+    index: usize = 0,
+    state: LinkState = .offline,
+    status: []const u8 = "Offline",
+    ready: bool = false,
+    connecting: bool = false,
+    attention: bool = false,
+    failed: bool = false,
+};
+
+pub const FleetRow = struct {
+    index: u32 = 0,
+    group_index: u8 = 0,
+    is_group: bool = false,
+    collapsed: bool = false,
+    name: []const u8 = "",
+    host: []const u8 = "",
+    user: []const u8 = "",
+    port: u16 = 22,
+    server_id: []const u8 = "",
+    status: []const u8 = "",
+    state: LinkState = .offline,
+    selected: bool = false,
+    ready: bool = false,
+    connecting: bool = false,
+    attention: bool = false,
+    failed: bool = false,
+    count: u32 = 0,
+    online: u32 = 0,
+    errors: u32 = 0,
+};
 
 pub const Msg = union(enum) {
     select_server: []const u8,
@@ -80,15 +122,56 @@ pub const Msg = union(enum) {
     monitor_refresh,
     show_logs,
     open_settings,
+    close_settings,
+    toggle_theme,
+    toggle_sidebar,
+    fleet_filter_edit: canvas.TextInputEvent,
+    toggle_group: u8,
+    show_section: []const u8,
+    show_overview,
+    show_servers,
+    show_activity,
+    show_automation,
+    show_security,
+    show_backups_section,
+    show_ai_context,
+    show_scripts,
+    show_deploy,
+    show_keys,
+    show_backups_view,
+    show_ai,
+    show_vnc,
+    show_history,
+    show_agent,
+    open_server: []const u8,
+    edit_server: []const u8,
+    activate_tab: usize,
+    close_tab: usize,
+    choose_view: []const u8,
+    toggle_views_menu,
+    refresh_profiles,
     drain: native_sdk.EffectTimer,
 
-    pub const view_unbound = .{ "drain", "credential_result" };
+    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section" };
 };
 
 pub const Model = struct {
     servers: []const servers.Server = &.{},
     selected: []const u8 = "",
     route: Route = .terminal,
+    section: Section = .overview,
+    tabs: [max_tabs]Tab = [_]Tab{.{}} ** max_tabs,
+    tab_rows: [max_tabs]Tab = [_]Tab{.{}} ** max_tabs,
+    tabs_len: usize = 0,
+    active_tab: usize = max_tabs,
+    fleet_rows: [128]FleetRow = [_]FleetRow{.{}} ** 128,
+    fleet_rows_len: usize = 0,
+    fleet_filter: canvas.TextBuffer(64) = .{},
+    group_collapsed: [16]bool = [_]bool{false} ** 16,
+    settings_open: bool = false,
+    sidebar_collapsed: bool = false,
+    views_menu_open: bool = false,
+    dark: bool = true,
     connected: bool = false,
     status_line: []const u8 = "Ready",
     terminal_key: u64 = 1,
@@ -131,7 +214,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "dark" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -149,18 +232,186 @@ pub const Model = struct {
         return if (model.connected) "Connected" else "Disconnected";
     }
 
+    pub fn core_note(model: *const Model) []const u8 {
+        return if (model.ping_len == 0) "Zig core linked" else model.ping_buffer[0..model.ping_len];
+    }
+
     pub fn route_title(model: *const Model) []const u8 {
         return switch (model.route) {
             .terminal => "Terminal",
             .files => "Files",
             .monitor => "Monitor",
             .logs => "Logs",
+            .scripts => "Scripts",
+            .deploy => "Deploy",
+            .keys => "Keys",
+            .backups => "Backups",
+            .ai => "AI",
+            .vnc => "VNC",
+            .history => "History",
+            .agent => "Agent",
             .settings => "Settings",
         };
     }
 
-    pub fn core_note(model: *const Model) []const u8 {
-        return if (model.ping_len == 0) "Zig core linked" else model.ping_buffer[0..model.ping_len];
+    pub fn has_active_tab(model: *const Model) bool {
+        return model.active_tab < model.tabs_len;
+    }
+
+    pub fn has_tabs(model: *const Model) bool {
+        return model.tabs_len > 0;
+    }
+
+    pub fn tab_count(model: *const Model) u32 {
+        return @intCast(model.tabs_len);
+    }
+
+    pub fn active_tab_index(model: *const Model) usize {
+        return if (model.active_tab < model.tabs_len) model.active_tab else 0;
+    }
+
+    pub fn tabs_view(model: *const Model) []const Tab {
+        return model.tab_rows[0..model.tabs_len];
+    }
+
+    pub fn fleet_rows_view(model: *const Model) []const FleetRow {
+        return model.fleet_rows[0..model.fleet_rows_len];
+    }
+
+    pub fn fleet_filter_text(model: *const Model) []const u8 {
+        return model.fleet_filter.text();
+    }
+
+    pub fn fleet_empty(model: *const Model) bool {
+        return model.fleet_rows_len == 0;
+    }
+
+    pub fn fleet_empty_text(model: *const Model) []const u8 {
+        if (model.servers.len == 0) return "No connection profiles yet.";
+        return "No matches.";
+    }
+
+    pub fn fleet_count_text(model: *const Model) []const u8 {
+        return if (model.servers.len == 1) "profile" else "profiles";
+    }
+
+    pub fn fleet_count(model: *const Model) u32 {
+        return @intCast(model.servers.len);
+    }
+
+    pub fn online_count(model: *const Model) u32 {
+        return if (model.connected) 1 else 0;
+    }
+
+    pub fn offline_count(model: *const Model) u32 {
+        const online = model.online_count();
+        return @intCast(model.servers.len - online);
+    }
+
+    pub fn failed_count(model: *const Model) u32 {
+        _ = model;
+        return 0;
+    }
+
+    pub fn top_status_text(model: *const Model) []const u8 {
+        if (model.has_active_tab()) return model.status_text();
+        if (model.servers.len == 0) return "No servers";
+        if (model.connected) return "1 connected";
+        return "Fleet idle";
+    }
+
+    pub fn breadcrumb_primary(model: *const Model) []const u8 {
+        return if (model.has_active_tab()) model.selected_name() else model.section_title();
+    }
+
+    pub fn breadcrumb_view(model: *const Model) []const u8 {
+        return if (model.has_active_tab()) model.route_title() else "";
+    }
+
+    pub fn selected_port(model: *const Model) u16 {
+        return findServer(model, model.selected).port;
+    }
+
+    pub fn section_title(model: *const Model) []const u8 {
+        return switch (model.section) {
+            .overview => "Overview",
+            .servers => "Servers",
+            .activity => "Activity",
+            .automation => "Automation",
+            .security => "Security",
+            .backups => "Backups",
+            .ai_context => "AI Context",
+        };
+    }
+
+    pub fn section_eyebrow(model: *const Model) []const u8 {
+        return switch (model.section) {
+            .overview => "FLEET OVERVIEW",
+            .servers => "FLEET",
+            .activity => "HISTORY & AUDIT",
+            .automation => "SCRIPTS & DEPLOYMENTS",
+            .security => "FLEET SECURITY",
+            .backups => "DATA PROTECTION",
+            .ai_context => "REMOTE ACCESS & AI",
+        };
+    }
+
+    pub fn section_description(model: *const Model) []const u8 {
+        return switch (model.section) {
+            .overview => if (model.servers.len == 0) "No servers yet. Add one to get started." else "Connection profiles, live state, and recent activity.",
+            .servers => "Every connection profile in this workspace.",
+            .activity => "A durable local journal of commands, sessions, and system changes.",
+            .automation => "Run repeatable operations across one server or the entire fleet.",
+            .security => "Keep identities, keys, and access policy visible and controlled.",
+            .backups => "Manage server backup jobs, review recent runs, and restore data.",
+            .ai_context => "Local provider configuration and the context available to your assistant.",
+        };
+    }
+
+    pub fn is_overview(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .overview;
+    }
+    pub fn is_servers(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .servers;
+    }
+    pub fn is_activity(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .activity;
+    }
+    pub fn is_automation(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .automation;
+    }
+    pub fn is_security(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .security;
+    }
+    pub fn is_backups_section(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .backups;
+    }
+    pub fn is_ai_context(model: *const Model) bool {
+        return !model.has_active_tab() and model.section == .ai_context;
+    }
+
+    pub fn theme_icon(model: *const Model) []const u8 {
+        return if (model.dark) "sun" else "moon";
+    }
+
+    pub fn theme_label(model: *const Model) []const u8 {
+        return if (model.dark) "Switch to light mode" else "Switch to dark mode";
+    }
+
+    pub fn settings_visible(model: *const Model) bool {
+        return model.settings_open;
+    }
+
+    pub fn views_menu_shown(model: *const Model) bool {
+        return model.views_menu_open;
+    }
+
+    pub fn sidebar_expanded(model: *const Model) bool {
+        return !model.sidebar_collapsed;
+    }
+
+    pub fn sidebar_width(model: *const Model) f32 {
+        return if (model.sidebar_collapsed) 72 else 248;
     }
 
     pub fn is_terminal(model: *const Model) bool {
@@ -179,8 +430,40 @@ pub const Model = struct {
         return model.route == .logs;
     }
 
+    pub fn is_scripts(model: *const Model) bool {
+        return model.route == .scripts;
+    }
+
+    pub fn is_deploy(model: *const Model) bool {
+        return model.route == .deploy;
+    }
+
+    pub fn is_keys(model: *const Model) bool {
+        return model.route == .keys;
+    }
+
+    pub fn is_backups(model: *const Model) bool {
+        return model.route == .backups;
+    }
+
+    pub fn is_ai(model: *const Model) bool {
+        return model.route == .ai;
+    }
+
+    pub fn is_vnc(model: *const Model) bool {
+        return model.route == .vnc;
+    }
+
+    pub fn is_history(model: *const Model) bool {
+        return model.route == .history;
+    }
+
+    pub fn is_agent(model: *const Model) bool {
+        return model.route == .agent;
+    }
+
     pub fn is_settings(model: *const Model) bool {
-        return model.route == .settings;
+        return model.settings_open;
     }
 
     pub fn trust_fingerprint(model: *const Model) []const u8 {
@@ -300,6 +583,260 @@ fn findServer(model: *const Model, id: []const u8) *const servers.Server {
         if (std.mem.eql(u8, server.id, id)) return server;
     }
     return &empty_server;
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    if (needle.len > haystack.len) return false;
+    var start: usize = 0;
+    while (start + needle.len <= haystack.len) : (start += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[start..][0..needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn serverMatchesFilter(server: servers.Server, filter: []const u8) bool {
+    if (filter.len == 0) return true;
+    if (containsIgnoreCase(server.name, filter)) return true;
+    if (containsIgnoreCase(server.host, filter)) return true;
+    if (containsIgnoreCase(server.group, filter)) return true;
+    for (server.tags) |tag| {
+        if (containsIgnoreCase(tag, filter)) return true;
+    }
+    return false;
+}
+
+fn serverLinkState(model: *const Model, server: servers.Server) LinkState {
+    if (!std.mem.eql(u8, model.selected, server.id)) return .offline;
+    if (model.connected) return .ready;
+    if (model.trust_visible) return .attention;
+    if (std.mem.indexOf(u8, model.status_line, "Connecting") != null) return .connecting;
+    return .offline;
+}
+
+fn linkStateLabel(state: LinkState) []const u8 {
+    return switch (state) {
+        .offline => "Offline",
+        .connecting => "Connecting",
+        .ready => "Connected",
+        .attention => "Needs attention",
+        .failed => "Failed",
+    };
+}
+
+fn rebuildTabs(model: *Model) void {
+    for (0..model.tabs_len) |index| {
+        var tab = model.tabs[index];
+        tab.index = index;
+        tab.active = index == model.active_tab;
+        const server = findServer(model, tab.server_id);
+        tab.name = server.name;
+        tab.state = if (tab.active) serverLinkState(model, server.*) else .offline;
+        tab.status = linkStateLabel(tab.state);
+        tab.ready = tab.state == .ready;
+        tab.connecting = tab.state == .connecting;
+        tab.attention = tab.state == .attention;
+        tab.failed = tab.state == .failed;
+        model.tab_rows[index] = tab;
+    }
+}
+
+const GroupBuild = struct {
+    name: []const u8,
+    count: u32 = 0,
+    online: u32 = 0,
+    errors: u32 = 0,
+};
+
+fn rebuildFleetRows(model: *Model) void {
+    const filter = model.fleet_filter.text();
+    var groups: [16]GroupBuild = undefined;
+    var group_count: usize = 0;
+
+    for (model.servers) |server| {
+        if (!serverMatchesFilter(server, filter)) continue;
+        const group_name = if (server.group.len > 0) server.group else "Ungrouped";
+        var found: ?usize = null;
+        for (groups[0..group_count], 0..) |group, index| {
+            if (std.mem.eql(u8, group.name, group_name)) {
+                found = index;
+                break;
+            }
+        }
+        if (found == null) {
+            if (group_count == groups.len) continue;
+            groups[group_count] = .{ .name = group_name };
+            found = group_count;
+            group_count += 1;
+        }
+        const index = found.?;
+        groups[index].count += 1;
+        if (!std.mem.eql(u8, model.selected, server.id)) continue;
+        if (model.connected) groups[index].online += 1;
+        if (model.trust_visible) groups[index].errors += 1;
+    }
+
+    // Stable, readable group order: named groups alphabetically, then
+    // Ungrouped, matching the React fleet.
+    var i: usize = 1;
+    while (i < group_count) : (i += 1) {
+        var j = i;
+        while (j > 0) {
+            const left = groups[j - 1].name;
+            const right = groups[j].name;
+            const left_ungrouped = std.mem.eql(u8, left, "Ungrouped");
+            const right_ungrouped = std.mem.eql(u8, right, "Ungrouped");
+            const swap = if (left_ungrouped != right_ungrouped) right_ungrouped else std.mem.order(u8, left, right) == .gt;
+            if (!swap) break;
+            std.mem.swap(GroupBuild, &groups[j - 1], &groups[j]);
+            j -= 1;
+        }
+    }
+
+    var length: usize = 0;
+    for (groups[0..group_count], 0..) |group, group_index| {
+        if (length == model.fleet_rows.len) break;
+        const collapsed = model.group_collapsed[group_index];
+        model.fleet_rows[length] = .{
+            .index = @intCast(length),
+            .group_index = @intCast(group_index),
+            .is_group = true,
+            .collapsed = collapsed,
+            .name = group.name,
+            .count = group.count,
+            .online = group.online,
+            .errors = group.errors,
+        };
+        length += 1;
+        if (collapsed) continue;
+
+        for (model.servers) |*server| {
+            if (!serverMatchesFilter(server.*, filter)) continue;
+            const server_group = if (server.group.len > 0) server.group else "Ungrouped";
+            if (!std.mem.eql(u8, server_group, group.name)) continue;
+            if (length == model.fleet_rows.len) break;
+            const state = serverLinkState(model, server.*);
+            model.fleet_rows[length] = .{
+                .index = @intCast(length),
+                .group_index = @intCast(group_index),
+                .name = server.name,
+                .host = server.host,
+                .user = server.user,
+                .port = server.port,
+                .server_id = server.id,
+                .status = linkStateLabel(state),
+                .state = state,
+                .selected = std.mem.eql(u8, model.selected, server.id),
+                .ready = state == .ready,
+                .connecting = state == .connecting,
+                .attention = state == .attention,
+                .failed = state == .failed,
+            };
+            length += 1;
+        }
+    }
+    model.fleet_rows_len = length;
+}
+
+fn refreshShell(model: *Model) void {
+    rebuildTabs(model);
+    rebuildFleetRows(model);
+}
+
+fn setSection(model: *Model, section: Section) void {
+    model.section = section;
+    model.active_tab = max_tabs;
+    model.views_menu_open = false;
+    refreshShell(model);
+}
+
+fn parseSection(name: []const u8) ?Section {
+    inline for (@typeInfo(Section).@"enum".fields) |field| {
+        if (std.mem.eql(u8, name, field.name)) return @field(Section, field.name);
+    }
+    return null;
+}
+
+fn parseRoute(name: []const u8) ?Route {
+    inline for (@typeInfo(Route).@"enum".fields) |field| {
+        if (std.mem.eql(u8, name, field.name)) return @field(Route, field.name);
+    }
+    return null;
+}
+
+fn openTab(model: *Model, id: []const u8, view: Route) void {
+    const server = findServer(model, id);
+    if (server.id.len == 0) return;
+    if (!std.mem.eql(u8, model.selected, id)) {
+        if (active_connection) |connection| connection.stop.store(true, .release);
+        model.connected = false;
+        model.selected = id;
+    }
+    model.route = view;
+    model.views_menu_open = false;
+    for (0..model.tabs_len) |index| {
+        if (!std.mem.eql(u8, model.tabs[index].server_id, id)) continue;
+        model.tabs[index].view = view;
+        model.active_tab = index;
+        refreshShell(model);
+        return;
+    }
+    if (model.tabs_len < model.tabs.len) {
+        model.tabs[model.tabs_len] = .{ .server_id = server.id, .name = server.name, .view = view };
+        model.active_tab = model.tabs_len;
+        model.tabs_len += 1;
+    }
+    refreshShell(model);
+}
+
+fn activateTab(model: *Model, index: usize) void {
+    if (index >= model.tabs_len) return;
+    const id = model.tabs[index].server_id;
+    if (!std.mem.eql(u8, model.selected, id)) {
+        if (active_connection) |connection| connection.stop.store(true, .release);
+        model.connected = false;
+    }
+    model.selected = id;
+    model.route = model.tabs[index].view;
+    model.active_tab = index;
+    model.views_menu_open = false;
+    refreshShell(model);
+}
+
+fn closeTab(model: *Model, index: usize) void {
+    if (index >= model.tabs_len) return;
+    const closing_active = index == model.active_tab;
+    const closing_selected = std.mem.eql(u8, model.tabs[index].server_id, model.selected);
+    if (closing_selected) {
+        if (active_connection) |connection| connection.stop.store(true, .release);
+        model.connected = false;
+    }
+    var cursor = index;
+    while (cursor + 1 < model.tabs_len) : (cursor += 1) model.tabs[cursor] = model.tabs[cursor + 1];
+    model.tabs_len -= 1;
+    model.tabs[model.tabs_len] = .{};
+    if (model.tabs_len == 0) {
+        model.active_tab = max_tabs;
+        model.selected = "";
+        model.settings_open = false;
+        model.section = .overview;
+    } else if (closing_active) {
+        model.active_tab = @min(index, model.tabs_len - 1);
+        model.selected = model.tabs[model.active_tab].server_id;
+        model.route = model.tabs[model.active_tab].view;
+    } else if (index < model.active_tab) {
+        model.active_tab -= 1;
+    }
+    refreshShell(model);
+}
+
+fn setView(model: *Model, view: Route) void {
+    if (!model.has_active_tab()) return;
+    model.tabs[model.active_tab].view = view;
+    model.route = view;
+    model.views_menu_open = false;
+    if (view == .monitor and model.connected) requestMonitor(model);
+    refreshShell(model);
 }
 
 fn devEnv(name: [*:0]const u8) ?[]const u8 {
@@ -903,11 +1440,13 @@ fn reloadProfiles(model: *Model) void {
     model.servers = if (loaded) |value| value.parsed.value else &.{};
     if (model.servers.len == 0) {
         model.selected = "";
+        refreshShell(model);
         return;
     }
     if (findServer(model, model.selected).id.len == 0) {
         model.selected = model.servers[0].id;
     }
+    refreshShell(model);
 }
 
 fn credentialAccount(buffer: []u8, profile_id: []const u8) []const u8 {
@@ -986,6 +1525,7 @@ fn startConnection(model: *Model, profile: *const servers.Server, kind: AuthKind
     model.pending_auth = .none;
     model.pending_profile_len = 0;
     model.status_line = "Connecting...";
+    refreshShell(model);
 
     const profile_fingerprint = if (profile.host_fingerprint) |value| if (value.len > 0) value else null else null;
     connection.thread = std.Thread.spawn(.{}, Connection.run, .{ connection, profile.host, profile.port, profile.user, auth, profile_fingerprint }) catch {
@@ -1318,16 +1858,10 @@ fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsRes
 pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
     switch (msg) {
         .select_server => |id| {
-            for (model.servers) |server| {
-                if (!std.mem.eql(u8, server.id, id)) continue;
-                if (active_connection) |connection| connection.stop.store(true, .release);
-                model.selected = server.id;
-                model.connected = false;
-                model.pending_auth = .none;
-                model.pending_profile_len = 0;
-                model.status_line = "Selected";
-                return;
-            }
+            openTab(model, id, .terminal);
+            model.pending_auth = .none;
+            model.pending_profile_len = 0;
+            model.status_line = "Selected";
         },
         .ping_core => {
             const quoted = core_smoke.quoteInto(&model.ping_buffer, model.selected_host());
@@ -1349,6 +1883,9 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             if (active_connection) |connection| {
                 connection.stop.store(true, .release);
                 model.status_line = "Disconnecting...";
+                refreshShell(model);
+            } else {
+                model.connected = false;
             }
         },
         .open_add_profile => openAddProfile(model),
@@ -1405,6 +1942,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 model.trust_port = connection.trustPort();
                 model.trust_visible = true;
                 model.status_line = "Verify host key";
+                refreshShell(model);
             }
 
             var response_data: [16 * 1024]u8 = undefined;
@@ -1427,6 +1965,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             if (connection.connected.load(.acquire) and !model.connected) {
                 model.connected = true;
                 model.status_line = "Connected";
+                refreshShell(model);
             }
 
             if (connection.finished.load(.acquire)) {
@@ -1442,18 +1981,137 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 active_connection = null;
                 if (connection.thread) |thread| thread.join();
                 std.heap.page_allocator.destroy(connection);
+                refreshShell(model);
             }
         },
-        .show_terminal => model.route = .terminal,
-        .show_files => model.route = .files,
-        .show_monitor => {
-            model.route = .monitor;
-            if (model.connected) requestMonitor(model);
-        },
+        .show_terminal => setView(model, .terminal),
+        .show_files => setView(model, .files),
+        .show_monitor => setView(model, .monitor),
         .monitor_refresh => requestMonitor(model),
-        .show_logs => model.route = .logs,
-        .open_settings => model.route = .settings,
+        .show_logs => setView(model, .logs),
+        .open_settings => {
+            model.settings_open = true;
+            model.status_line = "Settings";
+        },
+        .close_settings => model.settings_open = false,
+        .toggle_theme => model.dark = !model.dark,
+        .toggle_sidebar => model.sidebar_collapsed = !model.sidebar_collapsed,
+        .fleet_filter_edit => |edit| {
+            model.fleet_filter.apply(edit);
+            rebuildFleetRows(model);
+        },
+        .toggle_group => |index| {
+            if (index < model.group_collapsed.len) model.group_collapsed[index] = !model.group_collapsed[index];
+            rebuildFleetRows(model);
+        },
+        .show_section => |name| {
+            const section = parseSection(name) orelse return;
+            setSection(model, section);
+        },
+        .show_overview => setSection(model, .overview),
+        .show_servers => setSection(model, .servers),
+        .show_activity => setSection(model, .activity),
+        .show_automation => setSection(model, .automation),
+        .show_security => setSection(model, .security),
+        .show_backups_section => setSection(model, .backups),
+        .show_ai_context => setSection(model, .ai_context),
+        .show_scripts => setView(model, .scripts),
+        .show_deploy => setView(model, .deploy),
+        .show_keys => setView(model, .keys),
+        .show_backups_view => setView(model, .backups),
+        .show_ai => setView(model, .ai),
+        .show_vnc => setView(model, .vnc),
+        .show_history => setView(model, .history),
+        .show_agent => setView(model, .agent),
+        .open_server => |id| openTab(model, id, .terminal),
+        .edit_server => |id| {
+            openTab(model, id, .terminal);
+            openEditProfile(model);
+        },
+        .activate_tab => |index| activateTab(model, index),
+        .close_tab => |index| closeTab(model, index),
+        .choose_view => |name| {
+            const view = parseRoute(name) orelse return;
+            setView(model, view);
+        },
+        .toggle_views_menu => model.views_menu_open = !model.views_menu_open,
+        .refresh_profiles => {
+            reloadProfiles(model);
+            model.status_line = "Fleet refreshed";
+        },
     }
+}
+
+const Palette = struct {
+    background: canvas.Color,
+    surface: canvas.Color,
+    surface_subtle: canvas.Color,
+    surface_pressed: canvas.Color,
+    text: canvas.Color,
+    text_muted: canvas.Color,
+    border: canvas.Color,
+    accent: canvas.Color,
+    accent_text: canvas.Color,
+    destructive: canvas.Color,
+    success: canvas.Color,
+    warning: canvas.Color,
+    info: canvas.Color,
+};
+
+const dark_palette = Palette{
+    .background = canvas.Color.rgb8(0x17, 0x13, 0x0e),
+    .surface = canvas.Color.rgb8(0x21, 0x1c, 0x16),
+    .surface_subtle = canvas.Color.rgb8(0x0f, 0x0b, 0x07),
+    .surface_pressed = canvas.Color.rgb8(0x2f, 0x29, 0x23),
+    .text = canvas.Color.rgb8(0xe8, 0xe1, 0xcf),
+    .text_muted = canvas.Color.rgb8(0xa0, 0x97, 0x89),
+    .border = canvas.Color.rgb8(0x4e, 0x46, 0x3d),
+    .accent = canvas.Color.rgb8(0xca, 0x9b, 0x54),
+    .accent_text = canvas.Color.rgb8(0x17, 0x13, 0x0e),
+    .destructive = canvas.Color.rgb8(0xda, 0x6e, 0x5a),
+    .success = canvas.Color.rgb8(0x3f, 0xc1, 0x68),
+    .warning = canvas.Color.rgb8(0xea, 0xab, 0x05),
+    .info = canvas.Color.rgb8(0x00, 0xca, 0xab),
+};
+
+const light_palette = Palette{
+    .background = canvas.Color.rgb8(0xf8, 0xf6, 0xf4),
+    .surface = canvas.Color.rgb8(0xff, 0xff, 0xff),
+    .surface_subtle = canvas.Color.rgb8(0xf1, 0xee, 0xea),
+    .surface_pressed = canvas.Color.rgb8(0xee, 0xeb, 0xe7),
+    .text = canvas.Color.rgb8(0x1e, 0x1a, 0x15),
+    .text_muted = canvas.Color.rgb8(0x68, 0x62, 0x5c),
+    .border = canvas.Color.rgb8(0xda, 0xd7, 0xd3),
+    .accent = canvas.Color.rgb8(0x9c, 0x70, 0x3a),
+    .accent_text = canvas.Color.rgb8(0xfd, 0xfb, 0xf9),
+    .destructive = canvas.Color.rgb8(0xcf, 0x42, 0x38),
+    .success = canvas.Color.rgb8(0x2a, 0x90, 0x4b),
+    .warning = canvas.Color.rgb8(0xc3, 0x8e, 0x01),
+    .info = canvas.Color.rgb8(0x00, 0x94, 0x7a),
+};
+
+pub fn appTokens(model: *const Model) canvas.DesignTokens {
+    var tokens = canvas.DesignTokens.theme(.{ .color_scheme = if (model.dark) .dark else .light });
+    const palette = if (model.dark) dark_palette else light_palette;
+    tokens.colors.background = palette.background;
+    tokens.colors.surface = palette.surface;
+    tokens.colors.surface_subtle = palette.surface_subtle;
+    tokens.colors.surface_pressed = palette.surface_pressed;
+    tokens.colors.text = palette.text;
+    tokens.colors.text_muted = palette.text_muted;
+    tokens.colors.border = palette.border;
+    tokens.colors.accent = palette.accent;
+    tokens.colors.accent_text = palette.accent_text;
+    tokens.colors.destructive = palette.destructive;
+    tokens.colors.success = palette.success;
+    tokens.colors.warning = palette.warning;
+    tokens.colors.info = palette.info;
+    tokens.colors.focus_ring = palette.accent;
+    tokens.radius = .{ .sm = 5, .md = 7, .lg = 9, .xl = 12, .none = 0 };
+    tokens.typography.heading_size = 36;
+    tokens.typography.display_size = 42;
+    tokens.density = .regular;
+    return tokens;
 }
 
 pub fn initFx(model: *Model, fx: *Effects) void {
@@ -1478,6 +2136,7 @@ pub fn mobileOptions() OarsApp.Options {
         .canvas_label = canvas_label,
         .update_fx = update,
         .init_fx = initFx,
+        .tokens_fn = appTokens,
         .markup = .{ .source = app_markup },
     };
 }

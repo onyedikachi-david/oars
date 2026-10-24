@@ -1,116 +1,487 @@
-<column grow="1" gap="0">
-  <row gap="8" padding="12" cross="center">
-    <text size="heading">Oars</text>
-    <text foreground="text_muted">native shell</text>
-    <spacer grow="1" />
-    <text foreground="text_muted">{status_text}</text>
-    <button size="sm" variant="ghost" on-press="open_settings">Settings</button>
-  </row>
-  <row grow="1" gap="0">
-    <column width="260" gap="6" padding="12">
-      <row gap="4" cross="center">
-        <text grow="1" foreground="text_muted">Fleet</text>
-        <button size="sm" variant="ghost" on-press="open_add_profile">Add</button>
-        <button size="sm" variant="ghost" on-press="open_edit_profile">Edit</button>
-      </row>
-      <for each="servers" key="id" as="s">
-        <list-item selected="{s.id == selected}" on-press="select_server:{s.id}">{s.name}</list-item>
-      </for>
-      <row gap="4">
-        <button size="sm" variant="primary" on-press="connect_ssh">Connect</button>
-        <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
-      </row>
-      <spacer grow="1" />
-      <button size="sm" variant="secondary" on-press="ping_core">Ping core</button>
-      <button size="sm" variant="secondary" on-press="feed_demo">Feed demo</button>
-    </column>
-    <column grow="1" gap="10" padding="16">
-      <row gap="8" cross="center">
-        <column grow="1" gap="2">
-          <text size="lg">{selected_name}</text>
-          <text foreground="text_muted">{selected_user}@{selected_host}</text>
-        </column>
-        <text foreground="text_muted">{status_text}</text>
-      </row>
-      <row gap="4">
-        <button size="sm" variant="ghost" selected="{is_terminal}" on-press="show_terminal">Terminal</button>
-        <button size="sm" variant="ghost" selected="{is_files}" on-press="show_files">Files</button>
-        <button size="sm" variant="ghost" selected="{is_monitor}" on-press="show_monitor">Monitor</button>
-        <button size="sm" variant="ghost" selected="{is_logs}" on-press="show_logs">Logs</button>
-      </row>
-      <if test="{is_settings}">
-        <column gap="8" padding="16">
-          <text size="lg">Credential</text>
-          <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
-          <text foreground="text_muted">Save the password, or the key passphrase for a key profile, in the OS credential store.</text>
-          <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
-          <row gap="8">
-            <button variant="primary" on-press="save_password">Save credential</button>
-            <button variant="secondary" on-press="forget_password">Forget credential</button>
-          </row>
-          <text foreground="text_muted">{status_line}</text>
+<row grow="1" background="background">
+  <column width="{sidebar_width}" background="surface_subtle">
+    <row height="76" padding="16" gap="10" cross="center">
+      <icon name="terminal" width="18" height="18" foreground="accent" />
+      <if test="{sidebar_expanded}">
+        <column grow="1" gap="0">
+          <text size="lg">oars</text>
+          <text foreground="text_muted">LOCAL OPS</text>
         </column>
       </if>
       <else>
+        <spacer grow="1" />
+      </else>
+      <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
+    </row>
+    <separator />
+    <if test="{sidebar_expanded}">
+      <column gap="0" padding="12">
+        <row gap="8" cross="center" background="surface" radius="md" padding="10">
+          <icon name="folder" width="16" height="16" foreground="accent" />
+          <column grow="1" gap="0">
+            <text foreground="text_muted">Workspace</text>
+            <text>Local machine</text>
+          </column>
+          <icon name="chevron-right" width="14" height="14" foreground="text_muted" />
+        </row>
+      </column>
+    </if>
+    <column gap="0" padding="2">
+      <if test="{sidebar_expanded}">
+        <text foreground="text_muted">WORKSPACE</text>
+      </if>
+      <list-item selected="{is_overview}" label="Overview" height="24" padding="4" on-press="show_overview">
+        <row gap="10" cross="center">
+          <icon name="circle-dot" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Overview</text></if>
+        </row>
+      </list-item>
+      <list-item selected="{is_servers}" label="Servers" height="24" padding="4" on-press="show_servers">
+        <row gap="10" cross="center">
+          <icon name="folder-open" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Servers</text></if>
+        </row>
+      </list-item>
+      <list-item selected="{is_activity}" label="Activity" height="24" padding="4" on-press="show_activity">
+        <row gap="10" cross="center">
+          <icon name="clock" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Activity</text></if>
+        </row>
+      </list-item>
+    </column>
+    <column gap="0" padding="2">
+      <if test="{sidebar_expanded}">
+        <text foreground="text_muted">OPERATIONS</text>
+      </if>
+      <list-item selected="{is_automation}" label="Automation" height="24" padding="4" on-press="show_automation">
+        <row gap="10" cross="center">
+          <icon name="play" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Automation</text></if>
+        </row>
+      </list-item>
+      <list-item selected="{is_security}" label="Security" height="24" padding="4" on-press="show_security">
+        <row gap="10" cross="center">
+          <icon name="check-circle" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Security</text></if>
+        </row>
+      </list-item>
+      <list-item selected="{is_backups_section}" label="Backups" height="24" padding="4" on-press="show_backups_section">
+        <row gap="10" cross="center">
+          <icon name="archive" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Backups</text></if>
+        </row>
+      </list-item>
+    </column>
+    <column gap="0" padding="2">
+      <if test="{sidebar_expanded}">
+        <text foreground="text_muted">INTELLIGENCE</text>
+      </if>
+      <list-item selected="{is_ai_context}" label="AI Context" height="24" padding="4" on-press="show_ai_context">
+        <row gap="10" cross="center">
+          <icon name="send" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>AI Context</text></if>
+        </row>
+      </list-item>
+    </column>
+    <separator />
+    <if test="{sidebar_expanded}">
+      <column grow="1" gap="6" padding="10">
+        <row cross="center" gap="8">
+          <text grow="1" foreground="text_muted">Fleet</text>
+          <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
+        </row>
+        <input text="{fleet_filter_text}" label="Filter fleet" placeholder="Filter by name, host or group" on-input="fleet_filter_edit" size="sm" />
+        <scroll grow="1">
+          <column gap="2">
+            <for each="fleet_rows_view" key="index" as="r">
+              <if test="{r.is_group}">
+                <row gap="4" cross="center" height="28">
+                  <button size="icon" variant="ghost" icon="chevron-down" label="Toggle group" on-press="toggle_group:{r.group_index}" />
+                  <text grow="1" foreground="text_muted">{r.name}</text>
+                  <text foreground="text_muted">{r.count}</text>
+                </row>
+              </if>
+              <else>
+                <list-item selected="{r.selected}" label="{r.name}" height="40" on-press="open_server:{r.server_id}">
+                  <row grow="1" gap="8" cross="center">
+                    <if test="{r.ready}"><text foreground="success">●</text></if>
+                    <else>
+                      <if test="{r.attention}"><text foreground="warning">●</text></if>
+                      <else><text foreground="text_muted">●</text></else>
+                    </else>
+                    <column grow="1" gap="0">
+                      <text>{r.name}</text>
+                      <text foreground="text_muted">{r.host}:{r.port} · {r.user}</text>
+                    </column>
+                    <text foreground="text_muted">{r.status}</text>
+                  </row>
+                  <context-menu>
+                    <menu-item on-press="open_server:{r.server_id}">Open terminal</menu-item>
+                    <menu-item on-press="edit_server:{r.server_id}">Edit profile</menu-item>
+                  </context-menu>
+                </list-item>
+              </else>
+            </for>
+            <if test="{fleet_empty}">
+              <text foreground="text_muted">{fleet_empty_text}</text>
+            </if>
+          </column>
+        </scroll>
+        <button variant="primary" size="sm" icon="plus" on-press="open_add_profile">Add server</button>
+      </column>
+    </if>
+    <column gap="4" padding="6">
+      <list-item label="Settings" height="26" padding="4" on-press="open_settings">
+        <row gap="10" cross="center">
+          <icon name="settings" width="15" height="15" foreground="text_muted" />
+          <if test="{sidebar_expanded}"><text>Settings</text></if>
+        </row>
+      </list-item>
+      <if test="{sidebar_expanded}">
+        <column background="surface" radius="md" gap="1" padding="8">
+          <text>Local workspace</text>
+          <text foreground="text_muted">Stored on this device</text>
+        </column>
+        <row gap="8" cross="center" padding="2">
+          <icon name="file-text" width="15" height="15" foreground="text_muted" />
+          <column gap="0">
+            <text>Operator</text>
+            <text foreground="text_muted">Local profile</text>
+          </column>
+        </row>
+      </if>
+    </column>
+  </column>
+  <column width="1" background="border" />
+  <column grow="1" background="background">
+    <row height="76" padding="24" gap="20" cross="center">
+      <row grow="1" gap="8" cross="center">
+        <text foreground="text_muted">Oars</text>
+        <icon name="chevron-right" width="13" height="13" foreground="text_muted" />
+        <text>{breadcrumb_primary}</text>
+        <if test="{has_active_tab}">
+          <icon name="chevron-right" width="13" height="13" foreground="text_muted" />
+          <text foreground="text_muted">{breadcrumb_view}</text>
+        </if>
+      </row>
+      <row gap="10" cross="center">
+        <input text="{fleet_filter_text}" label="Search fleet" placeholder="Search fleet..." on-input="fleet_filter_edit" size="sm" width="245" />
+        <button size="icon" variant="ghost" icon="{theme_icon}" label="{theme_label}" on-press="toggle_theme" />
+        <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh fleet" on-press="refresh_profiles" />
+        <row gap="6" cross="center">
+          <if test="{connected}"><text foreground="success">●</text></if>
+          <else><text foreground="text_muted">●</text></else>
+          <text foreground="text_muted">{top_status_text}</text>
+        </row>
+      </row>
+    </row>
+    <separator />
+    <if test="{has_tabs}">
+      <row gap="6" padding="12" cross="center">
+        <for each="tabs_view" key="index" as="t">
+          <row gap="2" cross="center" background="surface" radius="md" padding="1">
+            <if test="{t.ready}"><text foreground="success">●</text></if>
+            <else>
+              <if test="{t.attention}"><text foreground="warning">●</text></if>
+              <else><text foreground="text_muted">●</text></else>
+            </else>
+            <button size="sm" variant="ghost" selected="{t.active}" on-press="activate_tab:{t.index}">{t.name}</button>
+            <button size="icon" variant="ghost" icon="x" label="Close tab" on-press="close_tab:{t.index}" />
+          </row>
+        </for>
+        <spacer grow="1" />
+        <text foreground="text_muted">{tab_count} open</text>
+        <button size="icon" variant="ghost" icon="panel-left" label="Workspace layout" />
+      </row>
+      <separator />
+    </if>
+    <if test="{has_active_tab}">
+      <column grow="1" gap="0">
+        <row padding="18" gap="8" cross="center">
+          <icon name="menu" width="15" height="15" foreground="text_muted" />
+          <if test="{connected}"><text foreground="success">●</text></if>
+          <else><text foreground="text_muted">●</text></else>
+          <column grow="1" gap="0">
+            <text size="lg">{selected_name}</text>
+            <text foreground="text_muted">{selected_user}@{selected_host}:{selected_port}</text>
+          </column>
+          <text foreground="text_muted">{status_text}</text>
+          <button size="sm" variant="primary" on-press="connect_ssh">Connect</button>
+          <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
+          <button size="icon" variant="ghost" icon="panel-right" label="Focus pane" />
+          <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings" />
+          <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_tab:{active_tab_index}" />
+        </row>
+        <row gap="4" padding="8" cross="center">
+          <button size="sm" variant="ghost" selected="{is_monitor}" on-press="show_monitor">Monitor</button>
+          <button size="sm" variant="ghost" selected="{is_terminal}" on-press="show_terminal">Terminal</button>
+          <button size="sm" variant="ghost" selected="{is_files}" on-press="show_files">Files</button>
+          <button size="sm" variant="ghost" selected="{is_logs}" on-press="show_logs">Logs</button>
+          <stack>
+            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu">All views</button>
+            <if test="{views_menu_shown}">
+              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu">
+                <menu-item on-press="show_scripts">Scripts</menu-item>
+                <menu-item on-press="show_deploy">Deploy</menu-item>
+                <menu-item on-press="show_keys">Keys</menu-item>
+                <menu-item on-press="show_backups_view">Backups</menu-item>
+                <menu-item on-press="show_ai">AI</menu-item>
+                <menu-item on-press="show_vnc">VNC</menu-item>
+                <menu-item on-press="show_history">History</menu-item>
+                <menu-item on-press="show_agent">Agent</menu-item>
+              </dropdown-menu>
+            </if>
+          </stack>
+        </row>
+        <separator />
         <if test="{is_terminal}">
-          <terminal pty="{terminal_key}" grow="1" label="Terminal" />
+          <column grow="1" padding="10">
+            <terminal pty="{terminal_key}" height="500" label="Terminal" />
+          </column>
         </if>
         <else>
           <if test="{is_monitor}">
-            <column grow="1" gap="10" padding="16">
-              <row gap="8" cross="center">
-                <text size="lg">Monitor</text>
-                <spacer grow="1" />
-                <button size="sm" variant="secondary" on-press="monitor_refresh">Refresh</button>
-              </row>
-              <if test="{monitor_has_error}">
-                <text foreground="destructive">{monitor_error_text}</text>
-              </if>
-              <row gap="12">
-                <column grow="1" gap="2" padding="12">
-                  <text foreground="text_muted">CPU</text>
-                  <text size="lg">{monitor_cpu_percent}%</text>
-                  <text foreground="text_muted">{monitor_cores} cores</text>
+            <scroll grow="1">
+              <column gap="12" padding="18">
+                <row gap="8" cross="center">
+                  <column grow="1" gap="2">
+                    <text foreground="accent">SYSTEM MONITOR</text>
+                    <text size="lg">{selected_name}</text>
+                    <text foreground="text_muted">CPU, memory, disk, load, and the busiest processes.</text>
+                  </column>
+                  <button size="sm" variant="secondary" icon="refresh-cw" on-press="monitor_refresh">Refresh</button>
+                </row>
+                <if test="{monitor_has_error}">
+                  <text foreground="destructive">{monitor_error_text}</text>
+                </if>
+                <row gap="12">
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
+                    <text foreground="text_muted">CPU</text>
+                    <text size="heading">{monitor_cpu_percent}%</text>
+                    <text foreground="text_muted">{monitor_cores} cores</text>
+                  </column>
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
+                    <text foreground="text_muted">Memory</text>
+                    <text size="heading">{monitor_mem_percent}%</text>
+                    <text foreground="text_muted">used</text>
+                  </column>
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
+                    <text foreground="text_muted">Disk</text>
+                    <text size="heading">{monitor_disk_percent}%</text>
+                    <text foreground="text_muted">used</text>
+                  </column>
+                </row>
+                <text foreground="text_muted">Load {monitor_load_1} · uptime {monitor_uptime_seconds}s</text>
+                <column background="surface" radius="lg" padding="16" gap="8">
+                  <text size="lg">Top processes</text>
+                  <for each="monitor_processes" key="pid" as="p">
+                    <row gap="8" cross="center">
+                      <text grow="1">{p.name}</text>
+                      <text foreground="text_muted">#{p.pid}</text>
+                    </row>
+                  </for>
                 </column>
-                <column grow="1" gap="2" padding="12">
-                  <text foreground="text_muted">Memory</text>
-                  <text size="lg">{monitor_mem_percent}%</text>
-                  <text foreground="text_muted">used</text>
-                </column>
-                <column grow="1" gap="2" padding="12">
-                  <text foreground="text_muted">Disk</text>
-                  <text size="lg">{monitor_disk_percent}%</text>
-                  <text foreground="text_muted">used</text>
-                </column>
-              </row>
-              <text foreground="text_muted">Load {monitor_load_1} · uptime {monitor_uptime_seconds}s</text>
-              <text size="lg">Top processes</text>
-              <column gap="4">
-                <for each="monitor_processes" key="pid" as="p">
-                  <row gap="8">
-                    <text grow="1">{p.name}</text>
-                    <text foreground="text_muted">#{p.pid}</text>
-                  </row>
-                </for>
               </column>
-            </column>
+            </scroll>
           </if>
           <else>
-            <column grow="1" gap="8" padding="16">
-              <text size="lg">{route_title}</text>
-              <text foreground="text_muted">Native shell skeleton. SSH and file wiring start in Phase 1.</text>
-              <text>{core_note}</text>
-              <text foreground="text_muted">{status_line}</text>
-            </column>
+            <scroll grow="1">
+              <column gap="12" padding="24">
+                <text foreground="accent">{route_title}</text>
+                <text size="heading">{route_title}</text>
+                <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, terminal, and monitor are live.</text>
+              </column>
+            </scroll>
           </else>
         </else>
-      </else>
-    </column>
-  </row>
-  <status-bar>{status_line} | {selected_user}@{selected_host} | {core_note}</status-bar>
+        <separator />
+        <row padding="8" cross="center">
+          <text foreground="text_muted">Drag a header to split or group · Double-click to focus</text>
+          <spacer grow="1" />
+          <text foreground="text_muted">{status_line}</text>
+        </row>
+      </column>
+    </if>
+    <else>
+      <scroll grow="1">
+        <column padding="42" gap="22" max-width="1480">
+          <row gap="24" cross="end">
+            <column grow="1" gap="6">
+              <text foreground="accent">{section_eyebrow}</text>
+              <text size="heading">{section_title}</text>
+              <text foreground="text_muted">{section_description}</text>
+              <text foreground="accent">{status_line}</text>
+            </column>
+            <button variant="primary" icon="plus" on-press="open_add_profile">Add server</button>
+          </row>
+          <if test="{is_overview}">
+            <row gap="12">
+              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+                <text foreground="success">●</text><text>{online_count}</text><text foreground="text_muted">connected</text>
+              </row>
+              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+                <text foreground="text_muted">●</text><text>{offline_count}</text><text foreground="text_muted">offline</text>
+              </row>
+              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+                <text foreground="destructive">●</text><text>{failed_count}</text><text foreground="text_muted">failed</text>
+              </row>
+              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+                <text>{fleet_count}</text><text foreground="text_muted">profiles</text>
+              </row>
+            </row>
+            <row gap="14">
+              <column grow="1" background="surface" radius="lg" padding="18" gap="10">
+                <row cross="center">
+                  <column grow="1" gap="2">
+                    <text foreground="accent">LIVE INVENTORY</text>
+                    <text size="lg">Servers</text>
+                  </column>
+                  <button size="sm" variant="ghost" on-press="show_servers">View all</button>
+                </row>
+                <if test="{fleet_empty}">
+                  <text foreground="text_muted">No servers yet. Add your first one — Oars connects over standard SSH, no agent required.</text>
+                </if>
+                <else>
+                  <for each="servers" key="id" as="s">
+                    <list-item label="{s.name}" on-press="open_server:{s.id}" height="42">
+                      <row grow="1" gap="8" cross="center">
+                        <text foreground="accent">{s.name}</text>
+                        <spacer grow="1" />
+                        <text foreground="text_muted">{s.host}</text>
+                      </row>
+                    </list-item>
+                  </for>
+                </else>
+              </column>
+              <column width="300" background="surface" radius="lg" padding="18" gap="10">
+                <text foreground="accent">RECENT ACTIVITY</text>
+                <text size="lg">Activity</text>
+                <text foreground="text_muted">No recent activity</text>
+                <text foreground="text_muted">Audit entries will appear here.</text>
+              </column>
+            </row>
+            <row background="accent" radius="lg" padding="18" gap="14" cross="center">
+              <column grow="1" gap="2">
+                <text foreground="accent_text">QUICK ACTIONS</text>
+                <text foreground="accent_text" size="lg">Move faster across the fleet</text>
+              </column>
+              <button variant="secondary" on-press="open_server:{selected}">Open shell</button>
+              <button variant="secondary" on-press="show_automation">Run a script</button>
+              <button variant="secondary" on-press="refresh_profiles">Fleet refresh</button>
+            </row>
+          </if>
+          <else>
+            <if test="{is_servers}">
+              <column background="surface" radius="lg" padding="0" gap="0">
+                <row padding="18" cross="center">
+                  <text grow="1" size="lg">All connection profiles</text>
+                  <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
+                </row>
+                <for each="servers" key="id" as="s">
+                  <list-item label="{s.name}" on-press="open_server:{s.id}" height="46">
+                    <row grow="1" gap="10" cross="center">
+                      <text grow="1">{s.name}</text>
+                      <text foreground="text_muted">{s.user}@{s.host}:{s.port}</text>
+                    </row>
+                  </list-item>
+                </for>
+                <if test="{fleet_empty}">
+                  <column padding="24" gap="8">
+                    <text size="lg">No servers yet</text>
+                    <text foreground="text_muted">Add a server to start a secure SSH session.</text>
+                  </column>
+                </if>
+              </column>
+            </if>
+            <else>
+              <if test="{is_activity}">
+                <column background="surface" radius="lg" padding="24" gap="8">
+                  <text size="lg">No activity recorded</text>
+                  <text foreground="text_muted">Commands, sessions, and system changes will be journaled here.</text>
+                </column>
+              </if>
+              <else>
+                <if test="{is_automation}">
+                  <column background="surface" radius="lg" padding="24" gap="8">
+                    <text size="lg">No scripts yet</text>
+                    <text foreground="text_muted">Add a server to run repeatable operations and deployments.</text>
+                  </column>
+                </if>
+                <else>
+                  <if test="{is_security}">
+                    <column background="surface" radius="lg" padding="24" gap="8">
+                      <text size="lg">No servers</text>
+                      <text foreground="text_muted">Add a server to manage authorized keys and roles.</text>
+                    </column>
+                  </if>
+                  <else>
+                    <if test="{is_backups_section}">
+                      <column background="surface" radius="lg" padding="24" gap="8">
+                        <text size="lg">No backup jobs</text>
+                        <text foreground="text_muted">Backup jobs and recent runs will appear here.</text>
+                      </column>
+                    </if>
+                    <else>
+                      <column background="surface" radius="lg" padding="24" gap="10">
+                        <text size="lg">Choose a server to work with</text>
+                        <text foreground="text_muted">Review its context, configure your provider, and start a conversation.</text>
+                        <for each="servers" key="id" as="s">
+                          <list-item label="{s.name}" on-press="open_server:{s.id}" height="44">
+                            <row grow="1" gap="8" cross="center">
+                              <text grow="1">{s.name}</text>
+                              <text foreground="text_muted">{s.user}@{s.host}</text>
+                            </row>
+                          </list-item>
+                        </for>
+                      </column>
+                    </else>
+                  </else>
+                </else>
+              </else>
+            </else>
+          </else>
+        </column>
+      </scroll>
+    </else>
+    <if test="{settings_visible}">
+      <dialog text="Settings" on-dismiss="close_settings">
+        <column width="560" gap="12" padding="16">
+          <spacer height="24" />
+          <row cross="center">
+            <column grow="1" gap="2">
+              <text size="lg">Appearance</text>
+              <text foreground="text_muted">Theme and workspace look.</text>
+            </column>
+            <button size="sm" variant="secondary" icon="{theme_icon}" on-press="toggle_theme">{theme_label}</button>
+          </row>
+          <separator />
+          <text size="lg">Credentials</text>
+          <if test="{has_active_tab}">
+            <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
+            <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
+            <row gap="8">
+              <button variant="primary" on-press="save_password">Save credential</button>
+              <button variant="secondary" on-press="forget_password">Forget credential</button>
+            </row>
+          </if>
+          <else>
+            <text foreground="text_muted">Open a server profile to manage its credential.</text>
+          </else>
+          <separator />
+          <text size="lg">Data and updates</text>
+          <text foreground="text_muted">Local profiles stay on this device. Updates are managed by the app.</text>
+          <row gap="8">
+            <spacer grow="1" />
+            <button variant="secondary" on-press="close_settings">Close</button>
+          </row>
+        </column>
+      </dialog>
+    </if>
+  </column>
   <if test="{editor_open}">
     <dialog text="Server profile" on-dismiss="close_editor">
       <column width="560" gap="10" padding="16">
+        <spacer height="24" />
         <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
         <input text="{editor_host_text}" placeholder="Host" label="Host" on-input="editor_host_edit" />
         <row gap="8">
@@ -150,6 +521,7 @@
   <if test="{trust_visible}">
     <dialog text="Verify host key" on-dismiss="trust_reject">
       <column width="560" gap="10" padding="16">
+        <spacer height="24" />
         <text foreground="text_muted">Check this fingerprint against the server before you trust it.</text>
         <text>{trust_host}:{trust_port}</text>
         <text>{trust_algorithm}</text>
@@ -168,4 +540,4 @@
       </column>
     </dialog>
   </if>
-</column>
+</row>
