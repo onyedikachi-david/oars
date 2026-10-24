@@ -21,6 +21,7 @@ pub fn main(init: std.process.Init) !void {
         .update_fx = app.update,
         .init_fx = app.initFx,
         .tokens_fn = app.appTokens,
+        .on_key = app.onKey,
         .markup = .{ .source = app.app_markup, .watch_path = "src/app.native", .io = init.io },
     });
 

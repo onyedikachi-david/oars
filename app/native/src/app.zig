@@ -129,6 +129,9 @@ pub const Msg = union(enum) {
     toggle_group: u8,
     show_section: []const u8,
     toggle_pane_menu,
+    open_palette,
+    close_palette,
+    palette_edit: canvas.TextInputEvent,
     show_overview,
     show_servers,
     show_activity,
@@ -153,7 +156,7 @@ pub const Msg = union(enum) {
     refresh_profiles,
     drain: native_sdk.EffectTimer,
 
-    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile" };
+    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile", "ping_core", "feed_demo" };
 };
 
 pub const Model = struct {
@@ -173,6 +176,8 @@ pub const Model = struct {
     sidebar_collapsed: bool = false,
     views_menu_open: bool = false,
     pane_menu_open: bool = false,
+    palette_open: bool = false,
+    palette_query: canvas.TextBuffer(64) = .{},
     dark: bool = true,
     connected: bool = false,
     status_line: []const u8 = "Ready",
@@ -216,7 +221,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "dark" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -410,6 +415,14 @@ pub const Model = struct {
 
     pub fn pane_menu_shown(model: *const Model) bool {
         return model.pane_menu_open;
+    }
+
+    pub fn palette_shown(model: *const Model) bool {
+        return model.palette_open;
+    }
+
+    pub fn palette_query_text(model: *const Model) []const u8 {
+        return model.palette_query.text();
     }
 
     pub fn sidebar_expanded(model: *const Model) bool {
@@ -753,6 +766,7 @@ fn setSection(model: *Model, section: Section) void {
     model.section = section;
     model.active_tab = max_tabs;
     model.views_menu_open = false;
+    model.palette_open = false;
     refreshShell(model);
 }
 
@@ -781,6 +795,7 @@ fn openTab(model: *Model, id: []const u8, view: Route) void {
     model.route = view;
     model.views_menu_open = false;
     model.pane_menu_open = false;
+    model.palette_open = false;
     for (0..model.tabs_len) |index| {
         if (!std.mem.eql(u8, model.tabs[index].server_id, id)) continue;
         model.tabs[index].view = view;
@@ -808,6 +823,7 @@ fn activateTab(model: *Model, index: usize) void {
     model.active_tab = index;
     model.views_menu_open = false;
     model.pane_menu_open = false;
+    model.palette_open = false;
     refreshShell(model);
 }
 
@@ -844,6 +860,7 @@ fn setView(model: *Model, view: Route) void {
     model.route = view;
     model.views_menu_open = false;
     model.pane_menu_open = false;
+    model.palette_open = false;
     if (view == .monitor and model.connected) requestMonitor(model);
     refreshShell(model);
 }
@@ -1674,6 +1691,7 @@ fn resetEditor(model: *Model) void {
 }
 
 fn openAddProfile(model: *Model) void {
+    model.palette_open = false;
     resetEditor(model);
     model.editor_port_buffer.set("22");
     model.editor_open = true;
@@ -1681,6 +1699,7 @@ fn openAddProfile(model: *Model) void {
 }
 
 fn openEditProfile(model: *Model) void {
+    model.palette_open = false;
     const profile = findServer(model, model.selected);
     if (profile.id.len == 0) {
         model.status_line = "Select a server profile";
@@ -1999,6 +2018,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .monitor_refresh => requestMonitor(model),
         .show_logs => setView(model, .logs),
         .open_settings => {
+            model.palette_open = false;
             model.settings_open = true;
             model.status_line = "Settings";
         },
@@ -2045,11 +2065,36 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         },
         .toggle_views_menu => model.views_menu_open = !model.views_menu_open,
         .toggle_pane_menu => model.pane_menu_open = !model.pane_menu_open,
+        .open_palette => {
+            model.palette_open = true;
+            model.palette_query.clear();
+            model.views_menu_open = false;
+            model.pane_menu_open = false;
+        },
+        .close_palette => model.palette_open = false,
+        .palette_edit => |edit| model.palette_query.apply(edit),
         .refresh_profiles => {
             reloadProfiles(model);
             model.status_line = "Fleet refreshed";
         },
     }
+}
+
+pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
+    if (keyboard.phase != .key_down) return null;
+    if (keyboard.modifiers.hasCommandModifier() and std.ascii.eqlIgnoreCase(keyboard.key, "k")) return .open_palette;
+    if (keyboard.modifiers.hasCommandModifier() and std.mem.eql(u8, keyboard.key, ",")) return .open_settings;
+    if (std.mem.eql(u8, keyboard.key, "escape")) {
+        if (app_handle) |app| {
+            if (app.model.palette_open) return .close_palette;
+            if (app.model.settings_open) return .close_settings;
+            if (app.model.editor_open) return .close_editor;
+            if (app.model.trust_visible) return .trust_reject;
+            if (app.model.views_menu_open) return .toggle_views_menu;
+            if (app.model.pane_menu_open) return .toggle_pane_menu;
+        }
+    }
+    return null;
 }
 
 const Palette = struct {
@@ -2147,6 +2192,7 @@ pub fn mobileOptions() OarsApp.Options {
         .update_fx = update,
         .init_fx = initFx,
         .tokens_fn = appTokens,
+        .on_key = onKey,
         .markup = .{ .source = app_markup },
     };
 }

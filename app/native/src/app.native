@@ -165,7 +165,10 @@
         </if>
       </row>
       <row gap="10" cross="center">
-        <input text="{fleet_filter_text}" label="Search fleet" placeholder="Search fleet..." on-input="fleet_filter_edit" size="sm" width="245" />
+        <row gap="6" cross="center">
+          <input text="{fleet_filter_text}" label="Search fleet" placeholder="Search fleet..." on-input="fleet_filter_edit" size="sm" width="245" />
+          <button size="icon" variant="ghost" icon="search" label="Command palette" on-press="open_palette" />
+        </row>
         <button size="icon" variant="ghost" icon="{theme_icon}" label="{theme_label}" on-press="toggle_theme" />
         <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh fleet" on-press="refresh_profiles" />
         <row gap="6" cross="center">
@@ -460,6 +463,45 @@
         </column>
       </scroll>
     </else>
+    <if test="{palette_shown}">
+      <dialog text="Command palette" on-dismiss="close_palette">
+        <column width="580" gap="4" padding="12">
+          <spacer height="40" />
+          <input text="{palette_query_text}" label="Command palette search" placeholder="Search commands, servers, and views..." on-input="palette_edit" autofocus="true" />
+          <text foreground="text_muted">ACTIONS</text>
+          <list-item height="30" padding="6" on-press="open_add_profile">Add server</list-item>
+          <list-item height="30" padding="6" on-press="show_overview">Overview</list-item>
+          <list-item height="30" padding="6" on-press="show_servers">Servers</list-item>
+          <list-item height="30" padding="6" on-press="show_activity">Activity</list-item>
+          <list-item height="30" padding="6" on-press="show_automation">Automation</list-item>
+          <list-item height="30" padding="6" on-press="show_security">Security</list-item>
+          <list-item height="30" padding="6" on-press="show_backups_section">Backups</list-item>
+          <list-item height="30" padding="6" on-press="show_ai_context">AI Context</list-item>
+          <list-item height="30" padding="6" on-press="open_settings">Settings</list-item>
+          <list-item height="30" padding="6" icon="{theme_icon}" on-press="toggle_theme">Toggle theme</list-item>
+          <if test="{has_tabs}">
+            <text foreground="text_muted">VIEWS</text>
+            <list-item height="30" padding="6" on-press="show_monitor">Monitor</list-item>
+            <list-item height="30" padding="6" on-press="show_terminal">Terminal</list-item>
+            <list-item height="30" padding="6" on-press="show_files">Files</list-item>
+            <list-item height="30" padding="6" on-press="show_logs">Logs</list-item>
+          </if>
+          <if test="{fleet_empty}">
+            <text foreground="text_muted">No servers yet.</text>
+          </if>
+          <else>
+            <text foreground="text_muted">SERVERS</text>
+            <for each="servers" key="id" as="s">
+              <list-item height="30" padding="6" on-press="open_server:{s.id}">{s.name}</list-item>
+            </for>
+          </else>
+          <row gap="8">
+            <spacer grow="1" />
+            <button size="sm" variant="secondary" on-press="close_palette">Close</button>
+          </row>
+        </column>
+      </dialog>
+    </if>
     <if test="{settings_visible}">
       <dialog text="Settings" on-dismiss="close_settings">
         <column width="560" gap="12" padding="16">
