@@ -1,0 +1,45 @@
+{
+    "$schema": "https://schema.native-sdk.dev/app/v1.json",
+    "id": "app.getoars.native",
+    "name": "oars-native",
+    "display_name": "Oars Native",
+    "description": "Oars native shell. Beta build for the Native SDK migration.",
+    "version": "0.1.0",
+    "icons": ["assets/icon.png"],
+    "platforms": ["macos", "linux", "windows", "ios", "android"],
+    "permissions": ["view", "command", "credentials"],
+    "capabilities": ["native_views", "gpu_surfaces", "credentials"],
+    "shell": {
+        "windows": [
+            {
+                "label": "main",
+                "title": "Oars",
+                "width": 1280,
+                "height": 820,
+                "min_width": 960,
+                "min_height": 600,
+                "views": [
+                    {
+                        "label": "main-canvas",
+                        "kind": "gpu_surface",
+                        "fill": true,
+                        "role": "Oars workspace",
+                        "accessibility_label": "Oars workspace",
+                        "gpu_backend": "metal",
+                        "gpu_pixel_format": "bgra8_unorm",
+                        "gpu_present_mode": "timer",
+                        "gpu_alpha_mode": "opaque",
+                        "gpu_color_space": "srgb",
+                        "gpu_vsync": true
+                    }
+                ]
+            }
+        ]
+    },
+    "security": {
+        "navigation": {
+            "allowed_origins": ["zero://app", "zero://inline"],
+            "external_links": { "action": "deny" }
+        }
+    }
+}

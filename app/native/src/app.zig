@@ -1,0 +1,1313 @@
+const std = @import("std");
+const native_sdk = @import("native_sdk");
+const core = @import("oars_core");
+const core_smoke = @import("core_smoke.zig");
+const known_hosts = @import("known_hosts.zig");
+const openssh = core.openssh;
+const servers = core.servers;
+const ssh = core.ssh;
+
+pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
+
+const canvas = native_sdk.canvas;
+pub const geometry = native_sdk.geometry;
+
+pub const canvas_label = "main-canvas";
+pub const window_width: f32 = 1280;
+pub const window_height: f32 = 820;
+const drain_timer_key: u64 = 1;
+const credential_effect_key: u64 = 10;
+
+var data_dir_storage: [1024]u8 = undefined;
+var data_dir: []const u8 = "";
+var known_hosts_path_buf: [2048]u8 = undefined;
+var known_hosts_path: []const u8 = "";
+var servers_path_buf: [2048]u8 = undefined;
+var servers_path: []const u8 = "";
+var app_io: std.Io = undefined;
+var profile_arena: std.heap.ArenaAllocator = undefined;
+var profile_arena_ready = false;
+var profile_store: servers.Store = undefined;
+
+pub const app_permissions = [_][]const u8{ native_sdk.security.permission_command, native_sdk.security.permission_view, native_sdk.security.permission_credentials };
+const shell_views = [_]native_sdk.ShellView{
+    .{ .label = canvas_label, .kind = .gpu_surface, .fill = true, .role = "Oars workspace", .accessibility_label = "Oars workspace", .gpu_backend = .metal, .gpu_pixel_format = .bgra8_unorm, .gpu_present_mode = .timer, .gpu_alpha_mode = .@"opaque", .gpu_color_space = .srgb, .gpu_vsync = true },
+};
+const shell_windows = [_]native_sdk.ShellWindow{.{
+    .label = "main",
+    .title = "Oars",
+    .width = window_width,
+    .height = window_height,
+    .min_width = 960,
+    .min_height = 600,
+    .views = &shell_views,
+}};
+pub const shell_scene: native_sdk.ShellConfig = .{ .windows = &shell_windows };
+
+pub const Route = enum { terminal, files, monitor, logs, settings };
+
+pub const Msg = union(enum) {
+    select_server: []const u8,
+    ping_core,
+    feed_demo,
+    connect_ssh,
+    disconnect_ssh,
+    open_add_profile,
+    open_edit_profile,
+    close_editor,
+    editor_name_edit: canvas.TextInputEvent,
+    editor_host_edit: canvas.TextInputEvent,
+    editor_user_edit: canvas.TextInputEvent,
+    editor_port_edit: canvas.TextInputEvent,
+    editor_key_edit: canvas.TextInputEvent,
+    editor_auth_password,
+    editor_auth_key,
+    editor_auth_agent,
+    editor_toggle_passphrase,
+    save_profile,
+    delete_profile,
+    confirm_delete_profile,
+    save_password,
+    forget_password,
+    password_edit: canvas.TextInputEvent,
+    credential_result: native_sdk.EffectCredentialsResult,
+    trust_accept,
+    trust_reject,
+    show_terminal,
+    show_files,
+    show_monitor,
+    show_logs,
+    open_settings,
+    drain: native_sdk.EffectTimer,
+
+    pub const view_unbound = .{ "drain", "credential_result" };
+};
+
+pub const Model = struct {
+    servers: []const servers.Server = &.{},
+    selected: []const u8 = "",
+    route: Route = .terminal,
+    connected: bool = false,
+    status_line: []const u8 = "Ready",
+    terminal_key: u64 = 1,
+    password_buffer: canvas.TextBuffer(128) = .{},
+    pending_auth: PendingAuth = .none,
+    pending_profile_buf: [64]u8 = undefined,
+    pending_profile_len: usize = 0,
+    editor_open: bool = false,
+    editor_confirm_delete: bool = false,
+    editor_key_has_passphrase: bool = false,
+    editor_auth: servers.AuthMethod = .password,
+    editor_original_buf: [64]u8 = undefined,
+    editor_original_len: usize = 0,
+    editor_name_buffer: canvas.TextBuffer(64) = .{},
+    editor_host_buffer: canvas.TextBuffer(128) = .{},
+    editor_user_buffer: canvas.TextBuffer(64) = .{},
+    editor_port_buffer: canvas.TextBuffer(8) = .{},
+    editor_key_buffer: canvas.TextBuffer(256) = .{},
+    editor_error_buf: [256]u8 = undefined,
+    editor_error_len: usize = 0,
+    ping_buffer: [256]u8 = undefined,
+    ping_len: usize = 0,
+    connection_note: [256]u8 = undefined,
+    connection_note_len: usize = 0,
+    trust_visible: bool = false,
+    trust_changed: bool = false,
+    trust_port: u16 = 22,
+    trust_fingerprint_buf: [64]u8 = undefined,
+    trust_fingerprint_len: usize = 0,
+    trust_old_buf: [64]u8 = undefined,
+    trust_old_len: usize = 0,
+    trust_algorithm_buf: [32]u8 = undefined,
+    trust_algorithm_len: usize = 0,
+    trust_host_buf: [256]u8 = undefined,
+    trust_host_len: usize = 0,
+
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len" };
+
+    pub fn selected_name(model: *const Model) []const u8 {
+        return findServer(model, model.selected).name;
+    }
+
+    pub fn selected_host(model: *const Model) []const u8 {
+        return findServer(model, model.selected).host;
+    }
+
+    pub fn selected_user(model: *const Model) []const u8 {
+        return findServer(model, model.selected).user;
+    }
+
+    pub fn status_text(model: *const Model) []const u8 {
+        return if (model.connected) "Connected" else "Disconnected";
+    }
+
+    pub fn route_title(model: *const Model) []const u8 {
+        return switch (model.route) {
+            .terminal => "Terminal",
+            .files => "Files",
+            .monitor => "Monitor",
+            .logs => "Logs",
+            .settings => "Settings",
+        };
+    }
+
+    pub fn core_note(model: *const Model) []const u8 {
+        return if (model.ping_len == 0) "Zig core linked" else model.ping_buffer[0..model.ping_len];
+    }
+
+    pub fn is_terminal(model: *const Model) bool {
+        return model.route == .terminal;
+    }
+
+    pub fn is_files(model: *const Model) bool {
+        return model.route == .files;
+    }
+
+    pub fn is_monitor(model: *const Model) bool {
+        return model.route == .monitor;
+    }
+
+    pub fn is_logs(model: *const Model) bool {
+        return model.route == .logs;
+    }
+
+    pub fn is_settings(model: *const Model) bool {
+        return model.route == .settings;
+    }
+
+    pub fn trust_fingerprint(model: *const Model) []const u8 {
+        return model.trust_fingerprint_buf[0..model.trust_fingerprint_len];
+    }
+
+    pub fn trust_old_fingerprint(model: *const Model) []const u8 {
+        return model.trust_old_buf[0..model.trust_old_len];
+    }
+
+    pub fn trust_algorithm(model: *const Model) []const u8 {
+        return model.trust_algorithm_buf[0..model.trust_algorithm_len];
+    }
+
+    pub fn trust_host(model: *const Model) []const u8 {
+        return model.trust_host_buf[0..model.trust_host_len];
+    }
+
+    pub fn password_text(model: *const Model) []const u8 {
+        return model.password_buffer.text();
+    }
+
+    pub fn editor_name_text(model: *const Model) []const u8 {
+        return model.editor_name_buffer.text();
+    }
+
+    pub fn editor_host_text(model: *const Model) []const u8 {
+        return model.editor_host_buffer.text();
+    }
+
+    pub fn editor_user_text(model: *const Model) []const u8 {
+        return model.editor_user_buffer.text();
+    }
+
+    pub fn editor_port_text(model: *const Model) []const u8 {
+        return model.editor_port_buffer.text();
+    }
+
+    pub fn editor_key_text(model: *const Model) []const u8 {
+        return model.editor_key_buffer.text();
+    }
+
+    pub fn editor_is_password(model: *const Model) bool {
+        return model.editor_auth == .password;
+    }
+
+    pub fn editor_is_key(model: *const Model) bool {
+        return model.editor_auth == .key;
+    }
+
+    pub fn editor_is_agent(model: *const Model) bool {
+        return model.editor_auth == .agent;
+    }
+
+    pub fn editor_editing(model: *const Model) bool {
+        return model.editor_original_len > 0;
+    }
+
+    pub fn editor_has_error(model: *const Model) bool {
+        return model.editor_error_len > 0;
+    }
+
+    pub fn editor_error(model: *const Model) []const u8 {
+        return model.editor_error_buf[0..model.editor_error_len];
+    }
+};
+
+pub const Effects = native_sdk.Effects(Msg);
+
+const empty_server = servers.Server{ .id = "", .name = "No server", .host = "", .user = "" };
+
+fn findServer(model: *const Model, id: []const u8) *const servers.Server {
+    for (model.servers) |*server| {
+        if (std.mem.eql(u8, server.id, id)) return server;
+    }
+    return &empty_server;
+}
+
+fn devEnv(name: [*:0]const u8) ?[]const u8 {
+    const value = std.c.getenv(name) orelse return null;
+    return std.mem.span(value);
+}
+
+fn resolveDataPaths(init: std.process.Init) void {
+    var data_buffer: [1024]u8 = undefined;
+    var resolved_dir: []const u8 = "";
+
+    if (init.environ_map.get("OARS_NATIVE_DATA_DIR")) |override| {
+        resolved_dir = override;
+    } else {
+        const env = native_sdk.app_dirs.Env{
+            .home = init.environ_map.get("HOME"),
+            .xdg_data_home = init.environ_map.get("XDG_DATA_HOME"),
+            .local_app_data = init.environ_map.get("LOCALAPPDATA"),
+            .app_data = init.environ_map.get("APPDATA"),
+            .temp = init.environ_map.get("TEMP"),
+            .tmp = init.environ_map.get("TMP"),
+            .tmpdir = init.environ_map.get("TMPDIR"),
+        };
+        if (native_sdk.app_dirs.resolveOne(.{ .name = "Oars Native" }, native_sdk.app_dirs.currentPlatform(), env, .data, &data_buffer)) |resolved| {
+            resolved_dir = resolved;
+        } else |_| {
+            const home = init.environ_map.get("HOME") orelse return;
+            resolved_dir = std.fmt.bufPrint(&data_buffer, "{s}/.oars-native", .{home}) catch return;
+        }
+    }
+
+    std.Io.Dir.cwd().createDirPath(init.io, resolved_dir) catch {};
+    var absolute_buffer: [1024]u8 = undefined;
+    if (std.Io.Dir.cwd().realPathFile(init.io, resolved_dir, &absolute_buffer)) |length| {
+        @memcpy(data_dir_storage[0..length], absolute_buffer[0..length]);
+        data_dir = data_dir_storage[0..length];
+    } else |_| {
+        const length = @min(resolved_dir.len, data_dir_storage.len);
+        @memcpy(data_dir_storage[0..length], resolved_dir[0..length]);
+        data_dir = data_dir_storage[0..length];
+    }
+
+    known_hosts_path = native_sdk.app_dirs.join(native_sdk.app_dirs.currentPlatform(), &known_hosts_path_buf, &.{ data_dir, "known_hosts.json" }) catch "";
+    servers_path = native_sdk.app_dirs.join(native_sdk.app_dirs.currentPlatform(), &servers_path_buf, &.{ data_dir, "servers.json" }) catch "";
+}
+
+const Auth = union(enum) {
+    password: []u8,
+    key: struct {
+        path: []u8,
+        passphrase: []u8,
+    },
+};
+
+const AuthKind = enum { password, key };
+const PendingAuth = enum { none, password, passphrase };
+
+const Connection = struct {
+    allocator: std.mem.Allocator,
+    thread: ?std.Thread = null,
+    connected: std.atomic.Value(bool) = .init(false),
+    finished: std.atomic.Value(bool) = .init(false),
+    stop: std.atomic.Value(bool) = .init(false),
+    output_mutex: std.atomic.Mutex = .unlocked,
+    output: [64 * 1024]u8 = undefined,
+    output_start: usize = 0,
+    output_len: usize = 0,
+    input_mutex: std.atomic.Mutex = .unlocked,
+    input: [16 * 1024]u8 = undefined,
+    input_start: usize = 0,
+    input_len: usize = 0,
+    resize_mutex: std.atomic.Mutex = .unlocked,
+    resize_pending: bool = false,
+    resize_cols: u16 = 80,
+    resize_rows: u16 = 24,
+    error_buf: [256]u8 = undefined,
+    error_len: usize = 0,
+    trust_mutex: std.atomic.Mutex = .unlocked,
+    trust_pending: bool = false,
+    trust_decided: bool = false,
+    trust_accept: bool = false,
+    trust_changed: bool = false,
+    trust_fingerprint: [64]u8 = undefined,
+    trust_fingerprint_len: usize = 0,
+    trust_old: [64]u8 = undefined,
+    trust_old_len: usize = 0,
+    trust_algorithm: []const u8 = "",
+    trust_host: []const u8 = "",
+    trust_port: u16 = 22,
+
+    fn create(allocator: std.mem.Allocator) !*Connection {
+        const self = try allocator.create(Connection);
+        self.* = .{ .allocator = allocator };
+        return self;
+    }
+
+    fn lockSpin(mutex: *std.atomic.Mutex) void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn pushOutput(self: *Connection, bytes: []const u8) void {
+        lockSpin(&self.output_mutex);
+        defer self.output_mutex.unlock();
+        for (bytes) |byte| {
+            if (self.output_len == self.output.len) {
+                self.output_start = (self.output_start + 1) % self.output.len;
+                self.output_len -= 1;
+            }
+            const index = (self.output_start + self.output_len) % self.output.len;
+            self.output[index] = byte;
+            self.output_len += 1;
+        }
+    }
+
+    fn takeOutput(self: *Connection, out: []u8) usize {
+        lockSpin(&self.output_mutex);
+        defer self.output_mutex.unlock();
+        const count = @min(self.output_len, out.len);
+        var index: usize = 0;
+        while (index < count) : (index += 1) {
+            out[index] = self.output[(self.output_start + index) % self.output.len];
+        }
+        self.output_start = (self.output_start + count) % self.output.len;
+        self.output_len -= count;
+        return count;
+    }
+
+    fn pushInput(self: *Connection, bytes: []const u8) void {
+        lockSpin(&self.input_mutex);
+        defer self.input_mutex.unlock();
+        for (bytes) |byte| {
+            if (self.input_len == self.input.len) {
+                self.input_start = (self.input_start + 1) % self.input.len;
+                self.input_len -= 1;
+            }
+            const index = (self.input_start + self.input_len) % self.input.len;
+            self.input[index] = byte;
+            self.input_len += 1;
+        }
+    }
+
+    fn takeInput(self: *Connection, out: []u8) usize {
+        lockSpin(&self.input_mutex);
+        defer self.input_mutex.unlock();
+        const count = @min(self.input_len, out.len);
+        var index: usize = 0;
+        while (index < count) : (index += 1) {
+            out[index] = self.input[(self.input_start + index) % self.input.len];
+        }
+        self.input_start = (self.input_start + count) % self.input.len;
+        self.input_len -= count;
+        return count;
+    }
+
+    fn setResize(self: *Connection, cols: u16, rows: u16) void {
+        lockSpin(&self.resize_mutex);
+        defer self.resize_mutex.unlock();
+        self.resize_cols = cols;
+        self.resize_rows = rows;
+        self.resize_pending = true;
+    }
+
+    fn takeResize(self: *Connection) ?struct { cols: u16, rows: u16 } {
+        lockSpin(&self.resize_mutex);
+        defer self.resize_mutex.unlock();
+        if (!self.resize_pending) return null;
+        self.resize_pending = false;
+        return .{ .cols = self.resize_cols, .rows = self.resize_rows };
+    }
+
+    fn setError(self: *Connection, message: []const u8) void {
+        const count = @min(message.len, self.error_buf.len);
+        @memcpy(self.error_buf[0..count], message[0..count]);
+        self.error_len = count;
+    }
+
+    fn errorText(self: *const Connection) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+
+    fn setTrustPrompt(self: *Connection, host: []const u8, port: u16, fingerprint: []const u8, algorithm: []const u8, old: ?[]const u8) void {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        self.trust_pending = true;
+        self.trust_decided = false;
+        self.trust_accept = false;
+        self.trust_host = host;
+        self.trust_port = port;
+        self.trust_algorithm = algorithm;
+        const count = @min(fingerprint.len, self.trust_fingerprint.len);
+        @memcpy(self.trust_fingerprint[0..count], fingerprint[0..count]);
+        self.trust_fingerprint_len = count;
+        self.trust_old_len = 0;
+        self.trust_changed = false;
+        if (old) |old_fingerprint| {
+            const old_count = @min(old_fingerprint.len, self.trust_old.len);
+            @memcpy(self.trust_old[0..old_count], old_fingerprint[0..old_count]);
+            self.trust_old_len = old_count;
+            self.trust_changed = true;
+        }
+    }
+
+    fn trustPending(self: *Connection) bool {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        return self.trust_pending;
+    }
+
+    fn trustChanged(self: *Connection) bool {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        return self.trust_changed;
+    }
+
+    fn copyTrustFingerprint(self: *Connection, out: []u8) []const u8 {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        const count = @min(self.trust_fingerprint_len, out.len);
+        @memcpy(out[0..count], self.trust_fingerprint[0..count]);
+        return out[0..count];
+    }
+
+    fn copyTrustOld(self: *Connection, out: []u8) []const u8 {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        const count = @min(self.trust_old_len, out.len);
+        @memcpy(out[0..count], self.trust_old[0..count]);
+        return out[0..count];
+    }
+
+    fn trustAlgorithm(self: *Connection) []const u8 {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        return self.trust_algorithm;
+    }
+
+    fn trustHost(self: *Connection) []const u8 {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        return self.trust_host;
+    }
+
+    fn trustPort(self: *Connection) u16 {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        return self.trust_port;
+    }
+
+    fn decideTrust(self: *Connection, accept: bool) void {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        self.trust_accept = accept;
+        self.trust_decided = true;
+    }
+
+    fn waitTrust(self: *Connection, io: std.Io) bool {
+        while (true) {
+            lockSpin(&self.trust_mutex);
+            const decided = self.trust_decided;
+            const accept = self.trust_accept;
+            self.trust_mutex.unlock();
+            if (decided) return accept;
+            if (self.stop.load(.acquire)) return false;
+            std.Io.sleep(io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+        }
+    }
+
+    fn clearTrust(self: *Connection) void {
+        lockSpin(&self.trust_mutex);
+        defer self.trust_mutex.unlock();
+        self.trust_pending = false;
+        self.trust_decided = false;
+        self.trust_accept = false;
+    }
+
+    fn stopRequested(context: ?*anyopaque) bool {
+        const self: *Connection = @ptrCast(@alignCast(context.?));
+        return self.stop.load(.acquire);
+    }
+
+    fn authKey(self: *Connection, io: std.Io, session: *ssh.Session, user: []const u8, path: []const u8, passphrase: []const u8) !void {
+        const key_bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, self.allocator, .limited(256 * 1024));
+        defer self.allocator.free(key_bytes);
+
+        var public_owned: ?[]u8 = null;
+        defer if (public_owned) |bytes| self.allocator.free(bytes);
+        var public_bytes: []const u8 = "";
+        var public_path_buffer: [2048]u8 = undefined;
+        if (std.fmt.bufPrint(&public_path_buffer, "{s}.pub", .{path})) |public_path| {
+            public_owned = std.Io.Dir.cwd().readFileAlloc(io, public_path, self.allocator, .limited(64 * 1024)) catch null;
+            if (public_owned) |bytes| public_bytes = bytes;
+        } else |_| {}
+
+        const user_z = try self.allocator.dupeZ(u8, user);
+        defer self.allocator.free(user_z);
+
+        if (openssh.parse(self.allocator, key_bytes, passphrase)) |parsed_value| {
+            var parsed = parsed_value;
+            defer parsed.deinit(self.allocator);
+            if (parsed.ed25519_seed) |seed| {
+                const key_pair = try std.crypto.sign.Ed25519.KeyPair.generateDeterministic(seed);
+                try session.authEd25519(io, user_z, parsed.public_wire, &key_pair);
+            } else {
+                try session.authKeyMemory(io, user, public_bytes, key_bytes, passphrase);
+            }
+        } else |parse_error| switch (parse_error) {
+            error.NotOpenSsh => try session.authKeyMemory(io, user, public_bytes, key_bytes, passphrase),
+            else => return parse_error,
+        }
+    }
+
+    fn run(self: *Connection, host: []const u8, port: u16, user: []const u8, auth: Auth, profile_fingerprint: ?[]const u8) void {
+        defer self.finished.store(true, .release);
+        defer switch (auth) {
+            .password => |secret| self.allocator.free(secret),
+            .key => |key| {
+                self.allocator.free(key.path);
+                self.allocator.free(key.passphrase);
+            },
+        };
+
+        var threaded = std.Io.Threaded.init(self.allocator, .{});
+        defer threaded.deinit();
+        const io = threaded.io();
+
+        var session = ssh.Session.init(self.allocator) catch {
+            self.setError("ssh init failed");
+            return;
+        };
+        defer session.disconnect(io);
+        session.setStop(Connection.stopRequested, self);
+
+        session.connect(io, host, port) catch |err| {
+            self.setError(@errorName(err));
+            return;
+        };
+        if (self.stop.load(.acquire)) return;
+
+        if (known_hosts_path.len == 0) {
+            self.setError("known_hosts path unavailable");
+            return;
+        }
+
+        var fingerprint_buffer: [64]u8 = undefined;
+        const fingerprint = session.hostKeyFingerprint(&fingerprint_buffer) catch {
+            self.setError("host key unavailable");
+            return;
+        };
+        const algorithm = session.hostKeyAlgorithm() catch .unknown;
+        const known = known_hosts.check(io, self.allocator, known_hosts_path, host, port, fingerprint) catch |err| {
+            self.setError(@errorName(err));
+            return;
+        };
+
+        var prompt = false;
+        var old_fingerprint: ?[]const u8 = null;
+        if (known.found) {
+            if (known.changed) {
+                prompt = true;
+                old_fingerprint = known.old_fingerprint[0..known.old_len];
+            }
+        } else if (profile_fingerprint) |stored_fingerprint| {
+            if (std.mem.eql(u8, stored_fingerprint, fingerprint)) {
+                known_hosts.save(io, self.allocator, known_hosts_path, host, port, algorithm.label(), fingerprint) catch |err| {
+                    self.setError(@errorName(err));
+                    return;
+                };
+            } else {
+                prompt = true;
+                old_fingerprint = stored_fingerprint;
+            }
+        } else {
+            prompt = true;
+        }
+
+        if (prompt) {
+            self.setTrustPrompt(host, port, fingerprint, algorithm.label(), old_fingerprint);
+            if (!self.waitTrust(io)) {
+                self.clearTrust();
+                self.setError("host key not trusted");
+                return;
+            }
+            known_hosts.save(io, self.allocator, known_hosts_path, host, port, algorithm.label(), fingerprint) catch |err| {
+                self.clearTrust();
+                self.setError(@errorName(err));
+                return;
+            };
+        }
+        self.clearTrust();
+
+        switch (auth) {
+            .password => |password| session.authPassword(io, user, password) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            },
+            .key => |key| self.authKey(io, &session, user, key.path, key.passphrase) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            },
+        }
+
+        const channel = session.openChannel(io) catch |err| {
+            self.setError(@errorName(err));
+            return;
+        };
+        defer channel.close(io);
+
+        channel.requestPty(io, 100, 32) catch |err| {
+            self.setError(@errorName(err));
+            return;
+        };
+        channel.shell(io) catch |err| {
+            self.setError(@errorName(err));
+            return;
+        };
+
+        self.connected.store(true, .release);
+
+        var read_buffer: [4096]u8 = undefined;
+        while (!self.stop.load(.acquire)) {
+            var worked = false;
+
+            if (self.takeResize()) |size| {
+                channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
+                worked = true;
+            }
+
+            var input_buffer: [4096]u8 = undefined;
+            const input_count = self.takeInput(&input_buffer);
+            if (input_count > 0) {
+                var offset: usize = 0;
+                while (offset < input_count) {
+                    const written = channel.write(input_buffer[offset..input_count]);
+                    if (written == 0) break;
+                    offset += written;
+                }
+                if (offset < input_count) self.pushInput(input_buffer[offset..input_count]);
+                worked = true;
+            }
+
+            var read_any = false;
+            while (true) {
+                switch (channel.read(&read_buffer)) {
+                    .data => |count| {
+                        self.pushOutput(read_buffer[0..count]);
+                        read_any = true;
+                    },
+                    .again => break,
+                    .eof => return,
+                }
+            }
+
+            if (!worked and !read_any) {
+                std.Io.sleep(io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+            }
+        }
+    }
+};
+
+var active_connection: ?*Connection = null;
+
+const TerminalTransport = struct {
+    fn write(_: *anyopaque, _: u64, bytes: []const u8) bool {
+        const connection = active_connection orelse return false;
+        connection.pushInput(bytes);
+        return true;
+    }
+
+    fn resize(_: *anyopaque, _: u64, cols: u16, rows: u16) void {
+        const connection = active_connection orelse return;
+        connection.setResize(cols, rows);
+    }
+};
+
+fn reloadProfiles(model: *Model) void {
+    if (!profile_arena_ready) return;
+    const loaded = profile_store.loadParsed(app_io) catch null;
+    model.servers = if (loaded) |value| value.parsed.value else &.{};
+    if (model.servers.len == 0) {
+        model.selected = "";
+        return;
+    }
+    if (findServer(model, model.selected).id.len == 0) {
+        model.selected = model.servers[0].id;
+    }
+}
+
+fn credentialAccount(buffer: []u8, profile_id: []const u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "{s}", .{profile_id}) catch "";
+}
+
+fn freeAuth(auth: Auth) void {
+    switch (auth) {
+        .password => |secret| std.heap.page_allocator.free(secret),
+        .key => |key| {
+            std.heap.page_allocator.free(key.path);
+            std.heap.page_allocator.free(key.passphrase);
+        },
+    }
+}
+
+fn requestCredential(model: *Model, fx: *Effects, profile: *const servers.Server, pending: PendingAuth) void {
+    var buffer: [320]u8 = undefined;
+    const account = credentialAccount(&buffer, profile.id);
+    if (account.len == 0) {
+        model.status_line = "Cannot build the credential key";
+        return;
+    }
+
+    const length = @min(profile.id.len, model.pending_profile_buf.len);
+    @memcpy(model.pending_profile_buf[0..length], profile.id[0..length]);
+    model.pending_profile_len = length;
+    model.pending_auth = pending;
+    model.status_line = if (pending == .password) "Unlocking password..." else "Unlocking key passphrase...";
+
+    fx.credentialsGet(.{
+        .key = credential_effect_key,
+        .credential_key = account,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+}
+
+fn startConnection(model: *Model, profile: *const servers.Server, kind: AuthKind, secret: []const u8) void {
+    if (active_connection != null) {
+        model.status_line = "Already connected";
+        return;
+    }
+
+    const allocator = std.heap.page_allocator;
+    const auth: Auth = switch (kind) {
+        .password => .{ .password = allocator.dupe(u8, secret) catch {
+            model.status_line = "Cannot allocate the credential";
+            return;
+        } },
+        .key => blk: {
+            if (profile.key_path.len == 0) {
+                model.status_line = "Profile has no private key path";
+                return;
+            }
+            const home = devEnv("HOME");
+            const path = servers.expandHome(allocator, profile.key_path, home) catch {
+                model.status_line = "Cannot prepare the key path";
+                return;
+            };
+            const passphrase = allocator.dupe(u8, secret) catch {
+                allocator.free(path);
+                model.status_line = "Cannot allocate the key passphrase";
+                return;
+            };
+            break :blk .{ .key = .{ .path = @constCast(path), .passphrase = passphrase } };
+        },
+    };
+
+    const connection = Connection.create(allocator) catch {
+        freeAuth(auth);
+        model.status_line = "Cannot allocate connection";
+        return;
+    };
+    active_connection = connection;
+    model.connected = false;
+    model.pending_auth = .none;
+    model.pending_profile_len = 0;
+    model.status_line = "Connecting...";
+
+    const profile_fingerprint = if (profile.host_fingerprint) |value| if (value.len > 0) value else null else null;
+    connection.thread = std.Thread.spawn(.{}, Connection.run, .{ connection, profile.host, profile.port, profile.user, auth, profile_fingerprint }) catch {
+        active_connection = null;
+        freeAuth(auth);
+        std.heap.page_allocator.destroy(connection);
+        model.status_line = "Cannot start SSH worker";
+        return;
+    };
+}
+
+fn connectSsh(model: *Model, fx: *Effects) void {
+    if (active_connection != null) {
+        model.status_line = "Already connected";
+        return;
+    }
+    if (model.pending_auth != .none) {
+        model.status_line = "Credential request already pending";
+        return;
+    }
+
+    const profile = findServer(model, model.selected);
+    if (profile.id.len == 0) {
+        model.status_line = "Select a server profile";
+        return;
+    }
+
+    switch (profile.auth_method) {
+        .password => requestCredential(model, fx, profile, .password),
+        .key => {
+            if (profile.key_has_passphrase) {
+                requestCredential(model, fx, profile, .passphrase);
+            } else {
+                startConnection(model, profile, .key, "");
+            }
+        },
+        .agent => model.status_line = "SSH agent auth is not wired yet",
+    }
+}
+
+fn savePassword(model: *Model, fx: *Effects) void {
+    if (model.pending_auth != .none) {
+        model.status_line = "Wait for the pending credential request";
+        return;
+    }
+    const profile = findServer(model, model.selected);
+    if (profile.id.len == 0) {
+        model.status_line = "Select a server profile";
+        return;
+    }
+    const secret = model.password_buffer.text();
+    if (secret.len == 0) {
+        model.status_line = "Enter a credential first";
+        return;
+    }
+
+    var buffer: [320]u8 = undefined;
+    const account = credentialAccount(&buffer, profile.id);
+    fx.credentialsSet(.{
+        .key = credential_effect_key,
+        .credential_key = account,
+        .secret = secret,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.status_line = "Saving credential...";
+}
+
+fn forgetPassword(model: *Model, fx: *Effects) void {
+    if (model.pending_auth != .none) {
+        model.status_line = "Wait for the pending credential request";
+        return;
+    }
+    const profile = findServer(model, model.selected);
+    if (profile.id.len == 0) {
+        model.status_line = "Select a server profile";
+        return;
+    }
+
+    var buffer: [320]u8 = undefined;
+    const account = credentialAccount(&buffer, profile.id);
+    fx.credentialsDelete(.{
+        .key = credential_effect_key,
+        .credential_key = account,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.status_line = "Removing credential...";
+}
+
+fn setEditorError(model: *Model, message: []const u8) void {
+    const length = @min(message.len, model.editor_error_buf.len);
+    @memcpy(model.editor_error_buf[0..length], message[0..length]);
+    model.editor_error_len = length;
+}
+
+fn resetEditor(model: *Model) void {
+    model.editor_open = false;
+    model.editor_confirm_delete = false;
+    model.editor_key_has_passphrase = false;
+    model.editor_auth = .password;
+    model.editor_original_len = 0;
+    model.editor_name_buffer.clear();
+    model.editor_host_buffer.clear();
+    model.editor_user_buffer.clear();
+    model.editor_port_buffer.clear();
+    model.editor_key_buffer.clear();
+    model.editor_error_len = 0;
+}
+
+fn openAddProfile(model: *Model) void {
+    resetEditor(model);
+    model.editor_port_buffer.set("22");
+    model.editor_open = true;
+    model.status_line = "New profile";
+}
+
+fn openEditProfile(model: *Model) void {
+    const profile = findServer(model, model.selected);
+    if (profile.id.len == 0) {
+        model.status_line = "Select a server profile";
+        return;
+    }
+
+    resetEditor(model);
+    const length = @min(profile.id.len, model.editor_original_buf.len);
+    @memcpy(model.editor_original_buf[0..length], profile.id[0..length]);
+    model.editor_original_len = length;
+    model.editor_name_buffer.set(profile.name);
+    model.editor_host_buffer.set(profile.host);
+    model.editor_user_buffer.set(profile.user);
+    var port_buffer: [8]u8 = undefined;
+    model.editor_port_buffer.set(std.fmt.bufPrint(&port_buffer, "{d}", .{profile.port}) catch "22");
+    model.editor_key_buffer.set(profile.key_path);
+    model.editor_auth = profile.auth_method;
+    model.editor_key_has_passphrase = profile.key_has_passphrase;
+    model.editor_open = true;
+    model.status_line = "Edit profile";
+}
+
+fn saveProfile(model: *Model) void {
+    const name = model.editor_name_buffer.text();
+    const host = model.editor_host_buffer.text();
+    const user = model.editor_user_buffer.text();
+    const port_text = model.editor_port_buffer.text();
+    const key_path = model.editor_key_buffer.text();
+
+    if (std.mem.trim(u8, name, " \t").len == 0) {
+        setEditorError(model, "Enter a profile name");
+        return;
+    }
+    if (std.mem.trim(u8, host, " \t").len == 0) {
+        setEditorError(model, "Enter a host");
+        return;
+    }
+    if (std.mem.trim(u8, user, " \t").len == 0) {
+        setEditorError(model, "Enter a user");
+        return;
+    }
+    const port = std.fmt.parseInt(u16, port_text, 10) catch {
+        setEditorError(model, "Enter a valid port");
+        return;
+    };
+    if (port == 0) {
+        setEditorError(model, "Enter a valid port");
+        return;
+    }
+    if (model.editor_auth == .key and std.mem.trim(u8, key_path, " \t").len == 0) {
+        setEditorError(model, "Enter the private key path");
+        return;
+    }
+
+    const editing = model.editor_original_len > 0;
+    const original = model.editor_original_buf[0..model.editor_original_len];
+    var existing: ?*const servers.Server = null;
+    if (editing) {
+        const found = findServer(model, original);
+        if (found.id.len == 0) {
+            setEditorError(model, "The profile no longer exists");
+            return;
+        }
+        existing = found;
+    }
+
+    const now_ns = std.Io.Timestamp.now(app_io, .real).nanoseconds;
+    const now_s: i64 = @intCast(@divTrunc(now_ns, std.time.ns_per_s));
+    const id = if (editing) original else servers.makeId(profile_arena.allocator(), now_ns) catch {
+        setEditorError(model, "Cannot create a profile id");
+        return;
+    };
+
+    const server = servers.Server{
+        .id = id,
+        .name = name,
+        .host = host,
+        .port = port,
+        .user = user,
+        .auth_method = model.editor_auth,
+        .key_path = if (model.editor_auth == .key) key_path else "",
+        .key_has_passphrase = model.editor_auth == .key and model.editor_key_has_passphrase,
+        .host_fingerprint = if (existing) |value| value.host_fingerprint else null,
+        .history_shell = if (existing) |value| value.history_shell else .off,
+        .group = if (existing) |value| value.group else "",
+        .tags = if (existing) |value| value.tags else &.{},
+        .via_server_id = if (existing) |value| value.via_server_id else null,
+        .created_at = if (existing) |value| value.created_at else now_s,
+        .updated_at = now_s,
+    };
+
+    profile_store.upsert(app_io, server) catch {
+        setEditorError(model, "Cannot save the profile");
+        return;
+    };
+
+    reloadProfiles(model);
+    if (findServer(model, id).id.len == 0) {
+        model.selected = if (model.servers.len > 0) model.servers[0].id else "";
+    } else {
+        model.selected = id;
+    }
+    resetEditor(model);
+    model.status_line = "Profile saved";
+}
+
+fn deleteProfile(model: *Model, confirm: bool) void {
+    if (model.editor_original_len == 0) return;
+    if (!confirm) {
+        model.editor_confirm_delete = true;
+        return;
+    }
+
+    const id = model.editor_original_buf[0..model.editor_original_len];
+    profile_store.delete(app_io, id) catch {
+        setEditorError(model, "Cannot delete the profile");
+        return;
+    };
+    reloadProfiles(model);
+    resetEditor(model);
+    model.status_line = "Profile deleted";
+}
+
+fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsResult) void {
+    if (result.operation == .get) {
+        if (model.pending_auth == .none) return;
+        const pending = model.pending_auth;
+        const profile = findServer(model, model.pending_profile_buf[0..model.pending_profile_len]);
+        model.pending_auth = .none;
+        model.pending_profile_len = 0;
+        if (profile.id.len == 0) {
+            model.status_line = "The selected profile changed";
+            return;
+        }
+
+        switch (result.outcome) {
+            .ok => {
+                const kind: AuthKind = if (pending == .password) .password else .key;
+                startConnection(model, profile, kind, result.bytes);
+            },
+            .miss => {
+                if (pending == .password) {
+                    if (devEnv("OARS_TEST_SSH_PASSWORD")) |secret| {
+                        startConnection(model, profile, .password, secret);
+                    } else {
+                        model.status_line = "No stored password. Save it in Settings.";
+                    }
+                } else {
+                    if (devEnv("OARS_TEST_SSH_PASSPHRASE")) |secret| {
+                        startConnection(model, profile, .key, secret);
+                    } else {
+                        model.status_line = "No stored key passphrase. Save it in Settings.";
+                    }
+                }
+            },
+            .locked => model.status_line = "Credential store is locked",
+            .denied => model.status_line = "Credential access denied",
+            .io_failed => model.status_line = "Credential store failed",
+            .over_bound, .rejected => model.status_line = "Credential request failed",
+        }
+        return;
+    }
+
+    if (result.outcome == .ok) {
+        if (result.operation == .set) {
+            model.password_buffer.clear();
+            model.status_line = "Credential saved";
+        } else {
+            model.status_line = "Credential removed";
+        }
+        return;
+    }
+
+    model.status_line = switch (result.outcome) {
+        .miss => "Credential was not stored",
+        .locked => "Credential store is locked",
+        .denied => "Credential access denied",
+        .io_failed => "Credential store failed",
+        .over_bound, .rejected => "Credential request failed",
+        .ok => "Credential request complete",
+    };
+}
+
+pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
+    switch (msg) {
+        .select_server => |id| {
+            for (model.servers) |server| {
+                if (!std.mem.eql(u8, server.id, id)) continue;
+                if (active_connection) |connection| connection.stop.store(true, .release);
+                model.selected = server.id;
+                model.connected = false;
+                model.pending_auth = .none;
+                model.pending_profile_len = 0;
+                model.status_line = "Selected";
+                return;
+            }
+        },
+        .ping_core => {
+            const quoted = core_smoke.quoteInto(&model.ping_buffer, model.selected_host());
+            model.ping_len = quoted.len;
+            model.status_line = "Core call complete";
+        },
+        .feed_demo => {
+            if (app_handle) |app| {
+                app.feedTerminalBytes(model.terminal_key, "Oars native terminal\r\n$ ");
+                model.status_line = "Terminal output fed";
+            }
+        },
+        .connect_ssh => connectSsh(model, fx),
+        .save_password => savePassword(model, fx),
+        .forget_password => forgetPassword(model, fx),
+        .password_edit => |edit| model.password_buffer.apply(edit),
+        .credential_result => |result| handleCredentialResult(model, result),
+        .disconnect_ssh => {
+            if (active_connection) |connection| {
+                connection.stop.store(true, .release);
+                model.status_line = "Disconnecting...";
+            }
+        },
+        .open_add_profile => openAddProfile(model),
+        .open_edit_profile => openEditProfile(model),
+        .close_editor => resetEditor(model),
+        .editor_name_edit => |edit| model.editor_name_buffer.apply(edit),
+        .editor_host_edit => |edit| model.editor_host_buffer.apply(edit),
+        .editor_user_edit => |edit| model.editor_user_buffer.apply(edit),
+        .editor_port_edit => |edit| model.editor_port_buffer.apply(edit),
+        .editor_key_edit => |edit| model.editor_key_buffer.apply(edit),
+        .editor_auth_password => {
+            model.editor_auth = .password;
+            model.editor_key_has_passphrase = false;
+        },
+        .editor_auth_key => model.editor_auth = .key,
+        .editor_auth_agent => {
+            model.editor_auth = .agent;
+            model.editor_key_has_passphrase = false;
+        },
+        .editor_toggle_passphrase => model.editor_key_has_passphrase = !model.editor_key_has_passphrase,
+        .save_profile => saveProfile(model),
+        .delete_profile => deleteProfile(model, false),
+        .confirm_delete_profile => deleteProfile(model, true),
+        .trust_accept => {
+            model.trust_visible = false;
+            if (active_connection) |connection| {
+                connection.decideTrust(true);
+                model.status_line = "Saving host key...";
+            }
+        },
+        .trust_reject => {
+            model.trust_visible = false;
+            if (active_connection) |connection| {
+                connection.decideTrust(false);
+                model.status_line = "Host key rejected";
+            }
+        },
+        .drain => |timer| {
+            if (timer.outcome != .fired) return;
+            const connection = active_connection orelse return;
+
+            if (connection.trustPending() and !model.trust_visible) {
+                model.trust_changed = connection.trustChanged();
+                model.trust_fingerprint_len = connection.copyTrustFingerprint(&model.trust_fingerprint_buf).len;
+                model.trust_old_len = connection.copyTrustOld(&model.trust_old_buf).len;
+                const algorithm = connection.trustAlgorithm();
+                const algorithm_len = @min(algorithm.len, model.trust_algorithm_buf.len);
+                @memcpy(model.trust_algorithm_buf[0..algorithm_len], algorithm[0..algorithm_len]);
+                model.trust_algorithm_len = algorithm_len;
+                const host = connection.trustHost();
+                const host_len = @min(host.len, model.trust_host_buf.len);
+                @memcpy(model.trust_host_buf[0..host_len], host[0..host_len]);
+                model.trust_host_len = host_len;
+                model.trust_port = connection.trustPort();
+                model.trust_visible = true;
+                model.status_line = "Verify host key";
+            }
+
+            var output: [8192]u8 = undefined;
+            const count = connection.takeOutput(&output);
+            if (count > 0) {
+                if (app_handle) |app| app.feedTerminalBytes(model.terminal_key, output[0..count]);
+            }
+
+            if (connection.connected.load(.acquire) and !model.connected) {
+                model.connected = true;
+                model.status_line = "Connected";
+            }
+
+            if (connection.finished.load(.acquire)) {
+                const message = if (connection.error_len > 0) connection.errorText() else "Disconnected";
+                const length = @min(message.len, model.connection_note.len);
+                @memcpy(model.connection_note[0..length], message[0..length]);
+                model.connection_note_len = length;
+                model.status_line = model.connection_note[0..length];
+                model.connected = false;
+                model.trust_visible = false;
+                if (app_handle) |app| app.feedTerminalExit(model.terminal_key);
+                active_connection = null;
+                if (connection.thread) |thread| thread.join();
+                std.heap.page_allocator.destroy(connection);
+            }
+        },
+        .show_terminal => model.route = .terminal,
+        .show_files => model.route = .files,
+        .show_monitor => model.route = .monitor,
+        .show_logs => model.route = .logs,
+        .open_settings => model.route = .settings,
+    }
+}
+
+pub fn initFx(model: *Model, fx: *Effects) void {
+    app_handle = @fieldParentPtr("model", model);
+    fx.startTimer(.{
+        .key = drain_timer_key,
+        .interval_ms = 16,
+        .mode = .repeating,
+        .on_fire = Effects.timerMsg(.drain),
+    });
+}
+
+pub const AppUi = canvas.Ui(Msg);
+pub const app_markup = @embedFile("app.native");
+
+pub const OarsApp = native_sdk.UiApp(Model, Msg);
+
+pub fn mobileOptions() OarsApp.Options {
+    return .{
+        .name = "oars-native",
+        .scene = shell_scene,
+        .canvas_label = canvas_label,
+        .update_fx = update,
+        .init_fx = initFx,
+        .markup = .{ .source = app_markup },
+    };
+}
+
+var app_handle: ?*OarsApp = null;
+
+pub fn initModel() Model {
+    return .{};
+}
+
+pub fn initialModel() Model {
+    return initModel();
+}
+
+pub fn prepare(init: std.process.Init) void {
+    resolveDataPaths(init);
+    app_io = init.io;
+    profile_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    profile_arena_ready = true;
+    profile_store = .{ .allocator = profile_arena.allocator(), .path = servers_path };
+}
+
+pub fn loadInitialProfiles(model: *Model) void {
+    reloadProfiles(model);
+}
+
+pub fn setAppHandle(app: *OarsApp) void {
+    app_handle = app;
+}
+
+pub fn attachTerminalTransport(app: *OarsApp) void {
+    app.setTerminalTransport(.{
+        .context = app,
+        .write = TerminalTransport.write,
+        .resize = TerminalTransport.resize,
+    });
+}
+
+pub fn shutdown() void {
+    if (active_connection) |connection| {
+        connection.stop.store(true, .release);
+        if (connection.thread) |thread| thread.join();
+        active_connection = null;
+    }
+    app_handle = null;
+}
+
+pub fn releaseArena() void {
+    if (profile_arena_ready) {
+        profile_arena.deinit();
+        profile_arena_ready = false;
+    }
+}

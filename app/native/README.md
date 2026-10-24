@@ -1,0 +1,152 @@
+# Oars Native
+
+This is the Native SDK 0.11 native-rendered Oars app. It is built beside the current WebView app; the current app remains the shipping app until the native app reaches parity.
+
+The first slice is deliberately small: a native shell with fleet selection, route tabs, a Zig-core call, and the layout that later slices replace with the real SSH, terminal, file, monitor, log, and operations views.
+
+## Requirements
+
+- Zig 0.16.
+- Xcode command line tools on macOS.
+- Linux: GTK 4.14 and WebKitGTK 6.0 development packages.
+- The patched Native SDK 0.11.0 checkout.
+
+## Setup
+
+From the repository root:
+
+```sh
+scripts/native-sdk-setup.sh
+```
+
+The script clones Native SDK v0.11.0 into `.native-sdk/source`, applies the patches in `native/patches/`, and builds the `native` CLI. The checkout and CLI are local and ignored by git.
+
+## Run
+
+```sh
+.native-sdk/bin/native dev app/native
+```
+
+Build and test without a window:
+
+```sh
+.native-sdk/bin/native test app/native -Dplatform=null
+.native-sdk/bin/native check app/native
+```
+
+## Platform builds
+
+| Platform | Status | Command |
+|---|---|---|
+| macOS | Builds and runs | `./.native-sdk/bin/native build app/native` |
+| Linux | Builds and launches under Xvfb | `app/native/tests/linux-build.sh` |
+| iOS | Static embed library builds | `cd app/native && zig build lib -Dtarget=aarch64-ios` |
+| Android | Not built yet | Requires the Android NDK; `zig build lib -Dtarget=aarch64-linux-android` |
+| Windows | Builds and packages | `./.native-sdk/bin/native build app/native -Dtarget=x86_64-windows -Dplatform=windows` |
+
+The iOS library is `app/native/zig-out/lib/liboars-native.a`. Full iOS app packaging needs Xcode and an installed simulator runtime. Linux uses GTK 4 and WebKitGTK 6.0 from the build container; the same app runs under Xvfb.
+
+Build the Windows package from `app/native`:
+
+```sh
+../../.native-sdk/bin/native package --target windows
+```
+
+The artifact is `app/native/zig-out/package/oars-native-windows/`. The executable is `bin/oars-native.exe`; it is a GUI binary and unsigned, so Windows SmartScreen may ask for confirmation. The Windows port uses Winsock directly in the SSH core, links `ws2_32` and `bcrypt`, and skips POSIX-only file permission calls. Runtime verification on a Windows machine is still pending.
+
+## What is real in this slice
+
+- The native window, canvas, markup view, and layout.
+- The Zig `Model`, `Msg`, and `update` loop.
+- The first shared-core call (`core_smoke.quoteInto`) from `update`.
+- The server selection, route tabs, and settings route.
+- Server profiles from `servers.json`: the selected profile supplies the host, port, user, and auth method.
+- A real SSH terminal: connect, password or private-key auth, PTY shell, terminal output, keyboard input, resize, and disconnect.
+- The terminal uses the patched external transport; output from `libssh2` is fed into `ghostty-vt` and drawn by the native terminal element.
+- A known-host store and trust dialog: the first connection asks for the host key, a matching key connects directly, and a changed key needs an explicit new trust.
+- Add, edit, and delete server profiles from the native UI. Changes are written to `servers.json`; editing preserves the trusted fingerprint; delete requires a second confirmation.
+- OS credential storage: the Settings route saves and forgets the selected profile's password or key passphrase. Connect retrieves it from the OS store.
+
+## Server profiles
+
+The app reads `servers.json` from the same data directory as the current Oars app. A profile supplies `id`, `name`, `host`, `port`, `user`, `auth_method`, `key_path`, and `key_has_passphrase`. `auth_method` is `password`, `key`, or `agent`.
+
+- `password` uses the password stored in the OS credential store.
+- `key` reads the private key at `key_path` and uses the stored passphrase when the key is encrypted. OpenSSH Ed25519 keys use the native signer; RSA and ECDSA keys go through libssh2.
+- `agent` is declared but not wired yet.
+
+Use **Add** to create a profile, **Edit** to change the selected one, and **Delete** in the editor with the second confirmation to remove it. Profiles are written to `servers.json` with owner-only permissions. The app reads the same file as the current Oars app.
+
+## Credentials
+
+Open **Settings**, choose the profile, enter the password or key passphrase, and choose **Save credential**. **Forget credential** removes it. The app stores one secret per profile id in the OS credential store; macOS uses Keychain and Linux uses the Secret Service through Native SDK.
+
+The credential service is the beta app identity `app.getoars.native`. The account is the profile id, the same convention the current app uses, so a later service-name migration can adopt existing secrets. The dev environment fallback is used only when no stored secret exists and `OARS_TEST_SSH_PASSWORD` or `OARS_TEST_SSH_PASSPHRASE` is set.
+
+## Host trust
+
+Known hosts live in `known_hosts.json` under the app data directory (`OARS_NATIVE_DATA_DIR` when set). The store is keyed by host and port and records the algorithm and `SHA256:` fingerprint.
+
+- First connection: the dialog shows the algorithm and fingerprint. The session does not authenticate until the user trusts it.
+- Known key: the connection proceeds without a prompt.
+- Changed key: the dialog shows the old and new fingerprints and requires an explicit decision. The old key is never replaced silently.
+- A profile that already has a trusted `host_fingerprint` seeds the known-host store when it matches. If it differs, the dialog treats it as a changed key.
+
+The data directory is created on demand, and `known_hosts.json` is written atomically with owner-only permissions.
+
+## SSH terminal demo
+
+Start the disposable SSH server:
+
+```sh
+scripts/dev-sshd.sh up
+```
+
+Use a disposable data directory with profiles:
+
+```sh
+export OARS_NATIVE_DATA_DIR="$(mktemp -d)"
+set -a
+source scripts/.dev-sshd.env
+set +a
+.native-sdk/bin/native dev app/native
+```
+
+Seed `servers.json` in that directory with a password profile and a key profile. Select a profile, open **Settings**, enter the password or key passphrase, and choose **Save credential**. Then click **Connect**. On the first connection, verify the fingerprint and choose **Trust and connect**. The terminal then shows the remote shell. Click the terminal and type. Click **Disconnect** to end the session.
+
+The scripted smoke test seeds both profiles for you.
+
+Run the scripted smoke test:
+
+```sh
+app/native/tests/ssh-terminal.sh
+```
+
+Run the profile editor test:
+
+```sh
+app/native/tests/profile-editor.sh
+```
+
+The test seeds a password profile and a key profile, saves both credentials through the Settings UI with the environment secrets unset, trusts the host on first connect, sends `echo OARS_UI_OK`, checks that a second connection reuses the saved key, changes the stored fingerprint to verify the warning, connects with the key profile, runs `echo OARS_KEY_OK`, and disconnects.
+
+## What is not real yet
+
+- Credential migration from the current app's service name.
+- Jump hosts, agent forwarding/authentication, and key management.
+- Files, monitor, logs, operations, AI, and VNC.
+- Data migration, packaging, signing, and mobile hosts.
+- The current WebView bridge. The native app does not use it.
+
+## Beta identity
+
+The beta bundle ID is `app.getoars.native` and the data directory is separate from the shipping app. At GA the bundle ID and storage schema return to the shipping identity, with an import path for the beta.
+
+## Patches
+
+The patched Native SDK provides the two capabilities the migration needs:
+
+- Live `media-surface` compositing on software pixel hosts, for remote desktop.
+- An external terminal transport, for SSH sessions in the native terminal element.
+
+See `native/patches/README.md` for the patch list, tests, and upstream status.

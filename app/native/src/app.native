@@ -1,0 +1,130 @@
+<column grow="1" gap="0">
+  <row gap="8" padding="12" cross="center">
+    <text size="heading">Oars</text>
+    <text foreground="text_muted">native shell</text>
+    <spacer grow="1" />
+    <text foreground="text_muted">{status_text}</text>
+    <button size="sm" variant="ghost" on-press="open_settings">Settings</button>
+  </row>
+  <row grow="1" gap="0">
+    <column width="260" gap="6" padding="12">
+      <row gap="4" cross="center">
+        <text grow="1" foreground="text_muted">Fleet</text>
+        <button size="sm" variant="ghost" on-press="open_add_profile">Add</button>
+        <button size="sm" variant="ghost" on-press="open_edit_profile">Edit</button>
+      </row>
+      <for each="servers" key="id" as="s">
+        <list-item selected="{s.id == selected}" on-press="select_server:{s.id}">{s.name}</list-item>
+      </for>
+      <row gap="4">
+        <button size="sm" variant="primary" on-press="connect_ssh">Connect</button>
+        <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
+      </row>
+      <spacer grow="1" />
+      <button size="sm" variant="secondary" on-press="ping_core">Ping core</button>
+      <button size="sm" variant="secondary" on-press="feed_demo">Feed demo</button>
+    </column>
+    <column grow="1" gap="10" padding="16">
+      <row gap="8" cross="center">
+        <column grow="1" gap="2">
+          <text size="lg">{selected_name}</text>
+          <text foreground="text_muted">{selected_user}@{selected_host}</text>
+        </column>
+        <text foreground="text_muted">{status_text}</text>
+      </row>
+      <row gap="4">
+        <button size="sm" variant="ghost" selected="{is_terminal}" on-press="show_terminal">Terminal</button>
+        <button size="sm" variant="ghost" selected="{is_files}" on-press="show_files">Files</button>
+        <button size="sm" variant="ghost" selected="{is_monitor}" on-press="show_monitor">Monitor</button>
+        <button size="sm" variant="ghost" selected="{is_logs}" on-press="show_logs">Logs</button>
+      </row>
+      <if test="{is_settings}">
+        <column gap="8" padding="16">
+          <text size="lg">Credential</text>
+          <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
+          <text foreground="text_muted">Save the password, or the key passphrase for a key profile, in the OS credential store.</text>
+          <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
+          <row gap="8">
+            <button variant="primary" on-press="save_password">Save credential</button>
+            <button variant="secondary" on-press="forget_password">Forget credential</button>
+          </row>
+          <text foreground="text_muted">{status_line}</text>
+        </column>
+      </if>
+      <else>
+        <if test="{is_terminal}">
+          <terminal pty="{terminal_key}" grow="1" label="Terminal" />
+        </if>
+        <else>
+          <column grow="1" gap="8" padding="16">
+            <text size="lg">{route_title}</text>
+            <text foreground="text_muted">Native shell skeleton. SSH and file wiring start in Phase 1.</text>
+            <text>{core_note}</text>
+            <text foreground="text_muted">{status_line}</text>
+          </column>
+        </else>
+      </else>
+    </column>
+  </row>
+  <status-bar>{status_line} | {selected_user}@{selected_host} | {core_note}</status-bar>
+  <if test="{editor_open}">
+    <dialog text="Server profile" on-dismiss="close_editor">
+      <column width="560" gap="10" padding="16">
+        <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
+        <input text="{editor_host_text}" placeholder="Host" label="Host" on-input="editor_host_edit" />
+        <row gap="8">
+          <input text="{editor_user_text}" placeholder="User" label="User" on-input="editor_user_edit" grow="1" />
+          <input text="{editor_port_text}" placeholder="Port" label="Port" width="96" on-input="editor_port_edit" />
+        </row>
+        <row gap="4">
+          <button selected="{editor_is_password}" on-press="editor_auth_password">Password</button>
+          <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
+          <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
+        </row>
+        <if test="{editor_is_key}">
+          <column gap="6">
+            <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
+            <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
+          </column>
+        </if>
+        <if test="{editor_has_error}">
+          <text foreground="destructive">{editor_error}</text>
+        </if>
+        <row gap="8">
+          <if test="{editor_editing}">
+            <if test="{editor_confirm_delete}">
+              <button variant="destructive" on-press="confirm_delete_profile">Confirm delete</button>
+            </if>
+            <else>
+              <button variant="destructive" on-press="delete_profile">Delete</button>
+            </else>
+          </if>
+          <spacer grow="1" />
+          <button variant="secondary" on-press="close_editor">Cancel</button>
+          <button variant="primary" on-press="save_profile">Save profile</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{trust_visible}">
+    <dialog text="Verify host key" on-dismiss="trust_reject">
+      <column width="560" gap="10" padding="16">
+        <text foreground="text_muted">Check this fingerprint against the server before you trust it.</text>
+        <text>{trust_host}:{trust_port}</text>
+        <text>{trust_algorithm}</text>
+        <text>{trust_fingerprint}</text>
+        <if test="{trust_changed}">
+          <column gap="4">
+            <text foreground="destructive">The host key changed since the last connection.</text>
+            <text>Old: {trust_old_fingerprint}</text>
+          </column>
+        </if>
+        <row gap="8">
+          <spacer grow="1" />
+          <button variant="secondary" on-press="trust_reject">Reject</button>
+          <button variant="primary" on-press="trust_accept">Trust and connect</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+</column>

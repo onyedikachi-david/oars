@@ -1,0 +1,133 @@
+diff --git a/src/primitives/canvas/reference.zig b/src/primitives/canvas/reference.zig
+index eb56d51..adc25f6 100644
+--- a/src/primitives/canvas/reference.zig
++++ b/src/primitives/canvas/reference.zig
+@@ -129,6 +129,11 @@ pub const ReferenceRenderSurface = struct {
+     /// instead of re-running its pixel loop. Same bytes either way —
+     /// this only moves time.
+     render_memo: ?*ReferenceRenderMemo = null,
++    /// Live pixel hosts may composite presentation-only resources (the
++    /// media-surface texture channel). Deterministic renders (goldens,
++    /// screenshots, replay marks) leave this false and keep the
++    /// id-derived placeholder policy.
++    composite_presentation_images: bool = false,
+ 
+     pub fn init(width: usize, height: usize, pixels: []u8) Error!ReferenceRenderSurface {
+         const len = std.math.mul(usize, std.math.mul(usize, width, height) catch return error.ReferenceRenderSurfaceTooSmall, 4) catch return error.ReferenceRenderSurfaceTooSmall;
+@@ -155,6 +160,15 @@ pub const ReferenceRenderSurface = struct {
+ 
+     /// Runtime-registered faces text runs resolve against before the
+     /// bundled fallback mapping (see `referenceFaceForFontId`).
++    /// Let a live software host composite presentation-only resources.
++    /// The deterministic render paths never call this, so their output
++    /// remains producer-independent.
++    pub fn withPresentationImages(self: ReferenceRenderSurface, enabled: bool) ReferenceRenderSurface {
++        var next = self;
++        next.composite_presentation_images = enabled;
++        return next;
++    }
++
+     pub fn withFonts(self: ReferenceRenderSurface, fonts: []const ReferenceFont) ReferenceRenderSurface {
+         var next = self;
+         next.fonts = fonts;
+@@ -582,6 +596,10 @@ pub const ReferenceRenderSurface = struct {
+     };
+ 
+     fn imageScalePanel(self: ReferenceRenderSurface, image: ReferenceImage, value: DrawImage, src_rect: geometry.RectF, sample_bounds: ReferenceImageSampleBounds, dst_rect: geometry.RectF, pixel_rect: ReferencePixelRect) ?ImageScalePanel {
++        // Media-surface frames change every frame; a retained scale panel
++        // would be recomputed (and its cache invalidated) on each one.
++        // Sample those draws directly instead.
++        if (image.presentation_only) return null;
+         const memo = self.render_memo orelse return null;
+         // Exact-arithmetic bounds: pixel offsets and phases must stay in
+         // f32's exact-integer range for the phase-relative identity
+@@ -959,7 +977,7 @@ pub const ReferenceRenderSurface = struct {
+     }
+ 
+     fn findImage(self: ReferenceRenderSurface, id: ImageId) ?ReferenceImage {
+-        return findReferenceImage(self.images, id);
++        return findReferenceImage(self.images, id, self.composite_presentation_images);
+     }
+ };
+ 
+@@ -1313,7 +1331,7 @@ fn referenceImagePixelLen(width: usize, height: usize) ?usize {
+     return std.math.mul(usize, pixel_count, 4) catch return null;
+ }
+ 
+-fn findReferenceImage(images: []const ReferenceImage, id: ImageId) ?ReferenceImage {
++fn findReferenceImage(images: []const ReferenceImage, id: ImageId, composite_presentation_images: bool) ?ReferenceImage {
+     for (images) |image| {
+         // THE REFERENCE-RENDERER MEDIA POLICY: presentation-only
+         // resources (media-surface textures pushed by external
+@@ -1323,7 +1341,7 @@ fn findReferenceImage(images: []const ReferenceImage, id: ImageId) ?ReferenceIma
+         // reference renders, screenshots, replay pixel marks, and
+         // GOLDENS show. Goldens can therefore never depend on producer
+         // output; only live GPU/packet hosts composite the real texture.
+-        if (image.presentation_only) continue;
++        if (image.presentation_only and !composite_presentation_images) continue;
+         if (image.id == id) return image;
+     }
+     return null;
+diff --git a/src/primitives/canvas/reference_tests.zig b/src/primitives/canvas/reference_tests.zig
+index 4d05e57..1b7043b 100644
+--- a/src/primitives/canvas/reference_tests.zig
++++ b/src/primitives/canvas/reference_tests.zig
+@@ -2030,3 +2030,45 @@ test "reference renderer scale-once image panels replay byte-identical samples a
+     try std.testing.expectEqual(@as(u64, 3), memo.image_scale_misses);
+     try std.testing.expectEqualSlices(u8, &baseline, &pixels);
+ }
++
++test "live pixel surfaces may composite presentation-only media textures" {
++    const frame_pixels = [_]u8{
++        255, 0, 0, 255,
++        255, 0, 0, 255,
++        255, 0, 0, 255,
++        255, 0, 0, 255,
++    };
++    const images = [_]ReferenceImage{.{
++        .id = 7,
++        .width = 2,
++        .height = 2,
++        .pixels = &frame_pixels,
++        .presentation_only = true,
++    }};
++    const commands = [_]RenderCommand{.{
++        .command = .{ .draw_image = .{
++            .id = 1,
++            .image_id = 7,
++            .dst = geometry.RectF.init(0, 0, 2, 2),
++            .fit = .stretch,
++            .sampling = .nearest,
++        } },
++        .local_bounds = geometry.RectF.init(0, 0, 2, 2),
++        .bounds = geometry.RectF.init(0, 0, 2, 2),
++    }};
++
++    // Deterministic paths keep the placeholder policy: the draw is absent.
++    var deterministic_pixels: [2 * 2 * 4]u8 = undefined;
++    const deterministic = (try ReferenceRenderSurface.init(2, 2, &deterministic_pixels)).withImages(&images);
++    deterministic.clear(Color.rgb8(0, 0, 0));
++    try deterministic.renderPass(.{ .full_repaint = true, .commands = &commands }, Color.rgb8(0, 0, 0));
++    try expectPixelRgba8(.{ 0, 0, 0, 255 }, deterministic, 0, 0);
++
++    // Live pixel hosts opt in: the producer frame composites.
++    var live_pixels: [2 * 2 * 4]u8 = undefined;
++    const live = (try ReferenceRenderSurface.init(2, 2, &live_pixels)).withImages(&images).withPresentationImages(true);
++    live.clear(Color.rgb8(0, 0, 0));
++    try live.renderPass(.{ .full_repaint = true, .commands = &commands }, Color.rgb8(0, 0, 0));
++    try expectPixelRgba8(.{ 255, 0, 0, 255 }, live, 0, 0);
++    try expectPixelRgba8(.{ 255, 0, 0, 255 }, live, 1, 1);
++}
+diff --git a/src/runtime/canvas_frame.zig b/src/runtime/canvas_frame.zig
+index a5a38fa..cb8c459 100644
+--- a/src/runtime/canvas_frame.zig
++++ b/src/runtime/canvas_frame.zig
+@@ -571,7 +571,7 @@ pub fn RuntimeCanvasFrames(comptime Runtime: type) type {
+                 try canvas.ReferenceRenderSurface.initWithScratch(pixel_size.width, pixel_size.height, pixels, scratch)
+             else
+                 try canvas.ReferenceRenderSurface.init(pixel_size.width, pixel_size.height, pixels);
+-            surface = surface.withImages(canvas_frame.image_resources).withFonts(canvas_frame.font_resources).withRenderMemo(self.options.pixel_present_render_memo);
++            surface = surface.withImages(canvas_frame.image_resources).withPresentationImages(true).withFonts(canvas_frame.font_resources).withRenderMemo(self.options.pixel_present_render_memo);
+             // Frame-profile `present` stage for the CPU pixel path: the
+             // reference raster + the host present call (the software
+             // equivalent of the packet host's decode+draw).
