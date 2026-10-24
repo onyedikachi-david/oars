@@ -48,6 +48,7 @@ pub const shell_scene: native_sdk.ShellConfig = .{ .windows = &shell_windows };
 pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, backups, ai, vnc, history, agent, settings };
 
 pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
+pub const SettingsSection = enum { appearance, terminal, updates, data, credentials };
 
 pub const max_tabs: usize = 8;
 
@@ -125,6 +126,13 @@ pub const Msg = union(enum) {
     show_logs,
     open_settings,
     close_settings,
+    settings_appearance,
+    settings_terminal,
+    settings_updates,
+    settings_data,
+    settings_credentials,
+    theme_light,
+    theme_dark,
     toggle_theme,
     toggle_sidebar,
     fleet_filter_edit: canvas.TextInputEvent,
@@ -175,6 +183,7 @@ pub const Model = struct {
     fleet_filter: canvas.TextBuffer(64) = .{},
     group_collapsed: [16]bool = [_]bool{false} ** 16,
     settings_open: bool = false,
+    settings_section: SettingsSection = .appearance,
     sidebar_collapsed: bool = false,
     views_menu_open: bool = false,
     pane_menu_open: bool = false,
@@ -225,7 +234,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark", "is_settings" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "dark", "is_settings", "is_agent" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -413,6 +422,26 @@ pub const Model = struct {
         return model.settings_open;
     }
 
+    pub fn settings_is_appearance(model: *const Model) bool {
+        return model.settings_section == .appearance;
+    }
+
+    pub fn settings_is_terminal(model: *const Model) bool {
+        return model.settings_section == .terminal;
+    }
+
+    pub fn settings_is_updates(model: *const Model) bool {
+        return model.settings_section == .updates;
+    }
+
+    pub fn settings_is_data(model: *const Model) bool {
+        return model.settings_section == .data;
+    }
+
+    pub fn settings_is_credentials(model: *const Model) bool {
+        return model.settings_section == .credentials;
+    }
+
     pub fn views_menu_shown(model: *const Model) bool {
         return model.views_menu_open;
     }
@@ -487,6 +516,14 @@ pub const Model = struct {
 
     pub fn is_settings(model: *const Model) bool {
         return model.settings_open;
+    }
+
+    pub fn is_light(model: *const Model) bool {
+        return !model.dark;
+    }
+
+    pub fn is_dark(model: *const Model) bool {
+        return model.dark;
     }
 
     pub fn trust_fingerprint(model: *const Model) []const u8 {
@@ -2059,10 +2096,18 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .open_settings => {
             model.palette_open = false;
             model.settings_open = true;
+            model.settings_section = if (model.has_active_tab()) .credentials else .appearance;
             model.status_line = "Settings";
         },
+        .settings_appearance => model.settings_section = .appearance,
+        .settings_terminal => model.settings_section = .terminal,
+        .settings_updates => model.settings_section = .updates,
+        .settings_data => model.settings_section = .data,
+        .settings_credentials => model.settings_section = .credentials,
         .close_settings => model.settings_open = false,
         .toggle_theme => model.dark = !model.dark,
+        .theme_light => model.dark = false,
+        .theme_dark => model.dark = true,
         .toggle_sidebar => model.sidebar_collapsed = !model.sidebar_collapsed,
         .fleet_filter_edit => |edit| {
             model.fleet_filter.apply(edit);

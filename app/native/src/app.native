@@ -504,33 +504,67 @@
     </if>
     <if test="{settings_visible}">
       <dialog text="Settings" on-dismiss="close_settings">
-        <column width="560" gap="12" padding="16">
-          <spacer height="24" />
-          <row cross="center">
-            <column grow="1" gap="2">
-              <text size="lg">Appearance</text>
-              <text foreground="text_muted">Theme and workspace look.</text>
+        <column width="720" gap="12" padding="16">
+          <spacer height="28" />
+          <row gap="16" grow="1">
+            <column width="168" gap="2">
+              <list-item selected="{settings_is_appearance}" height="32" padding="6" icon="sun" on-press="settings_appearance">Appearance</list-item>
+              <list-item selected="{settings_is_terminal}" height="32" padding="6" icon="terminal" on-press="settings_terminal">Terminal</list-item>
+              <list-item selected="{settings_is_updates}" height="32" padding="6" icon="download" on-press="settings_updates">Updates</list-item>
+              <list-item selected="{settings_is_data}" height="32" padding="6" icon="archive" on-press="settings_data">Data</list-item>
+              <list-item selected="{settings_is_credentials}" height="32" padding="6" icon="settings" on-press="settings_credentials">Credentials</list-item>
             </column>
-            <button size="sm" variant="secondary" icon="{theme_icon}" on-press="toggle_theme">{theme_label}</button>
+            <column width="1" background="border" />
+            <column grow="1" gap="10" padding="4">
+              <if test="{settings_is_appearance}">
+                <text size="lg">Appearance</text>
+                <text foreground="text_muted">Make the workspace comfortable to read.</text>
+                <text foreground="text_muted">THEME</text>
+                <row gap="8">
+                  <button selected="{is_light}" icon="sun" on-press="theme_light">Light</button>
+                  <button selected="{is_dark}" icon="moon" on-press="theme_dark">Dark</button>
+                </row>
+              </if>
+              <else>
+                <if test="{settings_is_terminal}">
+                  <text size="lg">Terminal</text>
+                  <text foreground="text_muted">Terminal appearance follows the app theme.</text>
+                  <text foreground="text_muted">Color scheme, font, and font size options arrive with the terminal settings port.</text>
+                </if>
+                <else>
+                  <if test="{settings_is_updates}">
+                    <text size="lg">Updates</text>
+                    <text foreground="text_muted">Oars checks for updates while it is open.</text>
+                    <text foreground="text_muted">Version 0.1.0</text>
+                  </if>
+                  <else>
+                    <if test="{settings_is_data}">
+                      <text size="lg">Data</text>
+                      <text foreground="text_muted">Local profiles stay on this device.</text>
+                      <text foreground="text_muted">Export and import arrive with the data migration slice.</text>
+                    </if>
+                    <else>
+                      <text size="lg">Credentials</text>
+                      <if test="{has_active_tab}">
+                        <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
+                        <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
+                        <row gap="8">
+                          <button variant="primary" on-press="save_password">Save credential</button>
+                          <button variant="secondary" on-press="forget_password">Forget credential</button>
+                        </row>
+                      </if>
+                      <else>
+                        <text foreground="text_muted">Open a server profile to manage its credential.</text>
+                      </else>
+                    </else>
+                  </else>
+                </else>
+              </else>
+            </column>
           </row>
           <separator />
-          <text size="lg">Credentials</text>
-          <if test="{has_active_tab}">
-            <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
-            <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
-            <row gap="8">
-              <button variant="primary" on-press="save_password">Save credential</button>
-              <button variant="secondary" on-press="forget_password">Forget credential</button>
-            </row>
-          </if>
-          <else>
-            <text foreground="text_muted">Open a server profile to manage its credential.</text>
-          </else>
-          <separator />
-          <text size="lg">Data and updates</text>
-          <text foreground="text_muted">Local profiles stay on this device. Updates are managed by the app.</text>
-          <row gap="8">
-            <spacer grow="1" />
+          <row gap="8" cross="center">
+            <text grow="1" foreground="text_muted">Saved automatically</text>
             <button variant="secondary" on-press="close_settings">Close</button>
           </row>
         </column>
