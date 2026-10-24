@@ -2,7 +2,7 @@
 
 This is the Native SDK 0.11 native-rendered Oars app. It is built beside the current WebView app; the current app remains the shipping app until the native app reaches parity.
 
-The native app now covers fleet selection, a real SSH terminal, profiles, host trust, credentials, the profile editor, and live monitoring. Files, logs, operations, AI, and VNC are the next screens.
+The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, pane chrome, command palette, settings rail, and toasts. A real SSH terminal, profiles (including groups and tags), host trust, credentials, the profile editor, and live monitoring are wired. Files, logs, operations, AI, and VNC are the next feature screens.
 
 ## Requirements
 
@@ -59,14 +59,15 @@ The artifact is `app/native/zig-out/package/oars-native-windows/`. The executabl
 - The native window, canvas, markup view, and layout.
 - The Zig `Model`, `Msg`, and `update` loop.
 - The first shared-core call (`core_smoke.quoteInto`) from `update`.
-- The server selection, route tabs, and settings route.
+- The workspace shell: grouped fleet, sections, server tabs, pane header, quick views, all-views menu, command palette, themed settings, and toasts.
 - Server profiles from `servers.json`: the selected profile supplies the host, port, user, and auth method.
 - A real SSH terminal: connect, password or private-key auth, PTY shell, terminal output, keyboard input, resize, and disconnect.
 - A live monitor: the fixed `/proc` probe runs over a separate SSH command channel, parses CPU, memory, disk, load, uptime, and top processes, and refreshes every two seconds.
 - The terminal uses the patched external transport; output from `libssh2` is fed into `ghostty-vt` and drawn by the native terminal element.
 - A known-host store and trust dialog: the first connection asks for the host key, a matching key connects directly, and a changed key needs an explicit new trust.
 - Add, edit, and delete server profiles from the native UI. Changes are written to `servers.json`; editing preserves the trusted fingerprint; delete requires a second confirmation.
-- OS credential storage: the Settings route saves and forgets the selected profile's password or key passphrase. Connect retrieves it from the OS store.
+- OS credential storage: the Settings sheet saves and forgets the selected profile's password or key passphrase. Connect retrieves it from the OS store.
+- Profile groups and comma-separated tags, validated and normalized through the shared server store; the fleet sidebar groups by the saved value.
 
 ## Server profiles
 
@@ -129,12 +130,14 @@ Run the profile editor test:
 app/native/tests/profile-editor.sh
 ```
 
-The test seeds a password profile and a key profile, saves both credentials through the Settings UI with the environment secrets unset, trusts the host on first connect, sends `echo OARS_UI_OK`, opens **Monitor** and verifies the probe output, checks that a second connection reuses the saved key, changes the stored fingerprint to verify the warning, connects with the key profile, runs `echo OARS_KEY_OK`, and disconnects.
+The test opens a profile from the fleet, saves both credentials through the Settings sheet with the environment secrets unset, trusts the host on first connect, sends `echo OARS_UI_OK`, opens **Monitor** and verifies the probe output, checks that a second connection reuses the saved key, changes the stored fingerprint to verify the warning, connects with the key profile, runs `echo OARS_KEY_OK`, and disconnects. The profile editor test covers add, edit, delete, groups, and tags.
 
 ## What is not real yet
 
 - Credential migration from the current app's service name.
 - Jump hosts, agent forwarding/authentication, and key management.
+- Multi-pane mosaic layout, pane docking, and focus mode. The current workspace is one active pane with a full tab strip; those controls explain the deferred multi-session step.
+- Mobile navigation and the mobile hosts.
 - Files, logs, operations, AI, and VNC.
 - Data migration, packaging, signing, and mobile hosts.
 - The current WebView bridge. The native app does not use it.
