@@ -56,12 +56,53 @@
           <terminal pty="{terminal_key}" grow="1" label="Terminal" />
         </if>
         <else>
-          <column grow="1" gap="8" padding="16">
-            <text size="lg">{route_title}</text>
-            <text foreground="text_muted">Native shell skeleton. SSH and file wiring start in Phase 1.</text>
-            <text>{core_note}</text>
-            <text foreground="text_muted">{status_line}</text>
-          </column>
+          <if test="{is_monitor}">
+            <column grow="1" gap="10" padding="16">
+              <row gap="8" cross="center">
+                <text size="lg">Monitor</text>
+                <spacer grow="1" />
+                <button size="sm" variant="secondary" on-press="monitor_refresh">Refresh</button>
+              </row>
+              <if test="{monitor_has_error}">
+                <text foreground="destructive">{monitor_error_text}</text>
+              </if>
+              <row gap="12">
+                <column grow="1" gap="2" padding="12">
+                  <text foreground="text_muted">CPU</text>
+                  <text size="lg">{monitor_cpu_percent}%</text>
+                  <text foreground="text_muted">{monitor_cores} cores</text>
+                </column>
+                <column grow="1" gap="2" padding="12">
+                  <text foreground="text_muted">Memory</text>
+                  <text size="lg">{monitor_mem_percent}%</text>
+                  <text foreground="text_muted">used</text>
+                </column>
+                <column grow="1" gap="2" padding="12">
+                  <text foreground="text_muted">Disk</text>
+                  <text size="lg">{monitor_disk_percent}%</text>
+                  <text foreground="text_muted">used</text>
+                </column>
+              </row>
+              <text foreground="text_muted">Load {monitor_load_1} · uptime {monitor_uptime_seconds}s</text>
+              <text size="lg">Top processes</text>
+              <column gap="4">
+                <for each="monitor_processes" key="pid" as="p">
+                  <row gap="8">
+                    <text grow="1">{p.name}</text>
+                    <text foreground="text_muted">#{p.pid}</text>
+                  </row>
+                </for>
+              </column>
+            </column>
+          </if>
+          <else>
+            <column grow="1" gap="8" padding="16">
+              <text size="lg">{route_title}</text>
+              <text foreground="text_muted">Native shell skeleton. SSH and file wiring start in Phase 1.</text>
+              <text>{core_note}</text>
+              <text foreground="text_muted">{status_line}</text>
+            </column>
+          </else>
         </else>
       </else>
     </column>

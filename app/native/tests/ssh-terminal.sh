@@ -101,8 +101,9 @@ TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p'
 DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 
-if [ -z "$CONNECT_ID" ] || [ -z "$TERMINAL_ID" ] || [ -z "$DISCONNECT_ID" ] || [ -z "$SETTINGS_ID" ] || [ -z "$TERMINAL_TAB_ID" ]; then
+if [ -z "$CONNECT_ID" ] || [ -z "$TERMINAL_ID" ] || [ -z "$DISCONNECT_ID" ] || [ -z "$SETTINGS_ID" ] || [ -z "$TERMINAL_TAB_ID" ] || [ -z "$MONITOR_TAB_ID" ]; then
     echo "could not find the native shell controls" >&2
     cat "$AUTOMATION/snapshot.txt" >&2
     exit 1
@@ -171,6 +172,18 @@ sleep 0.1
 "$NATIVE" automate widget-key main-canvas e "echo OARS_UI_OK" >/dev/null
 "$NATIVE" automate widget-key main-canvas enter >/dev/null
 "$NATIVE" automate assert "OARS_UI_OK" >/dev/null
+"$NATIVE" automate widget-click main-canvas "$MONITOR_TAB_ID" >/dev/null
+"$NATIVE" automate assert "Top processes" >/dev/null
+sleep 3
+"$NATIVE" automate snapshot >/dev/null
+grep -q "CPU" "$AUTOMATION/snapshot.txt" || {
+    echo "monitor did not show the CPU panel" >&2
+    exit 1
+}
+grep -q "Load " "$AUTOMATION/snapshot.txt" || {
+    echo "monitor did not receive the probe" >&2
+    exit 1
+}
 "$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 

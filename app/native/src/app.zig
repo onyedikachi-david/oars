@@ -1,6 +1,7 @@
 const std = @import("std");
 const native_sdk = @import("native_sdk");
 const core = @import("oars_core");
+const monitor = core.monitor;
 const core_smoke = @import("core_smoke.zig");
 const known_hosts = @import("known_hosts.zig");
 const openssh = core.openssh;
@@ -76,6 +77,7 @@ pub const Msg = union(enum) {
     show_terminal,
     show_files,
     show_monitor,
+    monitor_refresh,
     show_logs,
     open_settings,
     drain: native_sdk.EffectTimer,
@@ -107,6 +109,12 @@ pub const Model = struct {
     editor_key_buffer: canvas.TextBuffer(256) = .{},
     editor_error_buf: [256]u8 = undefined,
     editor_error_len: usize = 0,
+    monitor_snapshot: monitor.Snapshot = .{},
+    monitor_cpu_sample: ?monitor.CpuSample = null,
+    monitor_pending: bool = false,
+    monitor_key: u64 = 0,
+    monitor_ticks: u32 = 0,
+    monitor_loaded: bool = false,
     ping_buffer: [256]u8 = undefined,
     ping_len: usize = 0,
     connection_note: [256]u8 = undefined,
@@ -123,7 +131,7 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len" };
+    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded" };
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -238,6 +246,49 @@ pub const Model = struct {
     pub fn editor_error(model: *const Model) []const u8 {
         return model.editor_error_buf[0..model.editor_error_len];
     }
+
+    pub fn monitor_has_error(model: *const Model) bool {
+        return model.monitor_snapshot.probe_error != null;
+    }
+
+    pub fn monitor_error_text(model: *const Model) []const u8 {
+        return model.monitor_snapshot.probe_error orelse "";
+    }
+
+    pub fn monitor_cpu_percent(model: *const Model) u32 {
+        const value = model.monitor_snapshot.cpu.utilization_pct orelse 0;
+        return @intFromFloat(@round(@max(0, @min(100, value))));
+    }
+
+    pub fn monitor_mem_percent(model: *const Model) u32 {
+        const used = model.monitor_snapshot.mem.used_bytes;
+        const total = model.monitor_snapshot.mem.total_bytes;
+        if (total == 0) return 0;
+        return @intCast(@min(100, used * 100 / total));
+    }
+
+    pub fn monitor_disk_percent(model: *const Model) u32 {
+        const used = model.monitor_snapshot.disk.used_bytes;
+        const total = model.monitor_snapshot.disk.total_bytes;
+        if (total == 0) return 0;
+        return @intCast(@min(100, used * 100 / total));
+    }
+
+    pub fn monitor_cores(model: *const Model) u32 {
+        return model.monitor_snapshot.cpu.cores;
+    }
+
+    pub fn monitor_load_1(model: *const Model) f32 {
+        return model.monitor_snapshot.cpu.load_1;
+    }
+
+    pub fn monitor_uptime_seconds(model: *const Model) u64 {
+        return model.monitor_snapshot.cpu.uptime_sec;
+    }
+
+    pub fn monitor_processes(model: *const Model) []const monitor.Process {
+        return model.monitor_snapshot.processes;
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -338,6 +389,19 @@ const Connection = struct {
     trust_algorithm: []const u8 = "",
     trust_host: []const u8 = "",
     trust_port: u16 = 22,
+    request_mutex: std.atomic.Mutex = .unlocked,
+    request_pending: bool = false,
+    request_ready: bool = false,
+    request_key: u64 = 0,
+    request_next_key: u64 = 1,
+    request_command: [1024]u8 = undefined,
+    request_command_len: usize = 0,
+    response: [64 * 1024]u8 = undefined,
+    response_len: usize = 0,
+    response_ok: bool = false,
+    response_key: u64 = 0,
+    response_error: [128]u8 = undefined,
+    response_error_len: usize = 0,
 
     fn create(allocator: std.mem.Allocator) !*Connection {
         const self = try allocator.create(Connection);
@@ -524,6 +588,114 @@ const Connection = struct {
         self.trust_accept = false;
     }
 
+    fn sendExec(self: *Connection, command: []const u8) !u64 {
+        lockSpin(&self.request_mutex);
+        defer self.request_mutex.unlock();
+        if (self.request_pending or self.request_ready) return error.Busy;
+        if (command.len > self.request_command.len) return error.OutOfBounds;
+        @memcpy(self.request_command[0..command.len], command);
+        self.request_command_len = command.len;
+        self.request_key = self.request_next_key;
+        self.request_next_key +%= 1;
+        self.request_pending = true;
+        return self.request_key;
+    }
+
+    const Request = struct { key: u64, len: usize };
+
+    fn takeRequest(self: *Connection, output: []u8) ?Request {
+        lockSpin(&self.request_mutex);
+        defer self.request_mutex.unlock();
+        if (!self.request_pending) return null;
+        const len = @min(self.request_command_len, output.len);
+        @memcpy(output[0..len], self.request_command[0..len]);
+        self.request_pending = false;
+        return .{ .key = self.request_key, .len = len };
+    }
+
+    const Response = struct {
+        key: u64,
+        ok: bool,
+        data: []const u8,
+        error_text: []const u8,
+    };
+
+    fn takeResponse(self: *Connection, output: []u8, error_output: []u8) ?Response {
+        lockSpin(&self.request_mutex);
+        defer self.request_mutex.unlock();
+        if (!self.request_ready) return null;
+        const len = @min(self.response_len, output.len);
+        @memcpy(output[0..len], self.response[0..len]);
+        const error_len = @min(self.response_error_len, error_output.len);
+        @memcpy(error_output[0..error_len], self.response_error[0..error_len]);
+        self.request_ready = false;
+        return .{
+            .key = self.response_key,
+            .ok = self.response_ok,
+            .data = output[0..len],
+            .error_text = error_output[0..error_len],
+        };
+    }
+
+    fn setResponse(self: *Connection, key: u64, ok: bool, data: []const u8, error_text: []const u8) void {
+        lockSpin(&self.request_mutex);
+        defer self.request_mutex.unlock();
+        const len = @min(data.len, self.response.len);
+        @memcpy(self.response[0..len], data[0..len]);
+        self.response_len = len;
+        const error_len = @min(error_text.len, self.response_error.len);
+        @memcpy(self.response_error[0..error_len], error_text[0..error_len]);
+        self.response_error_len = error_len;
+        self.response_key = key;
+        self.response_ok = ok;
+        self.request_ready = true;
+    }
+
+    fn processExec(self: *Connection, io: std.Io, session: *ssh.Session) void {
+        var command_buffer: [1024]u8 = undefined;
+        const request = self.takeRequest(&command_buffer) orelse return;
+        var response_buffer: [64 * 1024]u8 = undefined;
+        var response_len: usize = 0;
+        var ok = true;
+        var error_text: []const u8 = "";
+
+        const channel = session.openChannel(io) catch {
+            self.setResponse(request.key, false, "", "cannot open a command channel");
+            return;
+        };
+        defer channel.close(io);
+
+        channel.exec(io, command_buffer[0..request.len]) catch {
+            self.setResponse(request.key, false, "", "cannot start the command");
+            return;
+        };
+
+        var read_buffer: [8192]u8 = undefined;
+        const deadline = std.Io.Timestamp.now(io, .real).nanoseconds + 15 * std.time.ns_per_s;
+        while (true) {
+            switch (channel.read(&read_buffer)) {
+                .data => |count| {
+                    const available = response_buffer.len - response_len;
+                    const copy_len = @min(count, available);
+                    @memcpy(response_buffer[response_len..][0..copy_len], read_buffer[0..copy_len]);
+                    response_len += copy_len;
+                    if (copy_len < count) break;
+                },
+                .again => {
+                    if (std.Io.Timestamp.now(io, .real).nanoseconds >= deadline) {
+                        ok = false;
+                        error_text = "command timed out";
+                        break;
+                    }
+                    std.Io.sleep(io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+                },
+                .eof => break,
+            }
+        }
+
+        self.setResponse(request.key, ok, response_buffer[0..response_len], error_text);
+    }
+
     fn stopRequested(context: ?*anyopaque) bool {
         const self: *Connection = @ptrCast(@alignCast(context.?));
         return self.stop.load(.acquire);
@@ -670,6 +842,8 @@ const Connection = struct {
         var read_buffer: [4096]u8 = undefined;
         while (!self.stop.load(.acquire)) {
             var worked = false;
+
+            self.processExec(io, &session);
 
             if (self.takeResize()) |size| {
                 channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
@@ -898,6 +1072,36 @@ fn forgetPassword(model: *Model, fx: *Effects) void {
         .on_result = Effects.credentialsMsg(.credential_result),
     });
     model.status_line = "Removing credential...";
+}
+
+fn requestMonitor(model: *Model) void {
+    if (model.monitor_pending) return;
+    const connection = active_connection orelse {
+        model.status_line = "Connect first";
+        return;
+    };
+    const key = connection.sendExec(monitor.probe_command) catch |err| {
+        model.status_line = if (err == error.Busy) "Monitor request already pending" else "Cannot start the monitor probe";
+        return;
+    };
+    model.monitor_key = key;
+    model.monitor_pending = true;
+}
+
+fn handleMonitorResponse(model: *Model, response: Connection.Response) void {
+    if (response.key != model.monitor_key) return;
+    model.monitor_pending = false;
+    if (!response.ok) {
+        model.status_line = if (response.error_text.len > 0) response.error_text else "Monitor probe failed";
+        return;
+    }
+
+    const result = monitor.parseProbeOutput(std.heap.page_allocator, response.data, model.monitor_cpu_sample);
+    if (model.monitor_snapshot.processes.len > 0) model.monitor_snapshot.deinit(std.heap.page_allocator);
+    model.monitor_snapshot = result.snapshot;
+    if (result.cpu_sample) |sample| model.monitor_cpu_sample = sample;
+    model.monitor_loaded = true;
+    model.status_line = "Monitor updated";
 }
 
 fn setEditorError(model: *Model, message: []const u8) void {
@@ -1203,6 +1407,17 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 model.status_line = "Verify host key";
             }
 
+            var response_data: [16 * 1024]u8 = undefined;
+            var response_error: [128]u8 = undefined;
+            if (connection.takeResponse(&response_data, &response_error)) |response| {
+                handleMonitorResponse(model, response);
+            }
+
+            if (model.route == .monitor and model.connected and !model.monitor_pending) {
+                model.monitor_ticks +%= 1;
+                if (model.monitor_ticks % 125 == 0) requestMonitor(model);
+            }
+
             var output: [8192]u8 = undefined;
             const count = connection.takeOutput(&output);
             if (count > 0) {
@@ -1221,6 +1436,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 model.connection_note_len = length;
                 model.status_line = model.connection_note[0..length];
                 model.connected = false;
+                model.monitor_pending = false;
                 model.trust_visible = false;
                 if (app_handle) |app| app.feedTerminalExit(model.terminal_key);
                 active_connection = null;
@@ -1230,7 +1446,11 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         },
         .show_terminal => model.route = .terminal,
         .show_files => model.route = .files,
-        .show_monitor => model.route = .monitor,
+        .show_monitor => {
+            model.route = .monitor;
+            if (model.connected) requestMonitor(model);
+        },
+        .monitor_refresh => requestMonitor(model),
         .show_logs => model.route = .logs,
         .open_settings => model.route = .settings,
     }
@@ -1301,6 +1521,11 @@ pub fn shutdown() void {
         connection.stop.store(true, .release);
         if (connection.thread) |thread| thread.join();
         active_connection = null;
+    }
+    if (app_handle) |app| {
+        if (app.model.monitor_snapshot.processes.len > 0) {
+            app.model.monitor_snapshot.deinit(std.heap.page_allocator);
+        }
     }
     app_handle = null;
 }
