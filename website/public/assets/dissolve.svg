@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="144" viewBox="0 0 1440 144" preserveAspectRatio="none">
+  <defs>
+    <path id="tide" d="M-12 24 C356 157 751 -54 1140 39 Q1311 80 1452 44"/>
+  </defs>
+  <path fill="#141412" d="M-12 24 C356 157 751 -54 1140 39 Q1311 80 1452 44 V-1 H-12Z"/>
+  <g fill="none" stroke="#141412" stroke-dasharray=".01 8" stroke-linecap="round">
+    <use href="#tide" stroke-width="11"/>
+    <use href="#tide" y="6" stroke-width="9" stroke-dashoffset="4"/>
+    <use href="#tide" y="12" stroke-width="7.5"/>
+    <use href="#tide" y="18" stroke-width="6" stroke-dashoffset="4"/>
+    <use href="#tide" y="24" stroke-width="4.8"/>
+    <use href="#tide" y="30" stroke-width="3.6" stroke-dashoffset="4"/>
+    <use href="#tide" y="36" stroke-width="2.4"/>
+    <use href="#tide" y="42" stroke-width="1.5" stroke-dashoffset="4"/>
+    <use href="#tide" y="48" stroke-width=".8"/>
+  </g>
+  <g fill="none" stroke="#c99438" stroke-dasharray=".01 8" stroke-linecap="round" opacity=".62">
+    <use href="#tide" y="25" stroke-width="1.4"/>
+    <use href="#tide" y="31" stroke-width="2.5" stroke-dashoffset="4"/>
+    <use href="#tide" y="37" stroke-width="3"/>
+    <use href="#tide" y="43" stroke-width="2.4" stroke-dashoffset="4"/>
+    <use href="#tide" y="49" stroke-width="1.6"/>
+    <use href="#tide" y="55" stroke-width=".9" stroke-dashoffset="4"/>
+  </g>
+</svg>
