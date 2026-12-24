@@ -106,14 +106,24 @@ if [ -z "$PROFILE_ID" ]; then
     exit 1
 fi
 "$NATIVE" automate widget-click main-canvas "$PROFILE_ID" >/dev/null
-"$NATIVE" automate snapshot >/dev/null
 
-CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+CONNECT_ID=""
+TERMINAL_ID=""
+DISCONNECT_ID=""
+SETTINGS_ID=""
+TERMINAL_TAB_ID=""
+MONITOR_TAB_ID=""
+for _ in $(seq 1 100); do
+    "$NATIVE" automate snapshot >/dev/null 2>&1 || true
+    CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    [ -n "$CONNECT_ID" ] && [ -n "$TERMINAL_ID" ] && [ -n "$DISCONNECT_ID" ] && [ -n "$SETTINGS_ID" ] && [ -n "$TERMINAL_TAB_ID" ] && [ -n "$MONITOR_TAB_ID" ] && break
+    sleep 0.1
+done
 
 if [ -z "$CONNECT_ID" ] || [ -z "$TERMINAL_ID" ] || [ -z "$DISCONNECT_ID" ] || [ -z "$SETTINGS_ID" ] || [ -z "$TERMINAL_TAB_ID" ] || [ -z "$MONITOR_TAB_ID" ]; then
     echo "could not find the native shell controls" >&2

@@ -17,7 +17,6 @@ pub const canvas_label = "main-canvas";
 pub const window_width: f32 = 1280;
 pub const window_height: f32 = 820;
 const drain_timer_key: u64 = 1;
-const credential_effect_key: u64 = 10;
 
 var data_dir_storage: [1024]u8 = undefined;
 var data_dir: []const u8 = "";
@@ -50,9 +49,71 @@ pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, 
 pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
 pub const SettingsSection = enum { appearance, terminal, updates, data, credentials };
 
-pub const max_tabs: usize = 8;
+pub const max_tabs: usize = 16;
+pub const max_terminal_keys: usize = max_tabs;
+const max_retired_connections: usize = 64;
 
 pub const LinkState = enum { offline, connecting, ready, attention, failed };
+
+const PendingAuth = enum { none, password, passphrase };
+
+const Session = struct {
+    terminal_key: u64 = 0,
+    connection: ?*Connection = null,
+    state: LinkState = .offline,
+    status_buf: [192]u8 = [_]u8{0} ** 192,
+    status_len: usize = 0,
+    trust_shown: bool = false,
+    pending_auth: PendingAuth = .none,
+    pending_profile_buf: [64]u8 = [_]u8{0} ** 64,
+    pending_profile_len: usize = 0,
+    pending_credential_key: u64 = 0,
+    monitor_snapshot: monitor.Snapshot = .{},
+    monitor_cpu_sample: ?monitor.CpuSample = null,
+    monitor_pending: bool = false,
+    monitor_key: u64 = 0,
+    monitor_ticks: u32 = 0,
+    monitor_loaded: bool = false,
+
+    fn status(self: *const Session) []const u8 {
+        if (self.status_len == 0) return "Offline";
+        return self.status_buf[0..self.status_len];
+    }
+
+    fn setStatus(self: *Session, message: []const u8) void {
+        const length = @min(message.len, self.status_buf.len);
+        @memcpy(self.status_buf[0..length], message[0..length]);
+        self.status_len = length;
+    }
+
+    fn setState(self: *Session, state: LinkState, message: []const u8) void {
+        self.state = state;
+        self.setStatus(message);
+    }
+
+    fn clearPendingCredential(self: *Session) void {
+        self.pending_auth = .none;
+        self.pending_profile_len = 0;
+        self.pending_credential_key = 0;
+    }
+
+    fn deinit(self: *Session) void {
+        if (self.monitor_snapshot.processes.len > 0) {
+            self.monitor_snapshot.deinit(std.heap.page_allocator);
+        }
+        self.monitor_snapshot = .{};
+        self.monitor_pending = false;
+        self.monitor_key = 0;
+        self.monitor_loaded = false;
+        self.monitor_cpu_sample = null;
+    }
+};
+
+pub const TabSlot = struct {
+    server_id: []const u8 = "",
+    view: Route = .terminal,
+    session: Session = .{},
+};
 
 pub const Tab = struct {
     server_id: []const u8 = "",
@@ -175,10 +236,12 @@ pub const Model = struct {
     selected: []const u8 = "",
     route: Route = .terminal,
     section: Section = .overview,
-    tabs: [max_tabs]Tab = [_]Tab{.{}} ** max_tabs,
+    tabs: [max_tabs]TabSlot = [_]TabSlot{.{}} ** max_tabs,
     tab_rows: [max_tabs]Tab = [_]Tab{.{}} ** max_tabs,
     tabs_len: usize = 0,
     active_tab: usize = max_tabs,
+    terminal_key_used: [max_terminal_keys]bool = [_]bool{false} ** max_terminal_keys,
+    next_credential_key: u64 = 10,
     fleet_rows: [128]FleetRow = [_]FleetRow{.{}} ** 128,
     fleet_rows_len: usize = 0,
     fleet_filter: canvas.TextBuffer(64) = .{},
@@ -194,13 +257,8 @@ pub const Model = struct {
     toast_len: usize = 0,
     toast_ticks: u32 = 0,
     dark: bool = true,
-    connected: bool = false,
     status_line: []const u8 = "Ready",
-    terminal_key: u64 = 1,
     password_buffer: canvas.TextBuffer(128) = .{},
-    pending_auth: PendingAuth = .none,
-    pending_profile_buf: [64]u8 = undefined,
-    pending_profile_len: usize = 0,
     editor_open: bool = false,
     editor_confirm_delete: bool = false,
     editor_key_has_passphrase: bool = false,
@@ -216,17 +274,12 @@ pub const Model = struct {
     editor_tags_buffer: canvas.TextBuffer(192) = .{},
     editor_error_buf: [256]u8 = undefined,
     editor_error_len: usize = 0,
-    monitor_snapshot: monitor.Snapshot = .{},
-    monitor_cpu_sample: ?monitor.CpuSample = null,
-    monitor_pending: bool = false,
-    monitor_key: u64 = 0,
-    monitor_ticks: u32 = 0,
-    monitor_loaded: bool = false,
     ping_buffer: [256]u8 = undefined,
     ping_len: usize = 0,
     connection_note: [256]u8 = undefined,
     connection_note_len: usize = 0,
     trust_visible: bool = false,
+    trust_terminal_key: u64 = 0,
     trust_changed: bool = false,
     trust_port: u16 = 22,
     trust_fingerprint_buf: [64]u8 = undefined,
@@ -238,7 +291,27 @@ pub const Model = struct {
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
 
-    pub const view_unbound = .{ "route", "connected", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "pending_auth", "pending_profile_buf", "pending_profile_len", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "monitor_snapshot", "monitor_cpu_sample", "monitor_pending", "monitor_key", "monitor_ticks", "monitor_loaded", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history", "core_note" };
+    pub const view_unbound = .{ "route", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_visible", "trust_terminal_key", "trust_changed", "trust_port", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "terminal_key_used", "next_credential_key", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history", "core_note" };
+
+    fn activeSlot(model: *const Model) ?*const TabSlot {
+        if (model.active_tab >= model.tabs_len) return null;
+        return &model.tabs[model.active_tab];
+    }
+
+    fn activeSlotMut(model: *Model) ?*TabSlot {
+        if (model.active_tab >= model.tabs_len) return null;
+        return &model.tabs[model.active_tab];
+    }
+
+    fn activeSession(model: *const Model) ?*const Session {
+        const slot = model.activeSlot() orelse return null;
+        return &slot.session;
+    }
+
+    fn activeSessionMut(model: *Model) ?*Session {
+        const slot = model.activeSlotMut() orelse return null;
+        return &slot.session;
+    }
 
     pub fn selected_name(model: *const Model) []const u8 {
         return findServer(model, model.selected).name;
@@ -252,8 +325,18 @@ pub const Model = struct {
         return findServer(model, model.selected).user;
     }
 
+    pub fn connected(model: *const Model) bool {
+        const session = model.activeSession() orelse return false;
+        return session.state == .ready;
+    }
+
+    pub fn terminal_key(model: *const Model) u64 {
+        const session = model.activeSession() orelse return 0;
+        return session.terminal_key;
+    }
+
     pub fn status_text(model: *const Model) []const u8 {
-        return if (model.connected) "Connected" else "Disconnected";
+        return if (model.connected()) "Connected" else "Disconnected";
     }
 
     pub fn core_note(model: *const Model) []const u8 {
@@ -324,23 +407,34 @@ pub const Model = struct {
     }
 
     pub fn online_count(model: *const Model) u32 {
-        return if (model.connected) 1 else 0;
+        var count: u32 = 0;
+        for (model.servers) |server| {
+            if (serverLinkState(model, server) == .ready) count += 1;
+        }
+        return count;
     }
 
     pub fn offline_count(model: *const Model) u32 {
         const online = model.online_count();
-        return @intCast(model.servers.len - online);
+        const failures = model.failed_count();
+        const total = online + failures;
+        return if (total >= model.servers.len) 0 else @intCast(model.servers.len - total);
     }
 
     pub fn failed_count(model: *const Model) u32 {
-        _ = model;
-        return 0;
+        var count: u32 = 0;
+        for (model.servers) |server| {
+            if (serverLinkState(model, server) == .failed) count += 1;
+        }
+        return count;
     }
 
     pub fn top_status_text(model: *const Model) []const u8 {
         if (model.has_active_tab()) return model.status_text();
         if (model.servers.len == 0) return "No servers";
-        if (model.connected) return "1 connected";
+        const online = model.online_count();
+        if (online == 1) return "1 connected";
+        if (online > 1) return "Fleet connected";
         return "Fleet idle";
     }
 
@@ -611,46 +705,55 @@ pub const Model = struct {
     }
 
     pub fn monitor_has_error(model: *const Model) bool {
-        return model.monitor_snapshot.probe_error != null;
+        const session = model.activeSession() orelse return false;
+        return session.monitor_snapshot.probe_error != null;
     }
 
     pub fn monitor_error_text(model: *const Model) []const u8 {
-        return model.monitor_snapshot.probe_error orelse "";
+        const session = model.activeSession() orelse return "";
+        return session.monitor_snapshot.probe_error orelse "";
     }
 
     pub fn monitor_cpu_percent(model: *const Model) u32 {
-        const value = model.monitor_snapshot.cpu.utilization_pct orelse 0;
+        const session = model.activeSession() orelse return 0;
+        const value = session.monitor_snapshot.cpu.utilization_pct orelse 0;
         return @intFromFloat(@round(@max(0, @min(100, value))));
     }
 
     pub fn monitor_mem_percent(model: *const Model) u32 {
-        const used = model.monitor_snapshot.mem.used_bytes;
-        const total = model.monitor_snapshot.mem.total_bytes;
+        const session = model.activeSession() orelse return 0;
+        const used = session.monitor_snapshot.mem.used_bytes;
+        const total = session.monitor_snapshot.mem.total_bytes;
         if (total == 0) return 0;
         return @intCast(@min(100, used * 100 / total));
     }
 
     pub fn monitor_disk_percent(model: *const Model) u32 {
-        const used = model.monitor_snapshot.disk.used_bytes;
-        const total = model.monitor_snapshot.disk.total_bytes;
+        const session = model.activeSession() orelse return 0;
+        const used = session.monitor_snapshot.disk.used_bytes;
+        const total = session.monitor_snapshot.disk.total_bytes;
         if (total == 0) return 0;
         return @intCast(@min(100, used * 100 / total));
     }
 
     pub fn monitor_cores(model: *const Model) u32 {
-        return model.monitor_snapshot.cpu.cores;
+        const session = model.activeSession() orelse return 0;
+        return session.monitor_snapshot.cpu.cores;
     }
 
     pub fn monitor_load_1(model: *const Model) f32 {
-        return model.monitor_snapshot.cpu.load_1;
+        const session = model.activeSession() orelse return 0;
+        return session.monitor_snapshot.cpu.load_1;
     }
 
     pub fn monitor_uptime_seconds(model: *const Model) u64 {
-        return model.monitor_snapshot.cpu.uptime_sec;
+        const session = model.activeSession() orelse return 0;
+        return session.monitor_snapshot.cpu.uptime_sec;
     }
 
     pub fn monitor_processes(model: *const Model) []const monitor.Process {
-        return model.monitor_snapshot.processes;
+        const session = model.activeSession() orelse return &.{};
+        return session.monitor_snapshot.processes;
     }
 };
 
@@ -686,12 +789,53 @@ fn serverMatchesFilter(server: servers.Server, filter: []const u8) bool {
     return false;
 }
 
+fn findTabIndex(model: *const Model, server_id: []const u8) ?usize {
+    for (0..model.tabs_len) |index| {
+        if (std.mem.eql(u8, model.tabs[index].server_id, server_id)) return index;
+    }
+    return null;
+}
+
+fn findSessionByKey(model: *Model, key: u64) ?*Session {
+    if (key == 0) return null;
+    for (0..model.tabs_len) |index| {
+        if (model.tabs[index].session.terminal_key == key) return &model.tabs[index].session;
+    }
+    return null;
+}
+
+fn isActiveSession(model: *const Model, session: *const Session) bool {
+    const slot = model.activeSlot() orelse return false;
+    return slot.session.terminal_key == session.terminal_key;
+}
+
+fn noticeSession(model: *Model, session: *Session, message: []const u8) void {
+    session.setStatus(message);
+    if (isActiveSession(model, session)) model.status_line = message;
+}
+
+fn failSession(model: *Model, session: *Session, message: []const u8) void {
+    session.setState(.failed, message);
+    if (isActiveSession(model, session)) model.status_line = message;
+}
+
+fn allocateTerminalKey(model: *Model) ?u64 {
+    for (&model.terminal_key_used, 0..) |*used, index| {
+        if (used.*) continue;
+        used.* = true;
+        return @intCast(index + 1);
+    }
+    return null;
+}
+
+fn releaseTerminalKey(model: *Model, key: u64) void {
+    if (key == 0 or key > model.terminal_key_used.len) return;
+    model.terminal_key_used[@intCast(key - 1)] = false;
+}
+
 fn serverLinkState(model: *const Model, server: servers.Server) LinkState {
-    if (!std.mem.eql(u8, model.selected, server.id)) return .offline;
-    if (model.connected) return .ready;
-    if (model.trust_visible) return .attention;
-    if (std.mem.indexOf(u8, model.status_line, "Connecting") != null) return .connecting;
-    return .offline;
+    const index = findTabIndex(model, server.id) orelse return .offline;
+    return model.tabs[index].session.state;
 }
 
 fn linkStateLabel(state: LinkState) []const u8 {
@@ -706,12 +850,15 @@ fn linkStateLabel(state: LinkState) []const u8 {
 
 fn rebuildTabs(model: *Model) void {
     for (0..model.tabs_len) |index| {
-        var tab = model.tabs[index];
-        tab.index = index;
-        tab.active = index == model.active_tab;
-        const server = findServer(model, tab.server_id);
-        tab.name = server.name;
-        tab.state = if (tab.active) serverLinkState(model, server.*) else .offline;
+        const slot = model.tabs[index];
+        var tab = Tab{
+            .server_id = slot.server_id,
+            .name = findServer(model, slot.server_id).name,
+            .view = slot.view,
+            .active = index == model.active_tab,
+            .index = index,
+            .state = slot.session.state,
+        };
         tab.status = linkStateLabel(tab.state);
         tab.ready = tab.state == .ready;
         tab.connecting = tab.state == .connecting;
@@ -751,9 +898,9 @@ fn rebuildFleetRows(model: *Model) void {
         }
         const index = found.?;
         groups[index].count += 1;
-        if (!std.mem.eql(u8, model.selected, server.id)) continue;
-        if (model.connected) groups[index].online += 1;
-        if (model.trust_visible) groups[index].errors += 1;
+        const state = serverLinkState(model, server);
+        if (state == .ready) groups[index].online += 1;
+        if (state == .attention or state == .failed) groups[index].errors += 1;
     }
 
     // Stable, readable group order: named groups alphabetically, then
@@ -848,40 +995,41 @@ fn parseRoute(name: []const u8) ?Route {
 fn openTab(model: *Model, id: []const u8, view: Route) void {
     const server = findServer(model, id);
     if (server.id.len == 0) return;
-    if (!std.mem.eql(u8, model.selected, id)) {
-        if (active_connection) |connection| connection.stop.store(true, .release);
-        model.connected = false;
-        model.selected = id;
-    }
     model.route = view;
     model.views_menu_open = false;
     model.pane_menu_open = false;
     model.palette_open = false;
-    for (0..model.tabs_len) |index| {
-        if (!std.mem.eql(u8, model.tabs[index].server_id, id)) continue;
+    if (findTabIndex(model, id)) |index| {
         model.tabs[index].view = view;
         model.active_tab = index;
+        model.selected = id;
         refreshShell(model);
         return;
     }
-    if (model.tabs_len < model.tabs.len) {
-        model.tabs[model.tabs_len] = .{ .server_id = server.id, .name = server.name, .view = view };
-        model.active_tab = model.tabs_len;
-        model.tabs_len += 1;
+    if (model.tabs_len == model.tabs.len) {
+        model.status_line = "All 16 panes are open";
+        return;
     }
+    const key = allocateTerminalKey(model) orelse {
+        model.status_line = "No terminal session available";
+        return;
+    };
+    model.tabs[model.tabs_len] = .{
+        .server_id = server.id,
+        .view = view,
+        .session = .{ .terminal_key = key },
+    };
+    model.active_tab = model.tabs_len;
+    model.tabs_len += 1;
+    model.selected = id;
     refreshShell(model);
 }
 
 fn activateTab(model: *Model, index: usize) void {
     if (index >= model.tabs_len) return;
-    const id = model.tabs[index].server_id;
-    if (!std.mem.eql(u8, model.selected, id)) {
-        if (active_connection) |connection| connection.stop.store(true, .release);
-        model.connected = false;
-    }
-    model.selected = id;
-    model.route = model.tabs[index].view;
     model.active_tab = index;
+    model.selected = model.tabs[index].server_id;
+    model.route = model.tabs[index].view;
     model.views_menu_open = false;
     model.pane_menu_open = false;
     model.palette_open = false;
@@ -891,11 +1039,13 @@ fn activateTab(model: *Model, index: usize) void {
 fn closeTab(model: *Model, index: usize) void {
     if (index >= model.tabs_len) return;
     const closing_active = index == model.active_tab;
-    const closing_selected = std.mem.eql(u8, model.tabs[index].server_id, model.selected);
-    if (closing_selected) {
-        if (active_connection) |connection| connection.stop.store(true, .release);
-        model.connected = false;
-    }
+    const session = &model.tabs[index].session;
+    const key = session.terminal_key;
+    retireSessionConnection(model, session, "");
+    session.deinit();
+    releaseTerminalKey(model, key);
+    model.tabs[index].session = .{};
+
     var cursor = index;
     while (cursor + 1 < model.tabs_len) : (cursor += 1) model.tabs[cursor] = model.tabs[cursor + 1];
     model.tabs_len -= 1;
@@ -917,12 +1067,13 @@ fn closeTab(model: *Model, index: usize) void {
 
 fn setView(model: *Model, view: Route) void {
     if (!model.has_active_tab()) return;
-    model.tabs[model.active_tab].view = view;
+    const index = model.active_tab;
+    model.tabs[index].view = view;
     model.route = view;
     model.views_menu_open = false;
     model.pane_menu_open = false;
     model.palette_open = false;
-    if (view == .monitor and model.connected) requestMonitor(model);
+    if (view == .monitor and model.tabs[index].session.state == .ready) requestMonitor(model);
     refreshShell(model);
 }
 
@@ -979,7 +1130,6 @@ const Auth = union(enum) {
 };
 
 const AuthKind = enum { password, key };
-const PendingAuth = enum { none, password, passphrase };
 
 const Connection = struct {
     allocator: std.mem.Allocator,
@@ -1506,17 +1656,90 @@ const Connection = struct {
     }
 };
 
-var active_connection: ?*Connection = null;
+var transport_connections: [max_terminal_keys]?*Connection = [_]?*Connection{null} ** max_terminal_keys;
+var retired_connections: [max_retired_connections]?*Connection = [_]?*Connection{null} ** max_retired_connections;
+var retired_connections_len: usize = 0;
+
+fn registerTransport(key: u64, connection: *Connection) void {
+    if (key == 0 or key > transport_connections.len) return;
+    transport_connections[@intCast(key - 1)] = connection;
+}
+
+fn unregisterTransport(key: u64, connection: *Connection) void {
+    if (key == 0 or key > transport_connections.len) return;
+    const index: usize = @intCast(key - 1);
+    if (transport_connections[index] == connection) transport_connections[index] = null;
+}
+
+fn connectionForKey(key: u64) ?*Connection {
+    if (key == 0 or key > transport_connections.len) return null;
+    return transport_connections[@intCast(key - 1)];
+}
+
+fn reapRetiredConnections(force: bool) void {
+    var kept: usize = 0;
+    for (retired_connections[0..retired_connections_len]) |maybe_connection| {
+        const connection = maybe_connection orelse continue;
+        if (force or connection.finished.load(.acquire)) {
+            if (connection.thread) |thread| thread.join();
+            std.heap.page_allocator.destroy(connection);
+            continue;
+        }
+        retired_connections[kept] = connection;
+        kept += 1;
+    }
+    for (retired_connections[kept..retired_connections_len]) |*slot| slot.* = null;
+    retired_connections_len = kept;
+}
+
+fn enqueueRetired(connection: *Connection) void {
+    reapRetiredConnections(false);
+    if (retired_connections_len == retired_connections.len) {
+        const oldest = retired_connections[0].?;
+        if (oldest.thread) |thread| thread.join();
+        std.heap.page_allocator.destroy(oldest);
+        var index: usize = 1;
+        while (index < retired_connections_len) : (index += 1) {
+            retired_connections[index - 1] = retired_connections[index];
+        }
+        retired_connections_len -= 1;
+    }
+    retired_connections[retired_connections_len] = connection;
+    retired_connections_len += 1;
+}
+
+fn retireSessionConnection(model: *Model, session: *Session, status: []const u8) void {
+    if (model.trust_visible and model.trust_terminal_key == session.terminal_key) {
+        model.trust_visible = false;
+        model.trust_terminal_key = 0;
+    }
+    if (session.connection) |connection| {
+        connection.stop.store(true, .release);
+        unregisterTransport(session.terminal_key, connection);
+        session.connection = null;
+        enqueueRetired(connection);
+    }
+    if (app_handle) |app| app.feedTerminalExit(session.terminal_key);
+    session.trust_shown = false;
+    session.monitor_pending = false;
+    session.clearPendingCredential();
+    if (status.len > 0) {
+        session.setState(.offline, status);
+    } else {
+        session.state = .offline;
+        session.status_len = 0;
+    }
+}
 
 const TerminalTransport = struct {
-    fn write(_: *anyopaque, _: u64, bytes: []const u8) bool {
-        const connection = active_connection orelse return false;
+    fn write(_: *anyopaque, key: u64, bytes: []const u8) bool {
+        const connection = connectionForKey(key) orelse return false;
         connection.pushInput(bytes);
         return true;
     }
 
-    fn resize(_: *anyopaque, _: u64, cols: u16, rows: u16) void {
-        const connection = active_connection orelse return;
+    fn resize(_: *anyopaque, key: u64, cols: u16, rows: u16) void {
+        const connection = connectionForKey(key) orelse return;
         connection.setResize(cols, rows);
     }
 };
@@ -1550,52 +1773,63 @@ fn freeAuth(auth: Auth) void {
     }
 }
 
-fn requestCredential(model: *Model, fx: *Effects, profile: *const servers.Server, pending: PendingAuth) void {
+fn nextCredentialKey(model: *Model) u64 {
+    const key = model.next_credential_key;
+    model.next_credential_key +%= 1;
+    return key;
+}
+
+fn requestCredential(model: *Model, fx: *Effects, tab_index: usize, profile: *const servers.Server, pending: PendingAuth) void {
+    const session = &model.tabs[tab_index].session;
     var buffer: [320]u8 = undefined;
     const account = credentialAccount(&buffer, profile.id);
     if (account.len == 0) {
-        model.status_line = "Cannot build the credential key";
+        noticeSession(model, session, "Cannot build the credential key");
         return;
     }
 
-    const length = @min(profile.id.len, model.pending_profile_buf.len);
-    @memcpy(model.pending_profile_buf[0..length], profile.id[0..length]);
-    model.pending_profile_len = length;
-    model.pending_auth = pending;
-    model.status_line = if (pending == .password) "Unlocking password..." else "Unlocking key passphrase...";
+    const length = @min(profile.id.len, session.pending_profile_buf.len);
+    @memcpy(session.pending_profile_buf[0..length], profile.id[0..length]);
+    session.pending_profile_len = length;
+    session.pending_auth = pending;
+    const key = nextCredentialKey(model);
+    session.pending_credential_key = key;
+    noticeSession(model, session, if (pending == .password) "Unlocking password..." else "Unlocking key passphrase...");
 
     fx.credentialsGet(.{
-        .key = credential_effect_key,
+        .key = key,
         .credential_key = account,
         .on_result = Effects.credentialsMsg(.credential_result),
     });
 }
 
-fn startConnection(model: *Model, profile: *const servers.Server, kind: AuthKind, secret: []const u8) void {
-    if (active_connection != null) {
-        model.status_line = "Already connected";
+fn startConnection(model: *Model, tab_index: usize, profile: *const servers.Server, kind: AuthKind, secret: []const u8) void {
+    if (tab_index >= model.tabs_len) return;
+    const session = &model.tabs[tab_index].session;
+    if (session.connection != null) {
+        noticeSession(model, session, "Already connected");
         return;
     }
 
     const allocator = std.heap.page_allocator;
     const auth: Auth = switch (kind) {
         .password => .{ .password = allocator.dupe(u8, secret) catch {
-            model.status_line = "Cannot allocate the credential";
+            noticeSession(model, session, "Cannot allocate the credential");
             return;
         } },
         .key => blk: {
             if (profile.key_path.len == 0) {
-                model.status_line = "Profile has no private key path";
+                noticeSession(model, session, "Profile has no private key path");
                 return;
             }
             const home = devEnv("HOME");
             const path = servers.expandHome(allocator, profile.key_path, home) catch {
-                model.status_line = "Cannot prepare the key path";
+                noticeSession(model, session, "Cannot prepare the key path");
                 return;
             };
             const passphrase = allocator.dupe(u8, secret) catch {
                 allocator.free(path);
-                model.status_line = "Cannot allocate the key passphrase";
+                noticeSession(model, session, "Cannot allocate the key passphrase");
                 return;
             };
             break :blk .{ .key = .{ .path = @constCast(path), .passphrase = passphrase } };
@@ -1604,49 +1838,60 @@ fn startConnection(model: *Model, profile: *const servers.Server, kind: AuthKind
 
     const connection = Connection.create(allocator) catch {
         freeAuth(auth);
-        model.status_line = "Cannot allocate connection";
+        noticeSession(model, session, "Cannot allocate connection");
         return;
     };
-    active_connection = connection;
-    model.connected = false;
-    model.pending_auth = .none;
-    model.pending_profile_len = 0;
-    model.status_line = "Connecting...";
+    session.connection = connection;
+    registerTransport(session.terminal_key, connection);
+    session.trust_shown = false;
+    session.monitor_pending = false;
+    session.monitor_key = 0;
+    session.clearPendingCredential();
+    session.setState(.connecting, "Connecting...");
+    if (isActiveSession(model, session)) model.status_line = "Connecting...";
     refreshShell(model);
 
     const profile_fingerprint = if (profile.host_fingerprint) |value| if (value.len > 0) value else null else null;
     connection.thread = std.Thread.spawn(.{}, Connection.run, .{ connection, profile.host, profile.port, profile.user, auth, profile_fingerprint }) catch {
-        active_connection = null;
+        unregisterTransport(session.terminal_key, connection);
+        session.connection = null;
         freeAuth(auth);
         std.heap.page_allocator.destroy(connection);
-        model.status_line = "Cannot start SSH worker";
+        failSession(model, session, "Cannot start SSH worker");
+        refreshShell(model);
         return;
     };
 }
 
 fn connectSsh(model: *Model, fx: *Effects) void {
-    if (active_connection != null) {
+    if (!model.has_active_tab()) {
+        model.status_line = "Open a server tab first";
+        return;
+    }
+    const tab_index = model.active_tab;
+    const session = &model.tabs[tab_index].session;
+    if (session.connection != null) {
         model.status_line = "Already connected";
         return;
     }
-    if (model.pending_auth != .none) {
+    if (session.pending_auth != .none) {
         model.status_line = "Credential request already pending";
         return;
     }
 
-    const profile = findServer(model, model.selected);
+    const profile = findServer(model, model.tabs[tab_index].server_id);
     if (profile.id.len == 0) {
         model.status_line = "Select a server profile";
         return;
     }
 
     switch (profile.auth_method) {
-        .password => requestCredential(model, fx, profile, .password),
+        .password => requestCredential(model, fx, tab_index, profile, .password),
         .key => {
             if (profile.key_has_passphrase) {
-                requestCredential(model, fx, profile, .passphrase);
+                requestCredential(model, fx, tab_index, profile, .passphrase);
             } else {
-                startConnection(model, profile, .key, "");
+                startConnection(model, tab_index, profile, .key, "");
             }
         },
         .agent => model.status_line = "SSH agent auth is not wired yet",
@@ -1654,9 +1899,11 @@ fn connectSsh(model: *Model, fx: *Effects) void {
 }
 
 fn savePassword(model: *Model, fx: *Effects) void {
-    if (model.pending_auth != .none) {
-        model.status_line = "Wait for the pending credential request";
-        return;
+    if (model.activeSession()) |session| {
+        if (session.pending_auth != .none) {
+            model.status_line = "Wait for the pending credential request";
+            return;
+        }
     }
     const profile = findServer(model, model.selected);
     if (profile.id.len == 0) {
@@ -1672,7 +1919,7 @@ fn savePassword(model: *Model, fx: *Effects) void {
     var buffer: [320]u8 = undefined;
     const account = credentialAccount(&buffer, profile.id);
     fx.credentialsSet(.{
-        .key = credential_effect_key,
+        .key = nextCredentialKey(model),
         .credential_key = account,
         .secret = secret,
         .on_result = Effects.credentialsMsg(.credential_result),
@@ -1681,9 +1928,11 @@ fn savePassword(model: *Model, fx: *Effects) void {
 }
 
 fn forgetPassword(model: *Model, fx: *Effects) void {
-    if (model.pending_auth != .none) {
-        model.status_line = "Wait for the pending credential request";
-        return;
+    if (model.activeSession()) |session| {
+        if (session.pending_auth != .none) {
+            model.status_line = "Wait for the pending credential request";
+            return;
+        }
     }
     const profile = findServer(model, model.selected);
     if (profile.id.len == 0) {
@@ -1694,7 +1943,7 @@ fn forgetPassword(model: *Model, fx: *Effects) void {
     var buffer: [320]u8 = undefined;
     const account = credentialAccount(&buffer, profile.id);
     fx.credentialsDelete(.{
-        .key = credential_effect_key,
+        .key = nextCredentialKey(model),
         .credential_key = account,
         .on_result = Effects.credentialsMsg(.credential_result),
     });
@@ -1709,34 +1958,42 @@ fn showToast(model: *Model, message: []const u8) void {
     model.toast_ticks = 0;
 }
 
-fn requestMonitor(model: *Model) void {
-    if (model.monitor_pending) return;
-    const connection = active_connection orelse {
-        model.status_line = "Connect first";
+fn requestMonitorForSession(model: *Model, session: *Session) void {
+    if (session.monitor_pending) return;
+    const connection = session.connection orelse {
+        noticeSession(model, session, "Connect first");
         return;
     };
     const key = connection.sendExec(monitor.probe_command) catch |err| {
-        model.status_line = if (err == error.Busy) "Monitor request already pending" else "Cannot start the monitor probe";
+        noticeSession(model, session, if (err == error.Busy) "Monitor request already pending" else "Cannot start the monitor probe");
         return;
     };
-    model.monitor_key = key;
-    model.monitor_pending = true;
+    session.monitor_key = key;
+    session.monitor_pending = true;
 }
 
-fn handleMonitorResponse(model: *Model, response: Connection.Response) void {
-    if (response.key != model.monitor_key) return;
-    model.monitor_pending = false;
+fn requestMonitor(model: *Model) void {
+    const session = model.activeSessionMut() orelse {
+        model.status_line = "Connect first";
+        return;
+    };
+    requestMonitorForSession(model, session);
+}
+
+fn handleMonitorResponse(model: *Model, session: *Session, response: Connection.Response) void {
+    if (response.key != session.monitor_key) return;
+    session.monitor_pending = false;
     if (!response.ok) {
-        model.status_line = if (response.error_text.len > 0) response.error_text else "Monitor probe failed";
+        noticeSession(model, session, if (response.error_text.len > 0) response.error_text else "Monitor probe failed");
         return;
     }
 
-    const result = monitor.parseProbeOutput(std.heap.page_allocator, response.data, model.monitor_cpu_sample);
-    if (model.monitor_snapshot.processes.len > 0) model.monitor_snapshot.deinit(std.heap.page_allocator);
-    model.monitor_snapshot = result.snapshot;
-    if (result.cpu_sample) |sample| model.monitor_cpu_sample = sample;
-    model.monitor_loaded = true;
-    model.status_line = "Monitor updated";
+    const result = monitor.parseProbeOutput(std.heap.page_allocator, response.data, session.monitor_cpu_sample);
+    if (session.monitor_snapshot.processes.len > 0) session.monitor_snapshot.deinit(std.heap.page_allocator);
+    session.monitor_snapshot = result.snapshot;
+    if (result.cpu_sample) |sample| session.monitor_cpu_sample = sample;
+    session.monitor_loaded = true;
+    noticeSession(model, session, "Monitor updated");
 }
 
 fn setEditorError(model: *Model, message: []const u8) void {
@@ -1921,40 +2178,48 @@ fn deleteProfile(model: *Model, confirm: bool) void {
 
 fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsResult) void {
     if (result.operation == .get) {
-        if (model.pending_auth == .none) return;
-        const pending = model.pending_auth;
-        const profile = findServer(model, model.pending_profile_buf[0..model.pending_profile_len]);
-        model.pending_auth = .none;
-        model.pending_profile_len = 0;
+        var target_index: ?usize = null;
+        for (0..model.tabs_len) |index| {
+            const session = &model.tabs[index].session;
+            if (session.pending_auth != .none and session.pending_credential_key == result.key) {
+                target_index = index;
+                break;
+            }
+        }
+        const index = target_index orelse return;
+        const session = &model.tabs[index].session;
+        const pending = session.pending_auth;
+        const profile = findServer(model, session.pending_profile_buf[0..session.pending_profile_len]);
+        session.clearPendingCredential();
         if (profile.id.len == 0) {
-            model.status_line = "The selected profile changed";
+            noticeSession(model, session, "The selected profile changed");
             return;
         }
 
         switch (result.outcome) {
             .ok => {
                 const kind: AuthKind = if (pending == .password) .password else .key;
-                startConnection(model, profile, kind, result.bytes);
+                startConnection(model, index, profile, kind, result.bytes);
             },
             .miss => {
                 if (pending == .password) {
                     if (devEnv("OARS_TEST_SSH_PASSWORD")) |secret| {
-                        startConnection(model, profile, .password, secret);
+                        startConnection(model, index, profile, .password, secret);
                     } else {
-                        model.status_line = "No stored password. Save it in Settings.";
+                        noticeSession(model, session, "No stored password. Save it in Settings.");
                     }
                 } else {
                     if (devEnv("OARS_TEST_SSH_PASSPHRASE")) |secret| {
-                        startConnection(model, profile, .key, secret);
+                        startConnection(model, index, profile, .key, secret);
                     } else {
-                        model.status_line = "No stored key passphrase. Save it in Settings.";
+                        noticeSession(model, session, "No stored key passphrase. Save it in Settings.");
                     }
                 }
             },
-            .locked => model.status_line = "Credential store is locked",
-            .denied => model.status_line = "Credential access denied",
-            .io_failed => model.status_line = "Credential store failed",
-            .over_bound, .rejected => model.status_line = "Credential request failed",
+            .locked => noticeSession(model, session, "Credential store is locked"),
+            .denied => noticeSession(model, session, "Credential access denied"),
+            .io_failed => noticeSession(model, session, "Credential store failed"),
+            .over_bound, .rejected => noticeSession(model, session, "Credential request failed"),
         }
         return;
     }
@@ -1981,12 +2246,87 @@ fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsRes
     };
 }
 
+fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
+    const session = &model.tabs[tab_index].session;
+    const connection = session.connection orelse return;
+
+    if (session.trust_shown and !connection.trustPending()) session.trust_shown = false;
+
+    if (connection.trustPending() and !session.trust_shown and !model.trust_visible) {
+        model.trust_changed = connection.trustChanged();
+        model.trust_fingerprint_len = connection.copyTrustFingerprint(&model.trust_fingerprint_buf).len;
+        model.trust_old_len = connection.copyTrustOld(&model.trust_old_buf).len;
+        const algorithm = connection.trustAlgorithm();
+        const algorithm_len = @min(algorithm.len, model.trust_algorithm_buf.len);
+        @memcpy(model.trust_algorithm_buf[0..algorithm_len], algorithm[0..algorithm_len]);
+        model.trust_algorithm_len = algorithm_len;
+        const host = connection.trustHost();
+        const host_len = @min(host.len, model.trust_host_buf.len);
+        @memcpy(model.trust_host_buf[0..host_len], host[0..host_len]);
+        model.trust_host_len = host_len;
+        model.trust_port = connection.trustPort();
+        model.trust_visible = true;
+        model.trust_terminal_key = session.terminal_key;
+        session.trust_shown = true;
+        session.setState(.attention, "Verify host key");
+        if (isActiveSession(model, session)) model.status_line = "Verify host key";
+        refresh_needed.* = true;
+    }
+
+    var response_data: [16 * 1024]u8 = undefined;
+    var response_error: [128]u8 = undefined;
+    if (connection.takeResponse(&response_data, &response_error)) |response| {
+        handleMonitorResponse(model, session, response);
+    }
+
+    if (model.tabs[tab_index].view == .monitor and session.state == .ready and !session.monitor_pending) {
+        session.monitor_ticks +%= 1;
+        if (session.monitor_ticks % 125 == 0) requestMonitorForSession(model, session);
+    }
+
+    var output: [8192]u8 = undefined;
+    const count = connection.takeOutput(&output);
+    if (count > 0) {
+        if (app_handle) |app| app.feedTerminalBytes(session.terminal_key, output[0..count]);
+    }
+
+    if (connection.connected.load(.acquire) and session.state != .ready) {
+        session.setState(.ready, "Connected");
+        if (isActiveSession(model, session)) model.status_line = "Connected";
+        showToast(model, "Connected");
+        refresh_needed.* = true;
+    }
+
+    if (connection.finished.load(.acquire)) {
+        const error_message = connection.errorText();
+        const message = if (error_message.len > 0) error_message else "Disconnected";
+        const length = @min(message.len, model.connection_note.len);
+        @memcpy(model.connection_note[0..length], message[0..length]);
+        model.connection_note_len = length;
+        const note = model.connection_note[0..length];
+
+        unregisterTransport(session.terminal_key, connection);
+        session.connection = null;
+        session.trust_shown = false;
+        session.monitor_pending = false;
+        session.clearPendingCredential();
+        if (app_handle) |app| app.feedTerminalExit(session.terminal_key);
+        if (model.trust_visible and model.trust_terminal_key == session.terminal_key) {
+            model.trust_visible = false;
+            model.trust_terminal_key = 0;
+        }
+        session.setState(if (error_message.len > 0) .failed else .offline, note);
+        if (isActiveSession(model, session)) model.status_line = note;
+        if (connection.thread) |thread| thread.join();
+        std.heap.page_allocator.destroy(connection);
+        refresh_needed.* = true;
+    }
+}
+
 pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
     switch (msg) {
         .select_server => |id| {
             openTab(model, id, .terminal);
-            model.pending_auth = .none;
-            model.pending_profile_len = 0;
             model.status_line = "Selected";
         },
         .ping_core => {
@@ -1995,9 +2335,11 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             model.status_line = "Core call complete";
         },
         .feed_demo => {
-            if (app_handle) |app| {
-                app.feedTerminalBytes(model.terminal_key, "Oars native terminal\r\n$ ");
-                model.status_line = "Terminal output fed";
+            if (model.activeSession()) |session| {
+                if (app_handle) |app| {
+                    app.feedTerminalBytes(session.terminal_key, "Oars native terminal\r\n$ ");
+                    model.status_line = "Terminal output fed";
+                }
             }
         },
         .connect_ssh => connectSsh(model, fx),
@@ -2006,12 +2348,12 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .password_edit => |edit| model.password_buffer.apply(edit),
         .credential_result => |result| handleCredentialResult(model, result),
         .disconnect_ssh => {
-            if (active_connection) |connection| {
-                connection.stop.store(true, .release);
-                model.status_line = "Disconnecting...";
+            if (model.activeSessionMut()) |session| {
+                retireSessionConnection(model, session, "Disconnected");
+                model.status_line = "Disconnected";
                 refreshShell(model);
             } else {
-                model.connected = false;
+                model.status_line = "No server tab";
             }
         },
         .open_add_profile => openAddProfile(model),
@@ -2038,17 +2380,27 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .delete_profile => deleteProfile(model, false),
         .confirm_delete_profile => deleteProfile(model, true),
         .trust_accept => {
+            const key = model.trust_terminal_key;
             model.trust_visible = false;
-            if (active_connection) |connection| {
-                connection.decideTrust(true);
-                model.status_line = "Saving host key...";
+            model.trust_terminal_key = 0;
+            if (findSessionByKey(model, key)) |session| {
+                if (session.connection) |connection| {
+                    connection.decideTrust(true);
+                    if (session.state == .attention) session.setState(.connecting, "Saving host key...");
+                    if (isActiveSession(model, session)) model.status_line = "Saving host key...";
+                    refreshShell(model);
+                }
             }
         },
         .trust_reject => {
+            const key = model.trust_terminal_key;
             model.trust_visible = false;
-            if (active_connection) |connection| {
-                connection.decideTrust(false);
-                model.status_line = "Host key rejected";
+            model.trust_terminal_key = 0;
+            if (findSessionByKey(model, key)) |session| {
+                if (session.connection) |connection| {
+                    connection.decideTrust(false);
+                    if (isActiveSession(model, session)) model.status_line = "Host key rejected";
+                }
             }
         },
         .drain => |timer| {
@@ -2057,65 +2409,13 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 model.toast_ticks +%= 1;
                 if (model.toast_ticks > 150) model.toast_len = 0;
             }
-            const connection = active_connection orelse return;
-
-            if (connection.trustPending() and !model.trust_visible) {
-                model.trust_changed = connection.trustChanged();
-                model.trust_fingerprint_len = connection.copyTrustFingerprint(&model.trust_fingerprint_buf).len;
-                model.trust_old_len = connection.copyTrustOld(&model.trust_old_buf).len;
-                const algorithm = connection.trustAlgorithm();
-                const algorithm_len = @min(algorithm.len, model.trust_algorithm_buf.len);
-                @memcpy(model.trust_algorithm_buf[0..algorithm_len], algorithm[0..algorithm_len]);
-                model.trust_algorithm_len = algorithm_len;
-                const host = connection.trustHost();
-                const host_len = @min(host.len, model.trust_host_buf.len);
-                @memcpy(model.trust_host_buf[0..host_len], host[0..host_len]);
-                model.trust_host_len = host_len;
-                model.trust_port = connection.trustPort();
-                model.trust_visible = true;
-                model.status_line = "Verify host key";
-                refreshShell(model);
+            var refresh_needed = false;
+            var index: usize = 0;
+            while (index < model.tabs_len) : (index += 1) {
+                drainSession(model, index, &refresh_needed);
             }
-
-            var response_data: [16 * 1024]u8 = undefined;
-            var response_error: [128]u8 = undefined;
-            if (connection.takeResponse(&response_data, &response_error)) |response| {
-                handleMonitorResponse(model, response);
-            }
-
-            if (model.route == .monitor and model.connected and !model.monitor_pending) {
-                model.monitor_ticks +%= 1;
-                if (model.monitor_ticks % 125 == 0) requestMonitor(model);
-            }
-
-            var output: [8192]u8 = undefined;
-            const count = connection.takeOutput(&output);
-            if (count > 0) {
-                if (app_handle) |app| app.feedTerminalBytes(model.terminal_key, output[0..count]);
-            }
-
-            if (connection.connected.load(.acquire) and !model.connected) {
-                model.connected = true;
-                model.status_line = "Connected";
-                showToast(model, "Connected");
-                refreshShell(model);
-            }
-
-            if (connection.finished.load(.acquire)) {
-                const message = if (connection.error_len > 0) connection.errorText() else "Disconnected";
-                const length = @min(message.len, model.connection_note.len);
-                @memcpy(model.connection_note[0..length], message[0..length]);
-                model.connection_note_len = length;
-                model.status_line = model.connection_note[0..length];
-                model.connected = false;
-                model.monitor_pending = false;
-                model.trust_visible = false;
-                if (app_handle) |app| app.feedTerminalExit(model.terminal_key);
-                active_connection = null;
-                if (connection.thread) |thread| thread.join();
-                std.heap.page_allocator.destroy(connection);
-                refreshShell(model);
-            }
+            reapRetiredConnections(false);
+            if (refresh_needed) refreshShell(model);
         },
         .show_terminal => setView(model, .terminal),
         .show_files => setView(model, .files),
@@ -2347,16 +2647,27 @@ pub fn attachTerminalTransport(app: *OarsApp) void {
 }
 
 pub fn shutdown() void {
-    if (active_connection) |connection| {
-        connection.stop.store(true, .release);
-        if (connection.thread) |thread| thread.join();
-        active_connection = null;
-    }
     if (app_handle) |app| {
-        if (app.model.monitor_snapshot.processes.len > 0) {
-            app.model.monitor_snapshot.deinit(std.heap.page_allocator);
+        const model = &app.model;
+        for (0..model.tabs_len) |index| {
+            const session = &model.tabs[index].session;
+            if (session.connection) |connection| {
+                connection.stop.store(true, .release);
+                unregisterTransport(session.terminal_key, connection);
+                session.connection = null;
+                if (connection.thread) |thread| thread.join();
+                std.heap.page_allocator.destroy(connection);
+            }
+            session.deinit();
+            model.tabs[index] = .{};
         }
+        model.tabs_len = 0;
+        model.active_tab = max_tabs;
+        model.trust_visible = false;
+        model.trust_terminal_key = 0;
     }
+    reapRetiredConnections(true);
+    transport_connections = [_]?*Connection{null} ** max_terminal_keys;
     app_handle = null;
 }
 

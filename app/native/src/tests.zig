@@ -1,6 +1,7 @@
 const std = @import("std");
 const native_sdk = @import("native_sdk");
 const main = @import("main.zig");
+const app_module = @import("app.zig");
 const core = @import("oars_core");
 const servers = core.servers;
 const ssh = core.ssh;
@@ -86,7 +87,7 @@ test "selecting a server updates the model and the view" {
     try testing.expectEqualStrings("2", model.selected);
     try testing.expectEqualStrings("staging-db", model.selected_name());
     try testing.expectEqualStrings("10.0.0.21", model.selected_host());
-    try testing.expect(!model.connected);
+    try testing.expect(!model.connected());
 
     tree = try buildTree(arena, &model);
     _ = try expectByText(tree.root, .text, "staging-db");
@@ -153,6 +154,151 @@ test "routing switches through typed messages" {
 
 test "the Oars SSH module links into the native app" {
     ssh.initGlobal();
+}
+
+test "each tab owns its own terminal key and session state" {
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.tabs_len);
+    try testing.expectEqual(@as(u64, 1), model.terminal_key());
+
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    try testing.expectEqual(@as(usize, 2), model.tabs_len);
+    try testing.expectEqual(@as(usize, 1), model.active_tab);
+    try testing.expectEqual(@as(u64, 2), model.terminal_key());
+    try testing.expectEqual(@as(u64, 1), model.tabs[0].session.terminal_key);
+    try testing.expectEqual(@as(u64, 2), model.tabs[1].session.terminal_key);
+
+    // Switching tabs keeps both sessions and reports the active one.
+    model.tabs[0].session.state = .ready;
+    main.update(&model, .{ .activate_tab = 0 }, &fx);
+    try testing.expect(model.connected());
+    try testing.expectEqualStrings("Connected", model.status_text());
+    try testing.expectEqual(@as(u64, 1), model.terminal_key());
+    main.update(&model, .{ .activate_tab = 1 }, &fx);
+    try testing.expect(!model.connected());
+    try testing.expectEqualStrings("Disconnected", model.status_text());
+
+    // Closing a tab frees its key; the next session reuses it.
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.tabs_len);
+    try testing.expectEqualStrings("2", model.selected);
+    try testing.expectEqual(@as(u64, 2), model.terminal_key());
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    try testing.expectEqual(@as(usize, 2), model.tabs_len);
+    try testing.expectEqual(@as(u64, 1), model.terminal_key());
+
+    main.update(&model, .{ .close_tab = 1 }, &fx);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    try testing.expectEqual(@as(usize, 0), model.tabs_len);
+    try testing.expect(!model.has_active_tab());
+    try testing.expectEqualStrings("", model.selected);
+}
+
+test "the native app enables the full multi-pane terminal session capacity" {
+    try testing.expect(native_sdk.terminal_sessions_enabled);
+    try testing.expect(native_sdk.max_terminal_sessions >= app_module.max_tabs);
+}
+
+test "disconnecting one tab leaves other tab sessions intact" {
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    model.tabs[0].session.state = .ready;
+    model.tabs[1].session.state = .ready;
+    main.update(&model, .disconnect_ssh, &fx);
+
+    try testing.expectEqual(app_module.LinkState.offline, model.tabs[1].session.state);
+    try testing.expectEqual(app_module.LinkState.ready, model.tabs[0].session.state);
+    try testing.expect(!model.connected());
+
+    main.update(&model, .{ .activate_tab = 0 }, &fx);
+    try testing.expect(model.connected());
+    try testing.expectEqualStrings("Connected", model.status_text());
+}
+
+test "monitor state is read from the active tab session" {
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    model.tabs[0].session.monitor_snapshot.cpu.cores = 4;
+    model.tabs[0].session.monitor_snapshot.cpu.load_1 = 0.5;
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    model.tabs[1].session.monitor_snapshot.cpu.cores = 12;
+    model.tabs[1].session.monitor_snapshot.cpu.load_1 = 2.5;
+
+    try testing.expectEqual(@as(u32, 12), model.monitor_cores());
+    try testing.expectEqual(@as(f32, 2.5), model.monitor_load_1());
+    main.update(&model, .{ .activate_tab = 0 }, &fx);
+    try testing.expectEqual(@as(u32, 4), model.monitor_cores());
+    try testing.expectEqual(@as(f32, 0.5), model.monitor_load_1());
+}
+
+test "credential results route to the session that requested them" {
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .connect_ssh, &fx);
+    const first_key = model.tabs[0].session.pending_credential_key;
+    try testing.expect(first_key != 0);
+
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    main.update(&model, .connect_ssh, &fx);
+    const second_key = model.tabs[1].session.pending_credential_key;
+    try testing.expect(second_key != 0);
+    try testing.expect(first_key != second_key);
+
+    main.update(&model, .{ .credential_result = .{
+        .key = first_key,
+        .operation = .get,
+        .outcome = .locked,
+    } }, &fx);
+    try testing.expectEqual(@as(usize, 0), model.tabs[0].session.pending_profile_len);
+    try testing.expectEqual(@as(usize, 0), model.tabs[0].session.pending_credential_key);
+    try testing.expectEqual(second_key, model.tabs[1].session.pending_credential_key);
+}
+
+test "the workspace caps open panes at the terminal key pool size" {
+    const ids = [_][]const u8{
+        "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
+        "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17",
+    };
+    var storage: [ids.len]servers.Server = undefined;
+    for (&storage, ids) |*server, id| {
+        server.* = .{ .id = id, .name = id, .host = "10.0.0.1", .user = "ops" };
+    }
+    var model = main.initialModel();
+    model.servers = &storage;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    for (ids[0..16], 0..) |id, index| {
+        main.update(&model, .{ .open_server = id }, &fx);
+        try testing.expectEqual(@as(u64, @intCast(index + 1)), model.terminal_key());
+    }
+    try testing.expectEqual(@as(usize, 16), model.tabs_len);
+    main.update(&model, .{ .open_server = ids[16] }, &fx);
+    try testing.expectEqual(@as(usize, 16), model.tabs_len);
+    try testing.expectEqualStrings("All 16 panes are open", model.status_line);
 }
 
 test "the Oars SSH core connects to the dev sshd" {

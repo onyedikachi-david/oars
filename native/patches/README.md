@@ -1,12 +1,11 @@
 # Native SDK patches
 
-These patches apply to `vercel-labs/native` at `v0.11.0`. They remove the two blockers found during the migration research.
+These patches apply to `vercel-labs/native` at `v0.11.0`. They remove the blockers found during the migration research.
 
-Apply them with `scripts/native-sdk-setup.sh`, or manually from the Native SDK checkout:
+Apply all of them with `scripts/native-sdk-setup.sh`, or manually from the Native SDK checkout:
 
 ```sh
-git apply /path/to/oars/native/patches/0001-live-media-surface.patch
-git apply /path/to/oars/native/patches/0002-external-terminal-transport.patch
+for patch in /path/to/oars/native/patches/*.patch; do git apply "$patch"; done
 ```
 
 ## 0001 - live media-surface compositing
@@ -65,6 +64,31 @@ zig build test --summary all
 
 The workbench test build needs Node 24 and the `@native-sdk/core` toolchain. The app itself does not.
 
+## 0004 - terminal session capacity
+
+The runtime-owned terminal session store sized its table from
+`effects.max_effect_ptys` (4 local PTY effect slots), so external SSH
+sessions could not cover the workspace's 16 panes. The patch raises
+`terminal_session.max_sessions` to `@max(16, effects.max_effect_ptys)` and
+re-exports `terminal_sessions_enabled` and `max_terminal_sessions` from the
+SDK root.
+
+Oars opens up to 16 tabs, each with its own external terminal session.
+
+Evidence:
+
+```sh
+cd app/native
+zig build test-terminal-session-store --summary all
+# 12/12 steps succeeded; 14/14 tests passed
+```
+
+The new SDK test opens eight external sessions beyond the local PTY
+effect table, checks each one resolves its own grid, then exits and
+respawns one key while the others keep their content. The app's
+`build.zig` adds this step and runs it with `native test` because the app
+opts into the real ghostty-backed `terminal_vt`.
+
 ## Upstream status
 
 `0001` and `0002` are committed and pushed to the fork `onyedikachi-david/native`, rebased on current `vercel-labs/native` `main`:
@@ -74,7 +98,7 @@ The workbench test build needs Node 24 and the `@native-sdk/core` toolchain. The
 | `oars/live-media-surface` | `d8340aea` | `zig build test-canvas` 1148/1148 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/live-media-surface?expand=1 |
 | `oars/external-terminal-transport` | `237b7402` | `examples/workbench` tests 27/27 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/external-terminal-transport?expand=1 |
 
-`0003` is local only. It is applied by `scripts/native-sdk-setup.sh`; it has not been pushed to the fork yet.
+`0003` and `0004` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
 
 Pull requests are not opened yet. Open them from the compare links, or ask for them to be opened.
 

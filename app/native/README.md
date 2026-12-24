@@ -2,7 +2,7 @@
 
 This is the Native SDK 0.11 native-rendered Oars app. It is built beside the current WebView app; the current app remains the shipping app until the native app reaches parity.
 
-The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, pane chrome, command palette, settings rail, and toasts. A real SSH terminal, profiles (including groups and tags), host trust, credentials, the profile editor, and live monitoring are wired. Files, logs, operations, AI, and VNC are the next feature screens.
+The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, pane chrome, command palette, settings rail, and toasts. A real SSH terminal with independent sessions per tab, profiles (including groups and tags), host trust, credentials, the profile editor, and live monitoring are wired. Files, logs, operations, AI, and VNC are the next feature screens.
 
 ## Requirements
 
@@ -34,6 +34,12 @@ Build and test without a window:
 .native-sdk/bin/native check app/native
 ```
 
+The app test run also executes the SDK terminal-session store suite with ghostty enabled. Run that suite alone from `app/native` with:
+
+```sh
+zig build test-terminal-session-store --summary all
+```
+
 ## Platform builds
 
 | Platform | Status | Command |
@@ -62,6 +68,7 @@ The artifact is `app/native/zig-out/package/oars-native-windows/`. The executabl
 - The workspace shell: grouped fleet, sections, server tabs, pane header, quick views, all-views menu, command palette, themed settings, and toasts.
 - Server profiles from `servers.json`: the selected profile supplies the host, port, user, and auth method.
 - A real SSH terminal: connect, password or private-key auth, PTY shell, terminal output, keyboard input, resize, and disconnect.
+- Per-tab SSH sessions: up to 16 server tabs each keep their own connection, terminal session, credential request, monitor snapshot, and trust state. Switching tabs does not disconnect the previous tab; closing a tab retires only its connection.
 - A live monitor: the fixed `/proc` probe runs over a separate SSH command channel, parses CPU, memory, disk, load, uptime, and top processes, and refreshes every two seconds.
 - The terminal uses the patched external transport; output from `libssh2` is fed into `ghostty-vt` and drawn by the native terminal element.
 - A known-host store and trust dialog: the first connection asks for the host key, a matching key connects directly, and a changed key needs an explicit new trust.
@@ -136,7 +143,7 @@ The test opens a profile from the fleet, saves both credentials through the Sett
 
 - Credential migration from the current app's service name.
 - Jump hosts, agent forwarding/authentication, and key management.
-- Multi-pane mosaic layout, pane docking, and focus mode. The current workspace is one active pane with a full tab strip; those controls explain the deferred multi-session step.
+- Multi-pane mosaic layout, pane docking, focus mode, and the layout picker. Up to 16 tab sessions stay connected, but the workspace still renders one active pane; mosaic/docking is the next slice.
 - Mobile navigation and the mobile hosts.
 - Files, logs, operations, AI, and VNC.
 - Data migration, packaging, signing, and mobile hosts.

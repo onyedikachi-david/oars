@@ -96,7 +96,8 @@ fn makeMobileImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 }
 
 pub fn build(b: *std.Build) void {
-    const artifacts = native_sdk.addAppArtifacts(b, b.dependency("native_sdk", .{}), .{
+    const dep = b.dependency("native_sdk", .{});
+    const artifacts = native_sdk.addAppArtifacts(b, dep, .{
         .name = "oars-native",
         .manifest = "app.json",
         .terminal_sessions = true,
@@ -104,5 +105,26 @@ pub fn build(b: *std.Build) void {
         .mobile_imports_fn = makeMobileImports,
     });
 
-    _ = artifacts;
+    // The app opts into real terminal sessions (ghostty), so its test build
+    // is the one place the SDK's terminal-session store suite runs enabled
+    // instead of skipping on the stub.
+    const sdk_mod = artifacts.tests.root_module.import_table.get("native_sdk").?;
+    const session_tests = b.addTest(.{
+        .filters = &.{"terminal_session_tests"},
+        .root_module = b.createModule(.{
+            .root_source_file = dep.path("src/terminal_session_tests_root.zig"),
+            .target = sdk_mod.resolved_target,
+            .optimize = sdk_mod.optimize orelse .Debug,
+        }),
+    });
+    var imports = sdk_mod.import_table.iterator();
+    while (imports.next()) |entry| {
+        session_tests.root_module.addImport(entry.key_ptr.*, entry.value_ptr.*);
+    }
+    const session_run = b.addRunArtifact(session_tests);
+    const session_step = b.step("test-terminal-session-store", "Run the terminal-session store suite with ghostty enabled");
+    session_step.dependOn(&session_run.step);
+    if (b.top_level_steps.get("test")) |test_step| {
+        test_step.step.dependOn(&session_run.step);
+    }
 }
