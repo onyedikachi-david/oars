@@ -1,8 +1,21 @@
+const THEME_COLORS = {
+  light: "#fffaed",
+  dark: "#141412",
+} as const;
+
+function syncThemeColor(theme: "light" | "dark") {
+  const color = THEME_COLORS[theme];
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute("content", color);
+  });
+}
+
 export function ThemeSwitch() {
   function toggle() {
     const root = document.documentElement;
     const next = getComputedStyle(root).colorScheme === "dark" ? "light" : "dark";
     root.dataset.theme = next;
+    syncThemeColor(next);
     try {
       localStorage.setItem("oars-theme", next);
     } catch {

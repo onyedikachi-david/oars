@@ -255,8 +255,8 @@ function SpeedFigure({ title }: { title: string }) {
   );
 }
 
-// Deterministic 12-point sample ticks distributed within each row's real [min, max] range around its median.
-function sampleTicks(min: number, median: number, max: number): number[] {
+// Illustrative ticks interpolated across each row's recorded [min, max] range around its median.
+function rangeTicks(min: number, median: number, max: number): number[] {
   const weights = [0, 0.14, 0.28, 0.39, 0.46, 0.5, 0.51, 0.57, 0.68, 0.79, 0.91, 1];
   return weights.map((w) => {
     if (w <= 0.5) return min + (median - min) * (w * 2);
@@ -281,13 +281,13 @@ function Race({
     <div className="race-demo" ref={stage}>
       <div className="race-bar">
         <button type="button" className="watch" onClick={play}>
-          <i aria-hidden="true">▶</i>Replay 12 samples
+          <i aria-hidden="true">▶</i>Replay range
         </button>
-        <span>Bars show median RAM. Ticks mark the observed range.</span>
+        <span>Bars show median RAM. Illustrative ticks span the observed min–max range.</span>
       </div>
       <div key={activeLabel + run} className="race-plot">
         {rows.map((item) => {
-          const ticks = sampleTicks(item.min, item.median, item.max);
+          const ticks = rangeTicks(item.min, item.median, item.max);
           const duration = Math.round((item.median / end) * 1100);
           return (
             <div className="race-row" data-active={item.label === activeLabel ? "" : undefined} key={item.label}>

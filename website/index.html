@@ -96,7 +96,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
-    <script>try{const t=localStorage.getItem("oars-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch{}</script>
+    <script>try{const t=localStorage.getItem("oars-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;const c=t==="dark"?"#141412":"#fffaed";document.querySelectorAll('meta[name="theme-color"]').forEach(m=>{m.setAttribute("content",c)})}}catch{}</script>
     <title>Oars — Open Source SSH &amp; Linux Server Management</title>
   </head>
   <body>
