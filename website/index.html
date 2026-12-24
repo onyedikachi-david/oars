@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Manage Linux servers over SSH with Oars, a free, open source app for macOS and Linux. Bring terminals, files, monitoring, backups, and AI into one workspace." />
-    <meta name="theme-color" content="#edf2f8" />
+    <meta name="theme-color" content="#fffaed" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141412" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://getoars.app/" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta property="og:type" content="website" />
@@ -87,13 +89,14 @@
   ]
 }
     </script>
+    <link rel="preload" href="/fonts/inter-display.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/brand/oars-symbol.svg" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <script>try{const t=localStorage.getItem("oars-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch{}</script>
     <title>Oars — Open Source SSH &amp; Linux Server Management</title>
   </head>
   <body>
