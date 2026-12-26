@@ -7,6 +7,10 @@ const known_hosts = @import("known_hosts.zig");
 const openssh = core.openssh;
 const servers = core.servers;
 const ssh = core.ssh;
+const localfs = core.localfs;
+const sftpmod = core.sftp;
+pub const workspace = @import("workspace_layout.zig");
+pub const sftp_ops = @import("sftp_ops.zig");
 
 pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
 
@@ -74,6 +78,90 @@ const Session = struct {
     monitor_key: u64 = 0,
     monitor_ticks: u32 = 0,
     monitor_loaded: bool = false,
+    files_path_buf: [1024]u8 = [_]u8{0} ** 1024,
+    files_path_len: usize = 0,
+    files_entries: []sftp_ops.RemoteEntry = &.{},
+    files_rows: []RemoteFileRow = &.{},
+    files_error_buf: [256]u8 = [_]u8{0} ** 256,
+    files_error_len: usize = 0,
+    files_loading: bool = false,
+    files_loaded: bool = false,
+    files_truncated: bool = false,
+    files_show_hidden: bool = false,
+    files_pending_key: u64 = 0,
+    files_pending_op: sftp_ops.OpKind = .list,
+
+    fn filesPath(self: *const Session) []const u8 {
+        return if (self.files_path_len == 0) "." else self.files_path_buf[0..self.files_path_len];
+    }
+
+    fn setFilesPath(self: *Session, path: []const u8) void {
+        const len = @min(path.len, self.files_path_buf.len);
+        @memcpy(self.files_path_buf[0..len], path[0..len]);
+        self.files_path_len = len;
+    }
+
+    fn filesError(self: *const Session) []const u8 {
+        return self.files_error_buf[0..self.files_error_len];
+    }
+
+    fn setFilesError(self: *Session, msg: []const u8) void {
+        const len = @min(msg.len, self.files_error_buf.len);
+        @memcpy(self.files_error_buf[0..len], msg[0..len]);
+        self.files_error_len = len;
+    }
+
+    fn clearFilesRows(self: *Session) void {
+        const alloc = std.heap.page_allocator;
+        for (self.files_rows) |row| {
+            if (row.size_text.len > 0) alloc.free(row.size_text);
+            if (row.mode_text.len > 0) alloc.free(row.mode_text);
+        }
+        if (self.files_rows.len > 0) alloc.free(self.files_rows);
+        self.files_rows = &.{};
+    }
+
+    fn clearFilesEntries(self: *Session) void {
+        const alloc = std.heap.page_allocator;
+        self.clearFilesRows();
+        for (self.files_entries) |*entry| entry.deinit(alloc);
+        if (self.files_entries.len > 0) alloc.free(self.files_entries);
+        self.files_entries = &.{};
+    }
+
+    fn rebuildFilesRows(self: *Session) void {
+        self.clearFilesRows();
+        const alloc = std.heap.page_allocator;
+        var list: std.ArrayList(RemoteFileRow) = .empty;
+        for (self.files_entries, 0..) |entry, idx| {
+            if (!self.files_show_hidden and entry.display.len > 0 and entry.display[0] == '.') continue;
+            var size_buf: [24]u8 = undefined;
+            const size_str = if (entry.kind == .dir) "Folder" else sftp_ops.formatSize(entry.size, &size_buf);
+            const owned_size = alloc.dupe(u8, size_str) catch continue;
+            const owned_mode = alloc.dupe(u8, &entry.mode) catch {
+                alloc.free(owned_size);
+                continue;
+            };
+            const icon: []const u8 = switch (entry.kind) {
+                .dir => "folder",
+                .file => "file-text",
+                .symlink, .other => "chevron-right",
+            };
+            list.append(alloc, .{
+                .action_id = (@as(u32, @intCast(self.terminal_key & 0xffff)) << 16) | @as(u32, @intCast(idx & 0xffff)),
+                .name = entry.display,
+                .size_text = owned_size,
+                .mode_text = owned_mode,
+                .icon = icon,
+                .is_dir = entry.kind == .dir,
+                .is_file = entry.kind == .file,
+            }) catch {
+                alloc.free(owned_size);
+                alloc.free(owned_mode);
+            };
+        }
+        self.files_rows = list.toOwnedSlice(alloc) catch &.{};
+    }
 
     fn status(self: *const Session) []const u8 {
         if (self.status_len == 0) return "Offline";
@@ -106,6 +194,13 @@ const Session = struct {
         self.monitor_key = 0;
         self.monitor_loaded = false;
         self.monitor_cpu_sample = null;
+        self.clearFilesEntries();
+        self.files_path_len = 0;
+        self.files_error_len = 0;
+        self.files_loading = false;
+        self.files_loaded = false;
+        self.files_truncated = false;
+        self.files_pending_key = 0;
     }
 };
 
@@ -151,12 +246,167 @@ pub const FleetRow = struct {
     errors: u32 = 0,
 };
 
+pub const PaneDragEvent = struct {
+    sourceId: u64 = 0,
+    phase: u8 = 0,
+    x: f32 = 0,
+    y: f32 = 0,
+    viewWidth: f32 = 0,
+    viewHeight: f32 = 0,
+};
+
+pub const PaneView = struct {
+    pane_id: u64 = 0,
+    tab_index: usize = 0,
+    server_id: []const u8 = "",
+    name: []const u8 = "",
+    host: []const u8 = "",
+    user: []const u8 = "",
+    port: u16 = 22,
+    terminal_key: u64 = 0,
+    terminal_label: []const u8 = "Terminal",
+    active: bool = false,
+    focused: bool = false,
+    connected: bool = false,
+    connecting: bool = false,
+    attention: bool = false,
+    failed: bool = false,
+    status_text: []const u8 = "Disconnected",
+    route_title: []const u8 = "Terminal",
+    focus_label: []const u8 = "Focus pane",
+    is_terminal: bool = true,
+    is_monitor: bool = false,
+    is_files: bool = false,
+    is_logs: bool = false,
+    views_menu_shown: bool = false,
+    pane_menu_shown: bool = false,
+    has_group_tabs: bool = false,
+    has_peers: bool = false,
+    can_duplicate: bool = true,
+    drop_highlighted: bool = false,
+    monitor_has_error: bool = false,
+    monitor_error_text: []const u8 = "",
+    monitor_cpu_percent: u32 = 0,
+    monitor_mem_percent: u32 = 0,
+    monitor_disk_percent: u32 = 0,
+    monitor_cores: u32 = 0,
+    monitor_load_1: f32 = 0,
+    monitor_uptime_seconds: u64 = 0,
+    files_path: []const u8 = ".",
+    files_loading: bool = false,
+    files_has_error: bool = false,
+    files_error_text: []const u8 = "",
+    files_empty: bool = true,
+    files_empty_text: []const u8 = "Connect to browse remote files over SFTP.",
+    files_show_hidden: bool = false,
+    files_hidden_label: []const u8 = "Show hidden",
+    files_count: u32 = 0,
+};
+
+pub const GroupTabView = struct {
+    pane_id: u64 = 0,
+    name: []const u8 = "",
+    active: bool = false,
+    ready: bool = false,
+    attention: bool = false,
+    failed: bool = false,
+};
+
+pub const PeerDockView = struct {
+    pane_id: u64 = 0,
+    name: []const u8 = "",
+    left_code: u32 = 0,
+    right_code: u32 = 0,
+    top_code: u32 = 0,
+    bottom_code: u32 = 0,
+    tab_code: u32 = 0,
+};
+
+pub const RemoteFileRow = struct {
+    action_id: u32 = 0,
+    name: []const u8 = "",
+    size_text: []const u8 = "",
+    mode_text: []const u8 = "",
+    icon: []const u8 = "file-text",
+    is_dir: bool = false,
+    is_file: bool = false,
+};
+
+pub const LocalFileRow = struct {
+    index: usize = 0,
+    name: []const u8 = "",
+    size_text: []const u8 = "",
+    icon: []const u8 = "file-text",
+    is_dir: bool = false,
+    is_file: bool = false,
+};
+
+pub const FilesDialogKind = enum { none, mkdir, rename, delete, goto_path };
+
 pub const Msg = union(enum) {
     select_server: []const u8,
     ping_core,
     feed_demo,
     connect_ssh,
     disconnect_ssh,
+    connect_pane: u64,
+    disconnect_pane: u64,
+    activate_pane: u64,
+    focus_pane: u64,
+    exit_focus,
+    close_pane: u64,
+    edit_pane_profile: u64,
+    open_settings_pane: u64,
+    duplicate_pane: u64,
+    toggle_pane_menu_for: u64,
+    toggle_views_menu_for: u64,
+    monitor_refresh_pane: u64,
+    set_pane_terminal: u64,
+    set_pane_monitor: u64,
+    set_pane_files: u64,
+    set_pane_logs: u64,
+    set_pane_scripts: u64,
+    set_pane_deploy: u64,
+    set_pane_keys: u64,
+    set_pane_backups: u64,
+    set_pane_ai: u64,
+    set_pane_vnc: u64,
+    set_pane_history: u64,
+    set_pane_agent: u64,
+    dock_action: u32,
+    split_out_pane: u64,
+    pane_drag: PaneDragEvent,
+    toggle_layout_menu,
+    close_layout_menu,
+    choose_layout_balanced,
+    choose_layout_columns,
+    choose_layout_focus,
+    save_default_layout,
+    resize_main: f32,
+    resize_a: f32,
+    resize_b: f32,
+    prev_workspace_page,
+    next_workspace_page,
+    files_refresh_pane: u64,
+    files_up_pane: u64,
+    files_home_pane: u64,
+    files_toggle_hidden_pane: u64,
+    files_open_item: u32,
+    files_download_item: u32,
+    files_rename_item: u32,
+    files_delete_item: u32,
+    files_open_mkdir: u64,
+    files_open_goto: u64,
+    files_dialog_input_edit: canvas.TextInputEvent,
+    files_dialog_submit,
+    files_dialog_close,
+    file_editor_edit: canvas.TextInputEvent,
+    file_editor_save,
+    file_editor_close,
+    toggle_local_files,
+    local_open_entry: usize,
+    local_go_up,
+    local_refresh,
     open_add_profile,
     open_edit_profile,
     close_editor,
@@ -228,7 +478,30 @@ pub const Msg = union(enum) {
     refresh_profiles,
     drain: native_sdk.EffectTimer,
 
-    pub const view_unbound = .{ "drain", "credential_result", "choose_view", "show_section", "open_edit_profile", "ping_core", "feed_demo", "select_server" };
+    pub const view_unbound = .{
+        "drain",
+        "credential_result",
+        "choose_view",
+        "show_section",
+        "open_edit_profile",
+        "ping_core",
+        "feed_demo",
+        "select_server",
+        "connect_ssh",
+        "disconnect_ssh",
+        "monitor_refresh",
+        "shell_notice",
+        "toggle_pane_menu",
+        "toggle_views_menu",
+        "show_scripts",
+        "show_deploy",
+        "show_keys",
+        "show_backups_view",
+        "show_ai",
+        "show_vnc",
+        "show_history",
+        "show_agent",
+    };
 };
 
 pub const Model = struct {
@@ -242,6 +515,27 @@ pub const Model = struct {
     active_tab: usize = max_tabs,
     terminal_key_used: [max_terminal_keys]bool = [_]bool{false} ** max_terminal_keys,
     next_credential_key: u64 = 10,
+    workspace_layout: workspace.Layout = .{},
+    workspace_plan: workspace.PagePlan = .{},
+    layout_variant: workspace.Variant = .balanced,
+    default_layout_variant: workspace.Variant = .balanced,
+    layout_custom: bool = false,
+    layout_menu_open: bool = false,
+    focused_pane_id: u64 = 0,
+    workspace_page: usize = 0,
+    views_menu_pane_id: u64 = 0,
+    pane_menu_pane_id: u64 = 0,
+    dragging_pane_id: u64 = 0,
+    drag_target_slot: u8 = 255,
+    drag_hint_buf: [160]u8 = undefined,
+    drag_hint_len: usize = 0,
+    slot_panes: [workspace.slot_count][1]PaneView = [_][1]PaneView{.{.{}}} ** workspace.slot_count,
+    slot_pane_lens: [workspace.slot_count]usize = [_]usize{0} ** workspace.slot_count,
+    slot_tab_indices: [workspace.slot_count]usize = [_]usize{max_tabs} ** workspace.slot_count,
+    slot_group_tabs: [workspace.slot_count][max_tabs]GroupTabView = [_][max_tabs]GroupTabView{[_]GroupTabView{.{}} ** max_tabs} ** workspace.slot_count,
+    slot_group_tab_lens: [workspace.slot_count]usize = [_]usize{0} ** workspace.slot_count,
+    slot_peers: [workspace.slot_count][max_tabs]PeerDockView = [_][max_tabs]PeerDockView{[_]PeerDockView{.{}} ** max_tabs} ** workspace.slot_count,
+    slot_peer_lens: [workspace.slot_count]usize = [_]usize{0} ** workspace.slot_count,
     fleet_rows: [128]FleetRow = [_]FleetRow{.{}} ** 128,
     fleet_rows_len: usize = 0,
     fleet_filter: canvas.TextBuffer(64) = .{},
@@ -290,8 +584,160 @@ pub const Model = struct {
     trust_algorithm_len: usize = 0,
     trust_host_buf: [256]u8 = undefined,
     trust_host_len: usize = 0,
+    local_files_open: bool = false,
+    local_dir_buf: [1024]u8 = [_]u8{0} ** 1024,
+    local_dir_len: usize = 0,
+    local_listing: ?localfs.Listing = null,
+    local_rows: []LocalFileRow = &.{},
+    local_error_buf: [256]u8 = [_]u8{0} ** 256,
+    local_error_len: usize = 0,
+    files_dialog_kind: FilesDialogKind = .none,
+    files_dialog_pane_id: u64 = 0,
+    files_dialog_input: canvas.TextBuffer(256) = .{},
+    files_dialog_target_buf: [1024]u8 = [_]u8{0} ** 1024,
+    files_dialog_target_len: usize = 0,
+    files_dialog_error_buf: [256]u8 = [_]u8{0} ** 256,
+    files_dialog_error_len: usize = 0,
+    file_editor_open: bool = false,
+    file_editor_pane_id: u64 = 0,
+    file_editor_path_buf: [1024]u8 = [_]u8{0} ** 1024,
+    file_editor_path_len: usize = 0,
+    file_editor_mtime: u64 = 0,
+    file_editor_saving: bool = false,
+    file_editor_dirty: bool = false,
+    file_editor_error_buf: [256]u8 = [_]u8{0} ** 256,
+    file_editor_error_len: usize = 0,
+    file_editor_buffer: canvas.TextBuffer(32 * 1024) = .{},
 
-    pub const view_unbound = .{ "route", "ping_len", "ping_buffer", "connection_note", "connection_note_len", "trust_visible", "trust_terminal_key", "trust_changed", "trust_port", "trust_fingerprint_buf", "trust_fingerprint_len", "trust_old_buf", "trust_old_len", "trust_algorithm_buf", "trust_algorithm_len", "trust_host_buf", "trust_host_len", "password_buffer", "editor_auth", "editor_original_buf", "editor_original_len", "editor_name_buffer", "editor_host_buffer", "editor_user_buffer", "editor_port_buffer", "editor_key_buffer", "editor_group_buffer", "editor_tags_buffer", "editor_error_buf", "editor_error_len", "section", "tabs", "tab_rows", "tabs_len", "active_tab", "terminal_key_used", "next_credential_key", "fleet_rows", "fleet_rows_len", "fleet_filter", "group_collapsed", "settings_open", "settings_section", "sidebar_collapsed", "views_menu_open", "pane_menu_open", "palette_open", "palette_query", "toast_buf", "toast_len", "toast_ticks", "dark", "is_settings", "is_agent", "is_scripts", "is_deploy", "is_keys", "is_backups", "is_ai", "is_vnc", "is_history", "core_note" };
+    pub const view_unbound = .{
+        "route",
+        "ping_len",
+        "ping_buffer",
+        "connection_note",
+        "connection_note_len",
+        "trust_visible",
+        "trust_terminal_key",
+        "trust_changed",
+        "trust_port",
+        "trust_fingerprint_buf",
+        "trust_fingerprint_len",
+        "trust_old_buf",
+        "trust_old_len",
+        "trust_algorithm_buf",
+        "trust_algorithm_len",
+        "trust_host_buf",
+        "trust_host_len",
+        "local_files_open",
+        "local_dir_buf",
+        "local_dir_len",
+        "local_listing",
+        "local_rows",
+        "local_error_buf",
+        "local_error_len",
+        "files_dialog_kind",
+        "files_dialog_pane_id",
+        "files_dialog_input",
+        "files_dialog_target_buf",
+        "files_dialog_target_len",
+        "files_dialog_error_buf",
+        "files_dialog_error_len",
+        "file_editor_open",
+        "file_editor_pane_id",
+        "file_editor_path_buf",
+        "file_editor_path_len",
+        "file_editor_mtime",
+        "file_editor_saving",
+        "file_editor_dirty",
+        "file_editor_error_buf",
+        "file_editor_error_len",
+        "file_editor_buffer",
+        "password_buffer",
+        "editor_auth",
+        "editor_original_buf",
+        "editor_original_len",
+        "editor_name_buffer",
+        "editor_host_buffer",
+        "editor_user_buffer",
+        "editor_port_buffer",
+        "editor_key_buffer",
+        "editor_group_buffer",
+        "editor_tags_buffer",
+        "editor_error_buf",
+        "editor_error_len",
+        "section",
+        "tabs",
+        "tab_rows",
+        "tabs_len",
+        "active_tab",
+        "terminal_key_used",
+        "next_credential_key",
+        "workspace_layout",
+        "workspace_plan",
+        "layout_variant",
+        "default_layout_variant",
+        "layout_custom",
+        "layout_menu_open",
+        "focused_pane_id",
+        "workspace_page",
+        "views_menu_pane_id",
+        "pane_menu_pane_id",
+        "dragging_pane_id",
+        "drag_target_slot",
+        "drag_hint_buf",
+        "drag_hint_len",
+        "slot_panes",
+        "slot_pane_lens",
+        "slot_tab_indices",
+        "slot_group_tabs",
+        "slot_group_tab_lens",
+        "slot_peers",
+        "slot_peer_lens",
+        "fleet_rows",
+        "fleet_rows_len",
+        "fleet_filter",
+        "group_collapsed",
+        "settings_open",
+        "settings_section",
+        "sidebar_collapsed",
+        "views_menu_open",
+        "pane_menu_open",
+        "palette_open",
+        "palette_query",
+        "toast_buf",
+        "toast_len",
+        "toast_ticks",
+        "dark",
+        "is_settings",
+        "is_agent",
+        "is_scripts",
+        "is_deploy",
+        "is_keys",
+        "is_backups",
+        "is_ai",
+        "is_vnc",
+        "is_history",
+        "core_note",
+        "terminal_key",
+        "status_text",
+        "route_title",
+        "active_tab_index",
+        "selected_port",
+        "views_menu_shown",
+        "pane_menu_shown",
+        "is_terminal",
+        "is_files",
+        "is_monitor",
+        "is_logs",
+        "monitor_has_error",
+        "monitor_error_text",
+        "monitor_cpu_percent",
+        "monitor_mem_percent",
+        "monitor_disk_percent",
+        "monitor_cores",
+        "monitor_load_1",
+        "monitor_uptime_seconds",
+        "monitor_processes",
+    };
 
     fn activeSlot(model: *const Model) ?*const TabSlot {
         if (model.active_tab >= model.tabs_len) return null;
@@ -755,6 +1201,386 @@ pub const Model = struct {
         const session = model.activeSession() orelse return &.{};
         return session.monitor_snapshot.processes;
     }
+
+    pub fn is_workspace_single(model: *const Model) bool {
+        return model.workspace_plan.mode == .single;
+    }
+
+    pub fn is_workspace_split_h(model: *const Model) bool {
+        return model.workspace_plan.mode == .split_h;
+    }
+
+    pub fn is_workspace_split_v(model: *const Model) bool {
+        return model.workspace_plan.mode == .split_v;
+    }
+
+    pub fn split_main(model: *const Model) f32 {
+        return model.workspace_plan.main_fraction;
+    }
+
+    pub fn split_a(model: *const Model) f32 {
+        return model.workspace_plan.a_fraction;
+    }
+
+    pub fn split_b(model: *const Model) f32 {
+        return model.workspace_plan.b_fraction;
+    }
+
+    pub fn a_is_split_h(model: *const Model) bool {
+        return model.workspace_plan.a_split_h;
+    }
+
+    pub fn a_has_second(model: *const Model) bool {
+        return model.workspace_plan.a_count >= 2;
+    }
+
+    pub fn a_has_third(model: *const Model) bool {
+        return model.workspace_plan.a_count >= 3;
+    }
+
+    pub fn a_grow_0(model: *const Model) f32 {
+        return model.workspace_plan.a_grow[0];
+    }
+
+    pub fn a_grow_1(model: *const Model) f32 {
+        return model.workspace_plan.a_grow[1];
+    }
+
+    pub fn a_grow_2(model: *const Model) f32 {
+        return model.workspace_plan.a_grow[2];
+    }
+
+    pub fn b_is_split_h(model: *const Model) bool {
+        return model.workspace_plan.b_split_h;
+    }
+
+    pub fn b_has_second(model: *const Model) bool {
+        return model.workspace_plan.b_count >= 2;
+    }
+
+    pub fn b_has_third(model: *const Model) bool {
+        return model.workspace_plan.b_count >= 3;
+    }
+
+    pub fn b_grow_0(model: *const Model) f32 {
+        return model.workspace_plan.b_grow[0];
+    }
+
+    pub fn b_grow_1(model: *const Model) f32 {
+        return model.workspace_plan.b_grow[1];
+    }
+
+    pub fn b_grow_2(model: *const Model) f32 {
+        return model.workspace_plan.b_grow[2];
+    }
+
+    pub fn v_has_second(model: *const Model) bool {
+        return model.workspace_plan.v_band_count >= 2;
+    }
+
+    pub fn v_has_third(model: *const Model) bool {
+        return model.workspace_plan.v_band_count >= 3;
+    }
+
+    pub fn v_has_fourth(model: *const Model) bool {
+        return model.workspace_plan.v_band_count >= 4;
+    }
+
+    pub fn v_grow_0(model: *const Model) f32 {
+        return model.workspace_plan.v_grow[0];
+    }
+
+    pub fn v_grow_1(model: *const Model) f32 {
+        return model.workspace_plan.v_grow[1];
+    }
+
+    pub fn v_grow_2(model: *const Model) f32 {
+        return model.workspace_plan.v_grow[2];
+    }
+
+    pub fn v_grow_3(model: *const Model) f32 {
+        return model.workspace_plan.v_grow[3];
+    }
+
+    fn slotPaneSlice(model: *const Model, slot: workspace.SlotId) []const PaneView {
+        const index = @intFromEnum(slot);
+        return model.slot_panes[index][0..model.slot_pane_lens[index]];
+    }
+
+    fn slotGroupTabsSlice(model: *const Model, slot: workspace.SlotId) []const GroupTabView {
+        const index = @intFromEnum(slot);
+        return model.slot_group_tabs[index][0..model.slot_group_tab_lens[index]];
+    }
+
+    fn slotPeersSlice(model: *const Model, slot: workspace.SlotId) []const PeerDockView {
+        const index = @intFromEnum(slot);
+        return model.slot_peers[index][0..model.slot_peer_lens[index]];
+    }
+
+    fn slotProcessesSlice(model: *const Model, slot: workspace.SlotId) []const monitor.Process {
+        const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
+        if (tab_index >= model.tabs_len) return &.{};
+        return model.tabs[tab_index].session.monitor_snapshot.processes;
+    }
+
+    pub fn slot_a0(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.a0);
+    }
+    pub fn slot_a1(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.a1);
+    }
+    pub fn slot_a2(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.a2);
+    }
+    pub fn slot_b0(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.b0);
+    }
+    pub fn slot_b1(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.b1);
+    }
+    pub fn slot_b2(model: *const Model) []const PaneView {
+        return model.slotPaneSlice(.b2);
+    }
+
+    pub fn slot_a0_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.a0);
+    }
+    pub fn slot_a1_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.a1);
+    }
+    pub fn slot_a2_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.a2);
+    }
+    pub fn slot_b0_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.b0);
+    }
+    pub fn slot_b1_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.b1);
+    }
+    pub fn slot_b2_tabs(model: *const Model) []const GroupTabView {
+        return model.slotGroupTabsSlice(.b2);
+    }
+
+    pub fn slot_a0_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.a0);
+    }
+    pub fn slot_a1_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.a1);
+    }
+    pub fn slot_a2_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.a2);
+    }
+    pub fn slot_b0_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.b0);
+    }
+    pub fn slot_b1_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.b1);
+    }
+    pub fn slot_b2_peers(model: *const Model) []const PeerDockView {
+        return model.slotPeersSlice(.b2);
+    }
+
+    pub fn slot_a0_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.a0);
+    }
+    pub fn slot_a1_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.a1);
+    }
+    pub fn slot_a2_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.a2);
+    }
+    pub fn slot_b0_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.b0);
+    }
+    pub fn slot_b1_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.b1);
+    }
+    pub fn slot_b2_processes(model: *const Model) []const monitor.Process {
+        return model.slotProcessesSlice(.b2);
+    }
+
+    fn slotFilesSlice(model: *const Model, slot: workspace.SlotId) []const RemoteFileRow {
+        const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
+        if (tab_index >= model.tabs_len) return &.{};
+        return model.tabs[tab_index].session.files_rows;
+    }
+
+    pub fn slot_a0_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.a0);
+    }
+    pub fn slot_a1_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.a1);
+    }
+    pub fn slot_a2_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.a2);
+    }
+    pub fn slot_b0_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.b0);
+    }
+    pub fn slot_b1_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.b1);
+    }
+    pub fn slot_b2_files(model: *const Model) []const RemoteFileRow {
+        return model.slotFilesSlice(.b2);
+    }
+
+    pub fn local_files_shown(model: *const Model) bool {
+        return model.local_files_open;
+    }
+
+    pub fn local_toggle_label(model: *const Model) []const u8 {
+        return if (model.local_files_open) "Hide local" else "Local files";
+    }
+
+    pub fn local_dir_path(model: *const Model) []const u8 {
+        return if (model.local_dir_len == 0) "/" else model.local_dir_buf[0..model.local_dir_len];
+    }
+
+    pub fn local_files_rows(model: *const Model) []const LocalFileRow {
+        return model.local_rows;
+    }
+
+    pub fn local_files_empty(model: *const Model) bool {
+        return model.local_rows.len == 0;
+    }
+
+    pub fn local_has_error(model: *const Model) bool {
+        return model.local_error_len > 0;
+    }
+
+    pub fn local_error_text(model: *const Model) []const u8 {
+        return model.local_error_buf[0..model.local_error_len];
+    }
+
+    pub fn files_dialog_visible(model: *const Model) bool {
+        return model.files_dialog_kind != .none;
+    }
+
+    pub fn files_dialog_title(model: *const Model) []const u8 {
+        return switch (model.files_dialog_kind) {
+            .none => "",
+            .mkdir => "New folder",
+            .rename => "Rename",
+            .delete => "Delete remote item",
+            .goto_path => "Go to remote path",
+        };
+    }
+
+    pub fn files_dialog_prompt(model: *const Model) []const u8 {
+        return switch (model.files_dialog_kind) {
+            .none => "",
+            .mkdir => "Create a new folder in the current remote directory.",
+            .rename => "Enter the new name for this item.",
+            .delete => "This permanently removes the remote file or folder.",
+            .goto_path => "Enter an absolute or relative remote directory path.",
+        };
+    }
+
+    pub fn files_dialog_needs_input(model: *const Model) bool {
+        return model.files_dialog_kind != .none and model.files_dialog_kind != .delete;
+    }
+
+    pub fn files_dialog_is_delete(model: *const Model) bool {
+        return model.files_dialog_kind == .delete;
+    }
+
+    pub fn files_dialog_target(model: *const Model) []const u8 {
+        return model.files_dialog_target_buf[0..model.files_dialog_target_len];
+    }
+
+    pub fn files_dialog_input_text(model: *const Model) []const u8 {
+        return model.files_dialog_input.text();
+    }
+
+    pub fn files_dialog_submit_label(model: *const Model) []const u8 {
+        return switch (model.files_dialog_kind) {
+            .none => "OK",
+            .mkdir => "Create folder",
+            .rename => "Rename",
+            .delete => "Delete permanently",
+            .goto_path => "Go",
+        };
+    }
+
+    pub fn files_dialog_has_error(model: *const Model) bool {
+        return model.files_dialog_error_len > 0;
+    }
+
+    pub fn files_dialog_error(model: *const Model) []const u8 {
+        return model.files_dialog_error_buf[0..model.files_dialog_error_len];
+    }
+
+    pub fn file_editor_visible(model: *const Model) bool {
+        return model.file_editor_open;
+    }
+
+    pub fn file_editor_path(model: *const Model) []const u8 {
+        return model.file_editor_path_buf[0..model.file_editor_path_len];
+    }
+
+    pub fn file_editor_text(model: *const Model) []const u8 {
+        return model.file_editor_buffer.text();
+    }
+
+    pub fn file_editor_has_error(model: *const Model) bool {
+        return model.file_editor_error_len > 0;
+    }
+
+    pub fn file_editor_error(model: *const Model) []const u8 {
+        return model.file_editor_error_buf[0..model.file_editor_error_len];
+    }
+
+    pub fn file_editor_status(model: *const Model) []const u8 {
+        if (model.file_editor_saving) return "Saving...";
+        if (model.file_editor_dirty) return "Unsaved changes";
+        return "Saved";
+    }
+
+    pub fn layout_menu_shown(model: *const Model) bool {
+        return model.layout_menu_open;
+    }
+
+    pub fn layout_is_balanced(model: *const Model) bool {
+        return model.layout_variant == .balanced;
+    }
+
+    pub fn layout_is_columns(model: *const Model) bool {
+        return model.layout_variant == .columns;
+    }
+
+    pub fn layout_is_focus(model: *const Model) bool {
+        return model.layout_variant == .focus;
+    }
+
+    pub fn layout_default_label(model: *const Model) []const u8 {
+        return if (model.layout_variant == model.default_layout_variant) "Current default" else "Use as default";
+    }
+
+    pub fn layout_variant_label(model: *const Model) []const u8 {
+        return model.layout_variant.label();
+    }
+
+    pub fn is_focused(model: *const Model) bool {
+        return model.focused_pane_id != 0;
+    }
+
+    pub fn workspace_has_pages(model: *const Model) bool {
+        return !model.is_focused() and model.workspace_plan.page_count > 1;
+    }
+
+    pub fn workspace_page_number(model: *const Model) u32 {
+        return @intCast(model.workspace_plan.page_index + 1);
+    }
+
+    pub fn workspace_page_total(model: *const Model) u32 {
+        return @intCast(@max(1, model.workspace_plan.page_count));
+    }
+
+    pub fn workspace_footer_hint(model: *const Model) []const u8 {
+        if (model.drag_hint_len > 0) return model.drag_hint_buf[0..model.drag_hint_len];
+        if (model.focused_pane_id != 0) return "Focus mode · Press Escape or click Exit focus to restore workspace";
+        return "Drag a header to split or group · Double-click to focus";
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -794,6 +1620,190 @@ fn findTabIndex(model: *const Model, server_id: []const u8) ?usize {
         if (std.mem.eql(u8, model.tabs[index].server_id, server_id)) return index;
     }
     return null;
+}
+
+fn findTabByPaneId(model: *const Model, pane_id: u64) ?usize {
+    if (pane_id == 0) return null;
+    for (0..model.tabs_len) |index| {
+        if (model.tabs[index].session.terminal_key == pane_id) return index;
+    }
+    return null;
+}
+
+fn routeTitle(route: Route) []const u8 {
+    return switch (route) {
+        .terminal => "Terminal",
+        .files => "Files",
+        .monitor => "Monitor",
+        .logs => "Logs",
+        .scripts => "Scripts",
+        .deploy => "Deploy",
+        .keys => "Keys",
+        .backups => "Backups",
+        .ai => "AI",
+        .vnc => "VNC",
+        .history => "History",
+        .agent => "Agent",
+        .settings => "Settings",
+    };
+}
+
+fn syncWorkspaceLayout(model: *Model) void {
+    if (model.tabs_len == 0) {
+        model.workspace_layout = .{};
+        model.workspace_plan = .{};
+        model.focused_pane_id = 0;
+        model.workspace_page = 0;
+        model.layout_custom = false;
+        return;
+    }
+
+    var keys: [max_tabs]u64 = undefined;
+    for (0..model.tabs_len) |i| keys[i] = model.tabs[i].session.terminal_key;
+    const open_keys = keys[0..model.tabs_len];
+
+    if (model.layout_custom and !model.workspace_layout.isEmpty()) {
+        model.workspace_layout = model.workspace_layout.reconcile(open_keys, model.layout_variant);
+    } else {
+        model.workspace_layout = workspace.Layout.build(open_keys, model.layout_variant);
+    }
+
+    if (model.focused_pane_id != 0 and (model.tabs_len <= 1 or findTabByPaneId(model, model.focused_pane_id) == null)) {
+        model.focused_pane_id = 0;
+    }
+
+    if (model.activeSlot()) |slot| {
+        model.workspace_layout.activatePane(slot.session.terminal_key);
+        model.workspace_page = model.workspace_layout.findPageForPane(slot.session.terminal_key);
+    }
+}
+
+fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupInfo, slot_index: usize) PaneView {
+    const slot = &model.tabs[tab_index];
+    const server = findServer(model, slot.server_id);
+    const session = &slot.session;
+    const pane_id = session.terminal_key;
+    const active = tab_index == model.active_tab;
+    const focused = model.focused_pane_id != 0 and model.focused_pane_id == pane_id;
+    const cpu_pct: u32 = @intFromFloat(@round(@max(0, @min(100, session.monitor_snapshot.cpu.utilization_pct orelse 0))));
+    const mem_pct: u32 = if (session.monitor_snapshot.mem.total_bytes > 0)
+        @intCast(@min(100, session.monitor_snapshot.mem.used_bytes * 100 / session.monitor_snapshot.mem.total_bytes))
+    else
+        0;
+    const disk_pct: u32 = if (session.monitor_snapshot.disk.total_bytes > 0)
+        @intCast(@min(100, session.monitor_snapshot.disk.used_bytes * 100 / session.monitor_snapshot.disk.total_bytes))
+    else
+        0;
+
+    return .{
+        .pane_id = pane_id,
+        .tab_index = tab_index,
+        .server_id = slot.server_id,
+        .name = server.name,
+        .host = server.host,
+        .user = server.user,
+        .port = server.port,
+        .terminal_key = pane_id,
+        .terminal_label = if (active or model.tabs_len == 1) "Terminal" else server.name,
+        .active = active,
+        .focused = focused,
+        .connected = session.state == .ready,
+        .connecting = session.state == .connecting,
+        .attention = session.state == .attention,
+        .failed = session.state == .failed,
+        .status_text = if (session.state == .ready) "Connected" else "Disconnected",
+        .route_title = routeTitle(slot.view),
+        .focus_label = if (focused) "Exit focus" else "Focus pane",
+        .is_terminal = slot.view == .terminal,
+        .is_monitor = slot.view == .monitor,
+        .is_files = slot.view == .files,
+        .is_logs = slot.view == .logs,
+        .views_menu_shown = model.views_menu_pane_id == pane_id,
+        .pane_menu_shown = model.pane_menu_pane_id == pane_id,
+        .has_group_tabs = group.len > 1 and !focused,
+        .has_peers = model.tabs_len > 1,
+        .can_duplicate = model.tabs_len < max_tabs,
+        .drop_highlighted = model.dragging_pane_id != 0 and model.drag_target_slot == slot_index,
+        .monitor_has_error = session.monitor_snapshot.probe_error != null,
+        .monitor_error_text = session.monitor_snapshot.probe_error orelse "",
+        .monitor_cpu_percent = cpu_pct,
+        .monitor_mem_percent = mem_pct,
+        .monitor_disk_percent = disk_pct,
+        .monitor_cores = session.monitor_snapshot.cpu.cores,
+        .monitor_load_1 = session.monitor_snapshot.cpu.load_1,
+        .monitor_uptime_seconds = session.monitor_snapshot.cpu.uptime_sec,
+        .files_path = session.filesPath(),
+        .files_loading = session.files_loading,
+        .files_has_error = session.files_error_len > 0,
+        .files_error_text = session.filesError(),
+        .files_empty = session.files_rows.len == 0,
+        .files_empty_text = if (session.state != .ready)
+            "Connect to browse remote files over SFTP."
+        else if (session.files_loading)
+            "Loading directory..."
+        else
+            "This directory is empty.",
+        .files_show_hidden = session.files_show_hidden,
+        .files_hidden_label = if (session.files_show_hidden) "Hide dotfiles" else "Show hidden",
+        .files_count = @intCast(session.files_rows.len),
+    };
+}
+
+fn rebuildWorkspaceSlots(model: *Model) void {
+    const focused: ?u64 = if (model.focused_pane_id != 0) model.focused_pane_id else null;
+    model.workspace_plan = model.workspace_layout.planPage(model.workspace_page, focused);
+    model.workspace_page = model.workspace_plan.page_index;
+
+    for (0..workspace.slot_count) |slot_index| {
+        model.slot_pane_lens[slot_index] = 0;
+        model.slot_tab_indices[slot_index] = max_tabs;
+        model.slot_group_tab_lens[slot_index] = 0;
+        model.slot_peer_lens[slot_index] = 0;
+
+        const group = model.workspace_plan.slots[slot_index];
+        if (group.len == 0) continue;
+
+        const active_pane_id = group.activePaneId();
+        const tab_index = findTabByPaneId(model, active_pane_id) orelse continue;
+        model.slot_panes[slot_index][0] = buildPaneView(model, tab_index, group, slot_index);
+        model.slot_pane_lens[slot_index] = 1;
+        model.slot_tab_indices[slot_index] = tab_index;
+
+        if (group.len > 1 and focused == null) {
+            var g_len: usize = 0;
+            for (group.pane_ids[0..group.len]) |member_id| {
+                const member_tab = findTabByPaneId(model, member_id) orelse continue;
+                const state = model.tabs[member_tab].session.state;
+                model.slot_group_tabs[slot_index][g_len] = .{
+                    .pane_id = member_id,
+                    .name = findServer(model, model.tabs[member_tab].server_id).name,
+                    .active = member_id == active_pane_id,
+                    .ready = state == .ready,
+                    .attention = state == .attention,
+                    .failed = state == .failed,
+                };
+                g_len += 1;
+            }
+            model.slot_group_tab_lens[slot_index] = g_len;
+        }
+
+        var p_len: usize = 0;
+        for (0..model.tabs_len) |peer_index| {
+            const peer_id = model.tabs[peer_index].session.terminal_key;
+            if (peer_id == active_pane_id) continue;
+            model.slot_peers[slot_index][p_len] = .{
+                .pane_id = peer_id,
+                .name = findServer(model, model.tabs[peer_index].server_id).name,
+                .left_code = workspace.encodeDockAction(active_pane_id, peer_id, .left),
+                .right_code = workspace.encodeDockAction(active_pane_id, peer_id, .right),
+                .top_code = workspace.encodeDockAction(active_pane_id, peer_id, .top),
+                .bottom_code = workspace.encodeDockAction(active_pane_id, peer_id, .bottom),
+                .tab_code = workspace.encodeDockAction(active_pane_id, peer_id, .tab),
+            };
+            p_len += 1;
+        }
+        model.slot_peer_lens[slot_index] = p_len;
+    }
 }
 
 fn findSessionByKey(model: *Model, key: u64) ?*Session {
@@ -968,13 +1978,23 @@ fn rebuildFleetRows(model: *Model) void {
 fn refreshShell(model: *Model) void {
     rebuildTabs(model);
     rebuildFleetRows(model);
+    rebuildWorkspaceSlots(model);
+}
+
+fn closeWorkspaceMenus(model: *Model) void {
+    model.views_menu_open = false;
+    model.pane_menu_open = false;
+    model.views_menu_pane_id = 0;
+    model.pane_menu_pane_id = 0;
+    model.layout_menu_open = false;
 }
 
 fn setSection(model: *Model, section: Section) void {
     model.section = section;
     model.active_tab = max_tabs;
-    model.views_menu_open = false;
+    model.focused_pane_id = 0;
     model.palette_open = false;
+    closeWorkspaceMenus(model);
     refreshShell(model);
 }
 
@@ -996,19 +2016,26 @@ fn openTab(model: *Model, id: []const u8, view: Route) void {
     const server = findServer(model, id);
     if (server.id.len == 0) return;
     model.route = view;
-    model.views_menu_open = false;
-    model.pane_menu_open = false;
     model.palette_open = false;
+    closeWorkspaceMenus(model);
     if (findTabIndex(model, id)) |index| {
         model.tabs[index].view = view;
         model.active_tab = index;
         model.selected = id;
+        const pane_id = model.tabs[index].session.terminal_key;
+        if (model.focused_pane_id != 0) model.focused_pane_id = pane_id;
+        model.workspace_layout.activatePane(pane_id);
+        model.workspace_page = model.workspace_layout.findPageForPane(pane_id);
         refreshShell(model);
         return;
     }
     if (model.tabs_len == model.tabs.len) {
         model.status_line = "All 16 panes are open";
         return;
+    }
+    if (model.tabs_len == 0) {
+        model.layout_variant = model.default_layout_variant;
+        model.layout_custom = false;
     }
     const key = allocateTerminalKey(model) orelse {
         model.status_line = "No terminal session available";
@@ -1022,7 +2049,39 @@ fn openTab(model: *Model, id: []const u8, view: Route) void {
     model.active_tab = model.tabs_len;
     model.tabs_len += 1;
     model.selected = id;
+    if (model.focused_pane_id != 0) model.focused_pane_id = key;
+    syncWorkspaceLayout(model);
     refreshShell(model);
+}
+
+fn duplicatePane(model: *Model, source_pane_id: u64) void {
+    const source_index = findTabByPaneId(model, source_pane_id) orelse return;
+    const server_id = model.tabs[source_index].server_id;
+    const server = findServer(model, server_id);
+    if (server.id.len == 0) return;
+    closeWorkspaceMenus(model);
+    if (model.tabs_len == model.tabs.len) {
+        model.status_line = "All 16 panes are open";
+        showToast(model, "All 16 panes are open");
+        return;
+    }
+    const key = allocateTerminalKey(model) orelse {
+        model.status_line = "No terminal session available";
+        return;
+    };
+    model.tabs[model.tabs_len] = .{
+        .server_id = server.id,
+        .view = .terminal,
+        .session = .{ .terminal_key = key },
+    };
+    model.active_tab = model.tabs_len;
+    model.tabs_len += 1;
+    model.selected = server.id;
+    model.route = .terminal;
+    model.focused_pane_id = 0;
+    syncWorkspaceLayout(model);
+    refreshShell(model);
+    showToast(model, "Opened another view");
 }
 
 fn activateTab(model: *Model, index: usize) void {
@@ -1030,10 +2089,18 @@ fn activateTab(model: *Model, index: usize) void {
     model.active_tab = index;
     model.selected = model.tabs[index].server_id;
     model.route = model.tabs[index].view;
-    model.views_menu_open = false;
-    model.pane_menu_open = false;
     model.palette_open = false;
+    closeWorkspaceMenus(model);
+    const pane_id = model.tabs[index].session.terminal_key;
+    if (model.focused_pane_id != 0) model.focused_pane_id = pane_id;
+    model.workspace_layout.activatePane(pane_id);
+    model.workspace_page = model.workspace_layout.findPageForPane(pane_id);
     refreshShell(model);
+}
+
+fn activatePaneById(model: *Model, pane_id: u64) void {
+    const index = findTabByPaneId(model, pane_id) orelse return;
+    activateTab(model, index);
 }
 
 fn closeTab(model: *Model, index: usize) void {
@@ -1041,6 +2108,11 @@ fn closeTab(model: *Model, index: usize) void {
     const closing_active = index == model.active_tab;
     const session = &model.tabs[index].session;
     const key = session.terminal_key;
+    if (model.focused_pane_id == key) model.focused_pane_id = 0;
+    if (model.views_menu_pane_id == key) model.views_menu_pane_id = 0;
+    if (model.pane_menu_pane_id == key) model.pane_menu_pane_id = 0;
+    if (model.files_dialog_pane_id == key) model.files_dialog_kind = .none;
+    if (model.file_editor_pane_id == key) model.file_editor_open = false;
     retireSessionConnection(model, session, "");
     session.deinit();
     releaseTerminalKey(model, key);
@@ -1062,18 +2134,202 @@ fn closeTab(model: *Model, index: usize) void {
     } else if (index < model.active_tab) {
         model.active_tab -= 1;
     }
+    syncWorkspaceLayout(model);
+    refreshShell(model);
+}
+
+fn setViewForTab(model: *Model, index: usize, view: Route) void {
+    if (index >= model.tabs_len) return;
+    model.active_tab = index;
+    model.selected = model.tabs[index].server_id;
+    model.tabs[index].view = view;
+    model.route = view;
+    model.palette_open = false;
+    closeWorkspaceMenus(model);
+    if (view == .monitor and model.tabs[index].session.state == .ready) {
+        requestMonitorForSession(model, &model.tabs[index].session);
+    }
+    if (view == .files and model.tabs[index].session.state == .ready and !model.tabs[index].session.files_loaded) {
+        requestSftpList(model, &model.tabs[index].session, model.tabs[index].session.filesPath());
+    }
     refreshShell(model);
 }
 
 fn setView(model: *Model, view: Route) void {
     if (!model.has_active_tab()) return;
-    const index = model.active_tab;
-    model.tabs[index].view = view;
-    model.route = view;
-    model.views_menu_open = false;
-    model.pane_menu_open = false;
-    model.palette_open = false;
-    if (view == .monitor and model.tabs[index].session.state == .ready) requestMonitor(model);
+    setViewForTab(model, model.active_tab, view);
+}
+
+fn setViewForPane(model: *Model, pane_id: u64, view: Route) void {
+    const index = findTabByPaneId(model, pane_id) orelse return;
+    setViewForTab(model, index, view);
+}
+
+fn toggleFocusPane(model: *Model, pane_id: u64) void {
+    const index = findTabByPaneId(model, pane_id) orelse return;
+    closeWorkspaceMenus(model);
+    if (model.focused_pane_id == pane_id) {
+        model.focused_pane_id = 0;
+        model.status_line = "Exited focus mode";
+        showToast(model, "Exited focus mode");
+    } else {
+        model.active_tab = index;
+        model.selected = model.tabs[index].server_id;
+        model.route = model.tabs[index].view;
+        model.focused_pane_id = pane_id;
+        model.workspace_layout.activatePane(pane_id);
+        model.status_line = "Focus mode";
+        showToast(model, "Focus mode");
+    }
+    refreshShell(model);
+}
+
+fn setLayoutVariant(model: *Model, variant: workspace.Variant) void {
+    model.layout_variant = variant;
+    model.layout_custom = false;
+    model.focused_pane_id = 0;
+    closeWorkspaceMenus(model);
+    syncWorkspaceLayout(model);
+    refreshShell(model);
+    var buf: [64]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "{s} layout", .{variant.label()}) catch variant.label();
+    showToast(model, msg);
+}
+
+fn saveDefaultLayout(model: *Model) void {
+    model.default_layout_variant = model.layout_variant;
+    model.layout_menu_open = false;
+    showToast(model, "Default layout saved");
+}
+
+fn applyDock(model: *Model, source_pane: u64, target_pane: u64, position: workspace.DockPosition) void {
+    if (source_pane == 0 or target_pane == 0 or source_pane == target_pane) return;
+    closeWorkspaceMenus(model);
+    model.focused_pane_id = 0;
+    model.workspace_layout = model.workspace_layout.dock(source_pane, target_pane, position);
+    model.layout_custom = true;
+    if (findTabByPaneId(model, source_pane)) |index| {
+        model.active_tab = index;
+        model.selected = model.tabs[index].server_id;
+        model.route = model.tabs[index].view;
+    }
+    model.workspace_layout.activatePane(source_pane);
+    model.workspace_page = model.workspace_layout.findPageForPane(source_pane);
+    model.status_line = "Pane moved";
+    showToast(model, "Pane moved");
+    refreshShell(model);
+}
+
+fn splitOutPane(model: *Model, pane_id: u64) void {
+    closeWorkspaceMenus(model);
+    model.focused_pane_id = 0;
+    model.workspace_layout = model.workspace_layout.splitOutOfGroup(pane_id);
+    model.layout_custom = true;
+    if (findTabByPaneId(model, pane_id)) |index| {
+        model.active_tab = index;
+        model.selected = model.tabs[index].server_id;
+        model.route = model.tabs[index].view;
+    }
+    model.workspace_page = model.workspace_layout.findPageForPane(pane_id);
+    model.status_line = "Pane split out";
+    showToast(model, "Pane split out");
+    refreshShell(model);
+}
+
+fn clearDragState(model: *Model) void {
+    model.dragging_pane_id = 0;
+    model.drag_target_slot = 255;
+    model.drag_hint_len = 0;
+}
+
+fn setDragHint(model: *Model, message: []const u8) void {
+    const len = @min(message.len, model.drag_hint_buf.len);
+    @memcpy(model.drag_hint_buf[0..len], message[0..len]);
+    model.drag_hint_len = len;
+}
+
+fn handlePaneDrag(model: *Model, event: PaneDragEvent) void {
+    if (model.focused_pane_id != 0 or model.tabs_len < 2) {
+        clearDragState(model);
+        return;
+    }
+    // Phase 2 = cancel (Escape / capture lost / window blur).
+    if (event.phase == 2) {
+        const was_dragging = model.dragging_pane_id != 0;
+        clearDragState(model);
+        if (was_dragging) {
+            model.status_line = "Move cancelled. Layout unchanged.";
+            showToast(model, "Move cancelled. Layout unchanged.");
+        }
+        refreshShell(model);
+        return;
+    }
+
+    const ws_x = model.sidebar_width() + 1.0;
+    const ws_y: f32 = 76.0 + 1.0 + 52.0 + 1.0;
+    const ws_w = @max(1.0, event.viewWidth - ws_x);
+    const ws_h = @max(1.0, event.viewHeight - ws_y - 34.0);
+    const nx = (event.x - ws_x) / ws_w;
+    const ny = (event.y - ws_y) / ws_h;
+    const target = workspace.dropTargetAt(&model.workspace_plan, event.sourceId, nx, ny);
+
+    // Phase 0 = live drag move.
+    if (event.phase == 0) {
+        model.dragging_pane_id = event.sourceId;
+        if (target) |dest| {
+            model.drag_target_slot = @intFromEnum(dest.slot);
+            const target_name = if (findTabByPaneId(model, dest.target_pane_id)) |idx|
+                findServer(model, model.tabs[idx].server_id).name
+            else
+                "pane";
+            var buf: [160]u8 = undefined;
+            const hint = std.fmt.bufPrint(&buf, "{s}: {s} · Escape cancels", .{ dest.position.caption(), target_name }) catch dest.position.caption();
+            setDragHint(model, hint);
+        } else {
+            model.drag_target_slot = 255;
+            setDragHint(model, "Drop at an edge to split, or in the center to group · Escape cancels");
+        }
+        refreshShell(model);
+        return;
+    }
+
+    // Phase 1 = drop commit.
+    if (event.phase == 1) {
+        clearDragState(model);
+        if (target) |dest| {
+            applyDock(model, event.sourceId, dest.target_pane_id, dest.position);
+        } else {
+            model.status_line = "Move cancelled. Layout unchanged.";
+            showToast(model, "Move cancelled. Layout unchanged.");
+            refreshShell(model);
+        }
+    }
+}
+
+fn resizeMainSplit(model: *Model, fraction: f32) void {
+    const split_node = model.workspace_plan.main_split_node;
+    if (split_node == workspace.invalid_node) return;
+    model.workspace_layout.setPageSplitFraction(model.workspace_page, split_node, fraction);
+    model.layout_custom = true;
+    refreshShell(model);
+}
+
+fn resizeSubSplit(model: *Model, is_a: bool, fraction: f32) void {
+    const split_node = if (is_a) model.workspace_plan.a_split_node else model.workspace_plan.b_split_node;
+    if (split_node == workspace.invalid_node) return;
+    if (split_node == model.workspace_plan.main_split_node) {
+        // Flattened 3-col ([0]|[1|2]) or 4-col ([0|1]|[2|3]) on root row.
+        if (is_a) {
+            model.workspace_layout.setPagePairFraction(model.workspace_page, split_node, 0, 1, fraction);
+        } else if (model.workspace_plan.a_split_h) {
+            model.workspace_layout.setPagePairFraction(model.workspace_page, split_node, 2, 3, fraction);
+        } else {
+            model.workspace_layout.setPagePairFraction(model.workspace_page, split_node, 1, 2, fraction);
+        }
+    } else {
+        model.workspace_layout.setPageSplitFraction(model.workspace_page, split_node, fraction);
+    }
+    model.layout_custom = true;
     refreshShell(model);
 }
 
@@ -1176,11 +2432,82 @@ const Connection = struct {
     response_key: u64 = 0,
     response_error: [128]u8 = undefined,
     response_error_len: usize = 0,
+    sftp_mutex: std.atomic.Mutex = .unlocked,
+    sftp_request: ?sftp_ops.Request = null,
+    sftp_response: ?sftp_ops.Response = null,
+    sftp_next_key: u64 = 1,
 
     fn create(allocator: std.mem.Allocator) !*Connection {
         const self = try allocator.create(Connection);
         self.* = .{ .allocator = allocator };
         return self;
+    }
+
+    fn destroy(self: *Connection) void {
+        if (self.sftp_request) |*req| req.deinit(self.allocator);
+        if (self.sftp_response) |*resp| resp.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+
+    fn sendSftp(
+        self: *Connection,
+        kind: sftp_ops.OpKind,
+        path: []const u8,
+        path2: []const u8,
+        data: []const u8,
+        expected_mtime: ?u64,
+    ) !u64 {
+        lockSpin(&self.sftp_mutex);
+        defer self.sftp_mutex.unlock();
+        if (self.sftp_request != null or self.sftp_response != null) return error.Busy;
+        const owned_path: []u8 = if (path.len > 0) try self.allocator.dupe(u8, path) else &.{};
+        errdefer if (owned_path.len > 0) self.allocator.free(owned_path);
+        const owned_path2: []u8 = if (path2.len > 0) try self.allocator.dupe(u8, path2) else &.{};
+        errdefer if (owned_path2.len > 0) self.allocator.free(owned_path2);
+        const owned_data: []u8 = if (data.len > 0) try self.allocator.dupe(u8, data) else &.{};
+        errdefer if (owned_data.len > 0) self.allocator.free(owned_data);
+        const key = self.sftp_next_key;
+        self.sftp_next_key +%= 1;
+        self.sftp_request = .{
+            .key = key,
+            .kind = kind,
+            .path = owned_path,
+            .path2 = owned_path2,
+            .data = owned_data,
+            .expected_mtime = expected_mtime,
+        };
+        return key;
+    }
+
+    fn takeSftpRequest(self: *Connection) ?sftp_ops.Request {
+        lockSpin(&self.sftp_mutex);
+        defer self.sftp_mutex.unlock();
+        const req = self.sftp_request orelse return null;
+        self.sftp_request = null;
+        return req;
+    }
+
+    fn setSftpResponse(self: *Connection, response: sftp_ops.Response) void {
+        lockSpin(&self.sftp_mutex);
+        defer self.sftp_mutex.unlock();
+        if (self.sftp_response) |*old| old.deinit(self.allocator);
+        self.sftp_response = response;
+    }
+
+    fn takeSftpResponse(self: *Connection) ?sftp_ops.Response {
+        lockSpin(&self.sftp_mutex);
+        defer self.sftp_mutex.unlock();
+        const resp = self.sftp_response orelse return null;
+        self.sftp_response = null;
+        return resp;
+    }
+
+    fn processSftp(self: *Connection, io: std.Io, session: *ssh.Session) bool {
+        var req = self.takeSftpRequest() orelse return false;
+        defer req.deinit(self.allocator);
+        const resp = sftp_ops.execute(self.allocator, io, session, &self.stop, &req);
+        self.setSftpResponse(resp);
+        return true;
     }
 
     fn lockSpin(mutex: *std.atomic.Mutex) void {
@@ -1525,6 +2852,7 @@ const Connection = struct {
             return;
         };
         defer session.disconnect(io);
+        defer session.sftpShutdown();
         session.setStop(Connection.stopRequested, self);
 
         session.connect(io, host, port) catch |err| {
@@ -1618,6 +2946,7 @@ const Connection = struct {
             var worked = false;
 
             self.processExec(io, &session);
+            if (self.processSftp(io, &session)) worked = true;
 
             if (self.takeResize()) |size| {
                 channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
@@ -1682,7 +3011,7 @@ fn reapRetiredConnections(force: bool) void {
         const connection = maybe_connection orelse continue;
         if (force or connection.finished.load(.acquire)) {
             if (connection.thread) |thread| thread.join();
-            std.heap.page_allocator.destroy(connection);
+            connection.destroy();
             continue;
         }
         retired_connections[kept] = connection;
@@ -1697,7 +3026,7 @@ fn enqueueRetired(connection: *Connection) void {
     if (retired_connections_len == retired_connections.len) {
         const oldest = retired_connections[0].?;
         if (oldest.thread) |thread| thread.join();
-        std.heap.page_allocator.destroy(oldest);
+        oldest.destroy();
         var index: usize = 1;
         while (index < retired_connections_len) : (index += 1) {
             retired_connections[index - 1] = retired_connections[index];
@@ -1996,6 +3325,290 @@ fn handleMonitorResponse(model: *Model, session: *Session, response: Connection.
     noticeSession(model, session, "Monitor updated");
 }
 
+fn clearLocalRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.local_rows) |row| {
+        if (row.size_text.len > 0) alloc.free(row.size_text);
+    }
+    if (model.local_rows.len > 0) alloc.free(model.local_rows);
+    model.local_rows = &.{};
+    if (model.local_listing) |*listing| {
+        listing.deinit(alloc);
+        model.local_listing = null;
+    }
+}
+
+fn setLocalError(model: *Model, message: []const u8) void {
+    const len = @min(message.len, model.local_error_buf.len);
+    @memcpy(model.local_error_buf[0..len], message[0..len]);
+    model.local_error_len = len;
+}
+
+fn ensureLocalDir(model: *Model) void {
+    if (model.local_dir_len > 0) return;
+    const initial = devEnv("HOME") orelse "/tmp";
+    const len = @min(initial.len, model.local_dir_buf.len);
+    @memcpy(model.local_dir_buf[0..len], initial[0..len]);
+    model.local_dir_len = len;
+}
+
+fn reloadLocalFiles(model: *Model) void {
+    ensureLocalDir(model);
+    clearLocalRows(model);
+    model.local_error_len = 0;
+    const alloc = std.heap.page_allocator;
+    const dir_path = model.local_dir_path();
+    const listing = localfs.list(alloc, app_io, dir_path) catch {
+        setLocalError(model, "Cannot list local directory");
+        return;
+    };
+    model.local_listing = listing;
+    var rows: std.ArrayList(LocalFileRow) = .empty;
+    for (listing.entries, 0..) |entry, idx| {
+        if (entry.name.len > 0 and entry.name[0] == '.') continue;
+        var size_buf: [24]u8 = undefined;
+        const size_str = if (entry.kind == .dir) "Folder" else sftp_ops.formatSize(entry.size, &size_buf);
+        const owned_size = alloc.dupe(u8, size_str) catch continue;
+        const icon: []const u8 = switch (entry.kind) {
+            .dir => "folder",
+            .file => "file-text",
+            .symlink, .other => "chevron-right",
+        };
+        rows.append(alloc, .{
+            .index = idx,
+            .name = entry.name,
+            .size_text = owned_size,
+            .icon = icon,
+            .is_dir = entry.kind == .dir,
+            .is_file = entry.kind == .file,
+        }) catch {
+            alloc.free(owned_size);
+        };
+    }
+    model.local_rows = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn setLocalDir(model: *Model, path: []const u8) void {
+    const len = @min(path.len, model.local_dir_buf.len);
+    @memcpy(model.local_dir_buf[0..len], path[0..len]);
+    model.local_dir_len = len;
+    reloadLocalFiles(model);
+}
+
+fn dispatchSftp(
+    model: *Model,
+    session: *Session,
+    kind: sftp_ops.OpKind,
+    path: []const u8,
+    path2: []const u8,
+    data: []const u8,
+    expected_mtime: ?u64,
+) bool {
+    const connection = session.connection orelse {
+        session.setFilesError("Connect first to use SFTP");
+        noticeSession(model, session, "Connect first");
+        return false;
+    };
+    if (session.files_pending_key != 0) {
+        noticeSession(model, session, "An SFTP operation is already running");
+        return false;
+    }
+    const key = connection.sendSftp(kind, path, path2, data, expected_mtime) catch |err| {
+        const msg = if (err == error.Busy) "SFTP worker is busy" else "Cannot start SFTP request";
+        session.setFilesError(msg);
+        noticeSession(model, session, msg);
+        return false;
+    };
+    session.files_pending_key = key;
+    session.files_pending_op = kind;
+    session.files_loading = true;
+    session.files_error_len = 0;
+    return true;
+}
+
+fn requestSftpList(model: *Model, session: *Session, path: []const u8) void {
+    _ = dispatchSftp(model, session, .list, path, "", "", null);
+}
+
+fn decodeFileAction(code: u32) struct { pane_id: u64, entry_index: usize } {
+    return .{
+        .pane_id = (code >> 16) & 0xffff,
+        .entry_index = code & 0xffff,
+    };
+}
+
+fn setFilesDialogError(model: *Model, message: []const u8) void {
+    const len = @min(message.len, model.files_dialog_error_buf.len);
+    @memcpy(model.files_dialog_error_buf[0..len], message[0..len]);
+    model.files_dialog_error_len = len;
+}
+
+fn setFileEditorError(model: *Model, message: []const u8) void {
+    const len = @min(message.len, model.file_editor_error_buf.len);
+    @memcpy(model.file_editor_error_buf[0..len], message[0..len]);
+    model.file_editor_error_len = len;
+}
+
+fn openFilesDialog(model: *Model, kind: FilesDialogKind, pane_id: u64, initial_input: []const u8, target_path: []const u8) void {
+    closeWorkspaceMenus(model);
+    model.files_dialog_kind = kind;
+    model.files_dialog_pane_id = pane_id;
+    model.files_dialog_input.set(initial_input);
+    const len = @min(target_path.len, model.files_dialog_target_buf.len);
+    @memcpy(model.files_dialog_target_buf[0..len], target_path[0..len]);
+    model.files_dialog_target_len = len;
+    model.files_dialog_error_len = 0;
+    refreshShell(model);
+}
+
+fn submitFilesDialog(model: *Model) void {
+    const kind = model.files_dialog_kind;
+    if (kind == .none) return;
+    const tab_index = findTabByPaneId(model, model.files_dialog_pane_id) orelse {
+        model.files_dialog_kind = .none;
+        return;
+    };
+    const session = &model.tabs[tab_index].session;
+    const input = std.mem.trim(u8, model.files_dialog_input.text(), " \t\r\n");
+
+    switch (kind) {
+        .none => {},
+        .mkdir => {
+            if (input.len == 0 or std.mem.indexOfAny(u8, input, "/\\") != null) {
+                setFilesDialogError(model, "Enter a folder name without slashes");
+                return;
+            }
+            var full_buf: [2048]u8 = undefined;
+            const full_path = sftp_ops.joinRemotePath(session.filesPath(), input, &full_buf);
+            if (dispatchSftp(model, session, .mkdir, full_path, "", "", null)) {
+                model.files_dialog_kind = .none;
+                refreshShell(model);
+            }
+        },
+        .rename => {
+            if (input.len == 0 or std.mem.indexOfAny(u8, input, "/\\") != null) {
+                setFilesDialogError(model, "Enter a new name without slashes");
+                return;
+            }
+            const from_path = model.files_dialog_target();
+            const parent = sftp_ops.parentRemotePath(from_path);
+            var to_buf: [2048]u8 = undefined;
+            const to_path = sftp_ops.joinRemotePath(parent, input, &to_buf);
+            if (dispatchSftp(model, session, .rename, from_path, to_path, "", null)) {
+                model.files_dialog_kind = .none;
+                refreshShell(model);
+            }
+        },
+        .delete => {
+            const target_path = model.files_dialog_target();
+            if (dispatchSftp(model, session, .remove, target_path, "", "", null)) {
+                model.files_dialog_kind = .none;
+                refreshShell(model);
+            }
+        },
+        .goto_path => {
+            if (input.len == 0) {
+                setFilesDialogError(model, "Enter a remote directory path");
+                return;
+            }
+            sftpmod.validatePath(input) catch {
+                setFilesDialogError(model, "Path contains invalid characters");
+                return;
+            };
+            if (dispatchSftp(model, session, .list, input, "", "", null)) {
+                model.files_dialog_kind = .none;
+                refreshShell(model);
+            }
+        },
+    }
+}
+
+fn handleSftpResponse(model: *Model, session: *Session, resp_value: sftp_ops.Response) void {
+    var resp = resp_value;
+    const alloc = std.heap.page_allocator;
+    defer resp.deinit(alloc);
+
+    if (resp.key != session.files_pending_key) return;
+    session.files_pending_key = 0;
+    session.files_loading = false;
+
+    if (!resp.ok) {
+        const err_msg = if (resp.error_text.len > 0) resp.error_text else "SFTP operation failed";
+        if (resp.kind == .save and model.file_editor_open and model.file_editor_pane_id == session.terminal_key) {
+            model.file_editor_saving = false;
+            setFileEditorError(model, err_msg);
+        } else {
+            session.setFilesError(err_msg);
+        }
+        noticeSession(model, session, err_msg);
+        showToast(model, err_msg);
+        return;
+    }
+
+    switch (resp.kind) {
+        .list => {
+            session.clearFilesEntries();
+            session.setFilesPath(resp.resolved_path);
+            session.files_entries = resp.entries;
+            resp.entries = &.{};
+            session.files_truncated = resp.truncated;
+            session.files_loaded = true;
+            session.files_error_len = 0;
+            session.rebuildFilesRows();
+            noticeSession(model, session, "Directory loaded");
+        },
+        .read => {
+            model.file_editor_open = true;
+            model.file_editor_pane_id = session.terminal_key;
+            const path_len = @min(resp.resolved_path.len, model.file_editor_path_buf.len);
+            @memcpy(model.file_editor_path_buf[0..path_len], resp.resolved_path[0..path_len]);
+            model.file_editor_path_len = path_len;
+            model.file_editor_mtime = resp.file_mtime;
+            model.file_editor_saving = false;
+            model.file_editor_dirty = false;
+            model.file_editor_error_len = 0;
+            model.file_editor_buffer.set(resp.file_data);
+            noticeSession(model, session, "File opened");
+        },
+        .save => {
+            if (model.file_editor_open and model.file_editor_pane_id == session.terminal_key) {
+                model.file_editor_mtime = resp.file_mtime;
+                model.file_editor_saving = false;
+                model.file_editor_dirty = false;
+                model.file_editor_error_len = 0;
+            }
+            noticeSession(model, session, "File saved");
+            showToast(model, "File saved");
+            requestSftpList(model, session, session.filesPath());
+        },
+        .mkdir => {
+            noticeSession(model, session, "Folder created");
+            showToast(model, "Folder created");
+            requestSftpList(model, session, session.filesPath());
+        },
+        .rename => {
+            noticeSession(model, session, "Renamed");
+            showToast(model, "Renamed");
+            requestSftpList(model, session, session.filesPath());
+        },
+        .remove => {
+            noticeSession(model, session, "Deleted");
+            showToast(model, "Deleted");
+            requestSftpList(model, session, session.filesPath());
+        },
+        .upload => {
+            noticeSession(model, session, "Upload complete");
+            showToast(model, "Upload complete");
+            requestSftpList(model, session, session.filesPath());
+        },
+        .download => {
+            noticeSession(model, session, "Download complete");
+            showToast(model, "Download complete");
+            if (model.local_files_open) reloadLocalFiles(model);
+        },
+    }
+}
+
 fn setEditorError(model: *Model, message: []const u8) void {
     const length = @min(message.len, model.editor_error_buf.len);
     @memcpy(model.editor_error_buf[0..length], message[0..length]);
@@ -2277,6 +3890,12 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
     var response_error: [128]u8 = undefined;
     if (connection.takeResponse(&response_data, &response_error)) |response| {
         handleMonitorResponse(model, session, response);
+        refresh_needed.* = true;
+    }
+
+    if (connection.takeSftpResponse()) |sftp_response| {
+        handleSftpResponse(model, session, sftp_response);
+        refresh_needed.* = true;
     }
 
     if (model.tabs[tab_index].view == .monitor and session.state == .ready and !session.monitor_pending) {
@@ -2294,6 +3913,9 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         session.setState(.ready, "Connected");
         if (isActiveSession(model, session)) model.status_line = "Connected";
         showToast(model, "Connected");
+        if (model.tabs[tab_index].view == .files and !session.files_loaded) {
+            requestSftpList(model, session, session.filesPath());
+        }
         refresh_needed.* = true;
     }
 
@@ -2318,7 +3940,7 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         session.setState(if (error_message.len > 0) .failed else .offline, note);
         if (isActiveSession(model, session)) model.status_line = note;
         if (connection.thread) |thread| thread.join();
-        std.heap.page_allocator.destroy(connection);
+        connection.destroy();
         refresh_needed.* = true;
     }
 }
@@ -2343,6 +3965,10 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             }
         },
         .connect_ssh => connectSsh(model, fx),
+        .connect_pane => |pane_id| {
+            activatePaneById(model, pane_id);
+            connectSsh(model, fx);
+        },
         .save_password => savePassword(model, fx),
         .forget_password => forgetPassword(model, fx),
         .password_edit => |edit| model.password_buffer.apply(edit),
@@ -2355,6 +3981,269 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             } else {
                 model.status_line = "No server tab";
             }
+        },
+        .disconnect_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                retireSessionConnection(model, session, "Disconnected");
+                if (index == model.active_tab) model.status_line = "Disconnected";
+                refreshShell(model);
+            }
+        },
+        .activate_pane => |pane_id| activatePaneById(model, pane_id),
+        .focus_pane => |pane_id| toggleFocusPane(model, pane_id),
+        .exit_focus => {
+            if (model.focused_pane_id != 0) {
+                model.focused_pane_id = 0;
+                model.status_line = "Exited focus mode";
+                showToast(model, "Exited focus mode");
+                refreshShell(model);
+            }
+        },
+        .close_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| closeTab(model, index);
+        },
+        .edit_pane_profile => |pane_id| {
+            activatePaneById(model, pane_id);
+            openEditProfile(model);
+        },
+        .open_settings_pane => |pane_id| {
+            activatePaneById(model, pane_id);
+            model.palette_open = false;
+            model.settings_open = true;
+            model.settings_section = .credentials;
+            model.status_line = "Settings";
+        },
+        .duplicate_pane => |pane_id| duplicatePane(model, pane_id),
+        .toggle_pane_menu_for => |pane_id| {
+            model.views_menu_pane_id = 0;
+            model.layout_menu_open = false;
+            model.pane_menu_pane_id = if (model.pane_menu_pane_id == pane_id) 0 else pane_id;
+            model.pane_menu_open = model.pane_menu_pane_id != 0;
+            refreshShell(model);
+        },
+        .toggle_views_menu_for => |pane_id| {
+            model.pane_menu_pane_id = 0;
+            model.layout_menu_open = false;
+            model.views_menu_pane_id = if (model.views_menu_pane_id == pane_id) 0 else pane_id;
+            model.views_menu_open = model.views_menu_pane_id != 0;
+            refreshShell(model);
+        },
+        .monitor_refresh_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                requestMonitorForSession(model, &model.tabs[index].session);
+            }
+        },
+        .set_pane_terminal => |pane_id| setViewForPane(model, pane_id, .terminal),
+        .set_pane_monitor => |pane_id| setViewForPane(model, pane_id, .monitor),
+        .set_pane_files => |pane_id| setViewForPane(model, pane_id, .files),
+        .set_pane_logs => |pane_id| setViewForPane(model, pane_id, .logs),
+        .set_pane_scripts => |pane_id| setViewForPane(model, pane_id, .scripts),
+        .set_pane_deploy => |pane_id| setViewForPane(model, pane_id, .deploy),
+        .set_pane_keys => |pane_id| setViewForPane(model, pane_id, .keys),
+        .set_pane_backups => |pane_id| setViewForPane(model, pane_id, .backups),
+        .set_pane_ai => |pane_id| setViewForPane(model, pane_id, .ai),
+        .set_pane_vnc => |pane_id| setViewForPane(model, pane_id, .vnc),
+        .set_pane_history => |pane_id| setViewForPane(model, pane_id, .history),
+        .set_pane_agent => |pane_id| setViewForPane(model, pane_id, .agent),
+        .dock_action => |code| {
+            if (workspace.decodeDockAction(code)) |action| {
+                applyDock(model, action.source, action.target, action.position);
+            }
+        },
+        .split_out_pane => |pane_id| splitOutPane(model, pane_id),
+        .pane_drag => |event| handlePaneDrag(model, event),
+        .toggle_layout_menu => {
+            model.views_menu_pane_id = 0;
+            model.pane_menu_pane_id = 0;
+            model.layout_menu_open = !model.layout_menu_open;
+            refreshShell(model);
+        },
+        .close_layout_menu => {
+            model.layout_menu_open = false;
+        },
+        .choose_layout_balanced => setLayoutVariant(model, .balanced),
+        .choose_layout_columns => setLayoutVariant(model, .columns),
+        .choose_layout_focus => setLayoutVariant(model, .focus),
+        .save_default_layout => saveDefaultLayout(model),
+        .resize_main => |fraction| resizeMainSplit(model, fraction),
+        .resize_a => |fraction| resizeSubSplit(model, true, fraction),
+        .resize_b => |fraction| resizeSubSplit(model, false, fraction),
+        .prev_workspace_page => {
+            if (model.workspace_page > 0) {
+                model.workspace_page -= 1;
+                refreshShell(model);
+            }
+        },
+        .next_workspace_page => {
+            if (model.workspace_page + 1 < model.workspace_plan.page_count) {
+                model.workspace_page += 1;
+                refreshShell(model);
+            }
+        },
+        .files_refresh_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                requestSftpList(model, &model.tabs[index].session, model.tabs[index].session.filesPath());
+                refreshShell(model);
+            }
+        },
+        .files_up_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                const parent = sftp_ops.parentRemotePath(session.filesPath());
+                requestSftpList(model, session, parent);
+                refreshShell(model);
+            }
+        },
+        .files_home_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                requestSftpList(model, &model.tabs[index].session, ".");
+                refreshShell(model);
+            }
+        },
+        .files_toggle_hidden_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                session.files_show_hidden = !session.files_show_hidden;
+                session.rebuildFilesRows();
+                refreshShell(model);
+            }
+        },
+        .files_open_item => |code| {
+            const action = decodeFileAction(code);
+            if (findTabByPaneId(model, action.pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                if (action.entry_index < session.files_entries.len) {
+                    const entry = &session.files_entries[action.entry_index];
+                    var full_buf: [2048]u8 = undefined;
+                    const full_path = sftp_ops.joinRemotePath(session.filesPath(), entry.name, &full_buf);
+                    if (entry.kind == .dir) {
+                        requestSftpList(model, session, full_path);
+                    } else {
+                        _ = dispatchSftp(model, session, .read, full_path, "", "", null);
+                    }
+                    refreshShell(model);
+                }
+            }
+        },
+        .files_download_item => |code| {
+            const action = decodeFileAction(code);
+            if (findTabByPaneId(model, action.pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                if (action.entry_index < session.files_entries.len) {
+                    const entry = &session.files_entries[action.entry_index];
+                    if (entry.kind != .dir) {
+                        ensureLocalDir(model);
+                        var remote_buf: [2048]u8 = undefined;
+                        var local_buf: [2048]u8 = undefined;
+                        const remote_path = sftp_ops.joinRemotePath(session.filesPath(), entry.name, &remote_buf);
+                        const local_path = std.fmt.bufPrint(&local_buf, "{s}/{s}", .{
+                            std.mem.trimEnd(u8, model.local_dir_path(), "/"),
+                            entry.display,
+                        }) catch return;
+                        _ = dispatchSftp(model, session, .download, remote_path, local_path, "", null);
+                        refreshShell(model);
+                    }
+                }
+            }
+        },
+        .files_rename_item => |code| {
+            const action = decodeFileAction(code);
+            if (findTabByPaneId(model, action.pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                if (action.entry_index < session.files_entries.len) {
+                    const entry = &session.files_entries[action.entry_index];
+                    var full_buf: [2048]u8 = undefined;
+                    const full_path = sftp_ops.joinRemotePath(session.filesPath(), entry.name, &full_buf);
+                    openFilesDialog(model, .rename, action.pane_id, entry.display, full_path);
+                }
+            }
+        },
+        .files_delete_item => |code| {
+            const action = decodeFileAction(code);
+            if (findTabByPaneId(model, action.pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                if (action.entry_index < session.files_entries.len) {
+                    const entry = &session.files_entries[action.entry_index];
+                    var full_buf: [2048]u8 = undefined;
+                    const full_path = sftp_ops.joinRemotePath(session.filesPath(), entry.name, &full_buf);
+                    openFilesDialog(model, .delete, action.pane_id, "", full_path);
+                }
+            }
+        },
+        .files_open_mkdir => |pane_id| openFilesDialog(model, .mkdir, pane_id, "", ""),
+        .files_open_goto => |pane_id| {
+            const current_path = if (findTabByPaneId(model, pane_id)) |index| model.tabs[index].session.filesPath() else ".";
+            openFilesDialog(model, .goto_path, pane_id, current_path, "");
+        },
+        .files_dialog_input_edit => |edit| model.files_dialog_input.apply(edit),
+        .files_dialog_submit => submitFilesDialog(model),
+        .files_dialog_close => {
+            model.files_dialog_kind = .none;
+            model.files_dialog_error_len = 0;
+        },
+        .file_editor_edit => |edit| {
+            model.file_editor_buffer.apply(edit);
+            model.file_editor_dirty = true;
+        },
+        .file_editor_save => {
+            if (!model.file_editor_open or model.file_editor_saving) return;
+            if (findTabByPaneId(model, model.file_editor_pane_id)) |index| {
+                const session = &model.tabs[index].session;
+                const mtime: ?u64 = if (model.file_editor_mtime > 0) model.file_editor_mtime else null;
+                if (dispatchSftp(model, session, .save, model.file_editor_path(), "", model.file_editor_buffer.text(), mtime)) {
+                    model.file_editor_saving = true;
+                    model.file_editor_error_len = 0;
+                    refreshShell(model);
+                }
+            }
+        },
+        .file_editor_close => {
+            model.file_editor_open = false;
+            model.file_editor_saving = false;
+            model.file_editor_error_len = 0;
+        },
+        .toggle_local_files => {
+            model.local_files_open = !model.local_files_open;
+            if (model.local_files_open) reloadLocalFiles(model);
+            refreshShell(model);
+        },
+        .local_open_entry => |entry_index| {
+            const listing = model.local_listing orelse return;
+            if (entry_index >= listing.entries.len) return;
+            const entry = listing.entries[entry_index];
+            if (entry.kind == .dir) {
+                var path_copy: [1024]u8 = undefined;
+                const len = @min(entry.path.len, path_copy.len);
+                @memcpy(path_copy[0..len], entry.path[0..len]);
+                setLocalDir(model, path_copy[0..len]);
+                refreshShell(model);
+                return;
+            }
+            if (entry.kind == .file) {
+                const session = model.activeSessionMut() orelse {
+                    showToast(model, "Open and connect a server tab to upload");
+                    return;
+                };
+                var remote_buf: [2048]u8 = undefined;
+                const remote_path = sftp_ops.joinRemotePath(session.filesPath(), entry.name, &remote_buf);
+                _ = dispatchSftp(model, session, .upload, entry.path, remote_path, "", null);
+                refreshShell(model);
+            }
+        },
+        .local_go_up => {
+            ensureLocalDir(model);
+            const parent = sftp_ops.parentRemotePath(model.local_dir_path());
+            var copy: [1024]u8 = undefined;
+            const len = @min(parent.len, copy.len);
+            @memcpy(copy[0..len], parent[0..len]);
+            setLocalDir(model, copy[0..len]);
+            refreshShell(model);
+        },
+        .local_refresh => {
+            reloadLocalFiles(model);
+            refreshShell(model);
         },
         .open_add_profile => openAddProfile(model),
         .open_edit_profile => openEditProfile(model),
@@ -2477,13 +4366,29 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             const view = parseRoute(name) orelse return;
             setView(model, view);
         },
-        .toggle_views_menu => model.views_menu_open = !model.views_menu_open,
-        .toggle_pane_menu => model.pane_menu_open = !model.pane_menu_open,
+        .toggle_views_menu => {
+            if (model.activeSession()) |session| {
+                model.views_menu_pane_id = if (model.views_menu_pane_id == session.terminal_key) 0 else session.terminal_key;
+            } else {
+                model.views_menu_pane_id = 0;
+            }
+            model.views_menu_open = model.views_menu_pane_id != 0;
+            refreshShell(model);
+        },
+        .toggle_pane_menu => {
+            if (model.activeSession()) |session| {
+                model.pane_menu_pane_id = if (model.pane_menu_pane_id == session.terminal_key) 0 else session.terminal_key;
+            } else {
+                model.pane_menu_pane_id = 0;
+            }
+            model.pane_menu_open = model.pane_menu_pane_id != 0;
+            refreshShell(model);
+        },
         .open_palette => {
             model.palette_open = true;
             model.palette_query.clear();
-            model.views_menu_open = false;
-            model.pane_menu_open = false;
+            closeWorkspaceMenus(model);
+            refreshShell(model);
         },
         .close_palette => model.palette_open = false,
         .palette_edit => |edit| model.palette_query.apply(edit),
@@ -2502,11 +4407,15 @@ pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
     if (std.mem.eql(u8, keyboard.key, "escape")) {
         if (app_handle) |app| {
             if (app.model.palette_open) return .close_palette;
+            if (app.model.file_editor_open) return .file_editor_close;
+            if (app.model.files_dialog_kind != .none) return .files_dialog_close;
             if (app.model.settings_open) return .close_settings;
             if (app.model.editor_open) return .close_editor;
             if (app.model.trust_visible) return .trust_reject;
-            if (app.model.views_menu_open) return .toggle_views_menu;
-            if (app.model.pane_menu_open) return .toggle_pane_menu;
+            if (app.model.layout_menu_open) return .close_layout_menu;
+            if (app.model.views_menu_pane_id != 0) return .{ .toggle_views_menu_for = app.model.views_menu_pane_id };
+            if (app.model.pane_menu_pane_id != 0) return .{ .toggle_pane_menu_for = app.model.pane_menu_pane_id };
+            if (app.model.focused_pane_id != 0) return .exit_focus;
         }
     }
     return null;
@@ -2656,11 +4565,12 @@ pub fn shutdown() void {
                 unregisterTransport(session.terminal_key, connection);
                 session.connection = null;
                 if (connection.thread) |thread| thread.join();
-                std.heap.page_allocator.destroy(connection);
+                connection.destroy();
             }
             session.deinit();
             model.tabs[index] = .{};
         }
+        clearLocalRows(model);
         model.tabs_len = 0;
         model.active_tab = max_tabs;
         model.trust_visible = false;

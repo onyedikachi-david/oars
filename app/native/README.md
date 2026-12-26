@@ -2,7 +2,7 @@
 
 This is the Native SDK 0.11 native-rendered Oars app. It is built beside the current WebView app; the current app remains the shipping app until the native app reaches parity.
 
-The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, pane chrome, command palette, settings rail, and toasts. A real SSH terminal with independent sessions per tab, profiles (including groups and tags), host trust, credentials, the profile editor, and live monitoring are wired. Files, logs, operations, AI, and VNC are the next feature screens.
+The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, multi-pane mosaic workspace (Balanced, Columns, Focus, resizable splits, menu and drag docking, tab grouping, focus mode, and 4-pane pagination across up to 16 sessions), pane chrome, command palette, settings rail, and toasts. A real SSH terminal with independent sessions per tab, profiles (including groups and tags), host trust, credentials, the profile editor, live monitoring, and two-pane Files & SFTP (remote browsing, inline editing with atomic save, mkdir/rename/delete, and local upload/download) are wired. Logs, operations, AI, and VNC are the next feature screens.
 
 ## Requirements
 
@@ -69,7 +69,9 @@ The artifact is `app/native/zig-out/package/oars-native-windows/`. The executabl
 - Server profiles from `servers.json`: the selected profile supplies the host, port, user, and auth method.
 - A real SSH terminal: connect, password or private-key auth, PTY shell, terminal output, keyboard input, resize, and disconnect.
 - Per-tab SSH sessions: up to 16 server tabs each keep their own connection, terminal session, credential request, monitor snapshot, and trust state. Switching tabs does not disconnect the previous tab; closing a tab retires only its connection.
+- Multi-pane mosaic workspace: Balanced, Columns, and Focus layout variants with a layout picker and default-layout toggle, interactive resizable `<split>` dividers, per-pane view switching and duplicate ("Open another view"), focus mode (button, double-click header, Escape), menu and pointer drag-to-dock (left, right, above, below, and tab grouping with split-out), and pagination across up to 16 open panes.
 - A live monitor: the fixed `/proc` probe runs over a separate SSH command channel, parses CPU, memory, disk, load, uptime, and top processes, and refreshes every two seconds.
+- Files & SFTP: per-pane remote SFTP browser (`libssh2_sftp`) with home resolution, parent/jump path navigation, hidden-files toggle, folder creation, rename, recursive delete (never recursing symlinks), inline text file editor with mtime conflict detection and atomic save, and a toggleable Local files pane for direct upload and `.partial` + atomic-rename download.
 - The terminal uses the patched external transport; output from `libssh2` is fed into `ghostty-vt` and drawn by the native terminal element.
 - A known-host store and trust dialog: the first connection asks for the host key, a matching key connects directly, and a changed key needs an explicit new trust.
 - Add, edit, and delete server profiles from the native UI. Changes are written to `servers.json`; editing preserves the trusted fingerprint; delete requires a second confirmation.
@@ -137,15 +139,14 @@ Run the profile editor test:
 app/native/tests/profile-editor.sh
 ```
 
-The test opens a profile from the fleet, saves both credentials through the Settings sheet with the environment secrets unset, trusts the host on first connect, sends `echo OARS_UI_OK`, opens **Monitor** and verifies the probe output, checks that a second connection reuses the saved key, changes the stored fingerprint to verify the warning, connects with the key profile, runs `echo OARS_KEY_OK`, and disconnects. The profile editor test covers add, edit, delete, groups, and tags.
+The test opens a profile from the fleet, saves both credentials through the Settings sheet with the environment secrets unset, trusts the host on first connect, sends `echo OARS_UI_OK`, opens **Monitor** and verifies the probe output, opens **Files** and creates/deletes a remote folder over SFTP plus toggles the Local files pane, checks that a second connection reuses the saved key, changes the stored fingerprint to verify the warning, opens the key profile beside the first pane in the mosaic workspace, tests the layout picker and focus mode, connects with the key profile, runs `echo OARS_KEY_OK`, and disconnects. The profile editor test covers add, edit, delete, groups, and tags.
 
 ## What is not real yet
 
 - Credential migration from the current app's service name.
 - Jump hosts, agent forwarding/authentication, and key management.
-- Multi-pane mosaic layout, pane docking, focus mode, and the layout picker. Up to 16 tab sessions stay connected, but the workspace still renders one active pane; mosaic/docking is the next slice.
 - Mobile navigation and the mobile hosts.
-- Files, logs, operations, AI, and VNC.
+- Logs, operations, AI, and VNC.
 - Data migration, packaging, signing, and mobile hosts.
 - The current WebView bridge. The native app does not use it.
 

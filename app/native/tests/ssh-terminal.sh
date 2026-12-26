@@ -168,7 +168,12 @@ save_credential() {
     if [ -n "$CLOSE_ID" ]; then
         "$NATIVE" automate widget-click main-canvas "$CLOSE_ID" >/dev/null
     fi
-    "$NATIVE" automate widget-click main-canvas "$TERMINAL_TAB_ID" >/dev/null
+    sleep 0.2
+    "$NATIVE" automate snapshot >/dev/null
+    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
+    if [ -n "$TERMINAL_TAB_ID" ]; then
+        "$NATIVE" automate widget-click main-canvas "$TERMINAL_TAB_ID" >/dev/null
+    fi
     sleep 0.2
     "$NATIVE" automate snapshot >/dev/null
     TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
@@ -211,6 +216,59 @@ grep -q "Load " "$AUTOMATION/snapshot.txt" || {
     echo "monitor did not receive the probe" >&2
     exit 1
 }
+
+# Verify live SFTP Files browser: browse, create folder, delete folder, toggle Local pane.
+FILES_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Files".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$FILES_TAB_ID" ]; then
+    echo "could not find Files tab button" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$FILES_TAB_ID" >/dev/null
+"$NATIVE" automate assert "REMOTE SFTP" >/dev/null
+sleep 0.5
+"$NATIVE" automate snapshot >/dev/null
+NEW_FOLDER_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="New folder".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$NEW_FOLDER_ID" ]; then
+    echo "could not find New folder button" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$NEW_FOLDER_ID" >/dev/null
+sleep 0.2
+"$NATIVE" automate snapshot >/dev/null
+FOLDER_INPUT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Name or path".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+CREATE_BTN_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Create folder".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+SMOKE_DIR="oars-smoke-$$"
+"$NATIVE" automate widget-click main-canvas "$FOLDER_INPUT_ID" >/dev/null
+"$NATIVE" automate widget-key main-canvas o "$SMOKE_DIR" >/dev/null
+sleep 0.2
+"$NATIVE" automate widget-click main-canvas "$CREATE_BTN_ID" >/dev/null
+"$NATIVE" automate assert "$SMOKE_DIR" >/dev/null
+
+"$NATIVE" automate snapshot >/dev/null
+DELETE_DIR_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Delete item".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$DELETE_DIR_ID" ]; then
+    echo "could not find delete button for $SMOKE_DIR" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$DELETE_DIR_ID" >/dev/null
+sleep 0.2
+"$NATIVE" automate snapshot >/dev/null
+CONFIRM_DEL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Delete permanently".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+"$NATIVE" automate widget-click main-canvas "$CONFIRM_DEL_ID" >/dev/null
+"$NATIVE" automate assert "Deleted" >/dev/null
+
+"$NATIVE" automate snapshot >/dev/null
+LOCAL_BTN_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Local files".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+"$NATIVE" automate widget-click main-canvas "$LOCAL_BTN_ID" >/dev/null
+"$NATIVE" automate assert "LOCAL" >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+HIDE_LOCAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Hide local".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -n "$HIDE_LOCAL_ID" ]; then
+    "$NATIVE" automate widget-click main-canvas "$HIDE_LOCAL_ID" >/dev/null
+fi
+
 "$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
@@ -274,14 +332,60 @@ if [ -z "$KEY_PROFILE_ID" ]; then
 fi
 
 "$NATIVE" automate widget-click main-canvas "$KEY_PROFILE_ID" >/dev/null
-sleep 0.2
+sleep 0.3
 "$NATIVE" automate snapshot >/dev/null
 grep -q 'role=listitem name="dev-key".*state=.*selected' "$AUTOMATION/snapshot.txt" || {
     echo "key profile was not selected" >&2
     exit 1
 }
+
+# Verify both panes are rendered side-by-side in the mosaic workspace.
+CONNECT_COUNT="$(grep -c 'role=button name="Connect"' "$AUTOMATION/snapshot.txt" || true)"
+if [ "$CONNECT_COUNT" -lt 2 ]; then
+    echo "expected two panes in the mosaic layout, found $CONNECT_COUNT Connect buttons" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+
+# Verify layout picker and focus mode toggle cleanly.
+LAYOUT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Choose workspace layout".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$LAYOUT_ID" ]; then
+    echo "could not find the layout picker button" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$LAYOUT_ID" >/dev/null
+sleep 0.2
+"$NATIVE" automate snapshot >/dev/null
+COLUMNS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=menuitem name="Columns — Keep every server at the same height".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+if [ -z "$COLUMNS_ID" ]; then
+    echo "layout picker did not open Columns option" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$COLUMNS_ID" >/dev/null
+"$NATIVE" automate assert "Columns layout" >/dev/null
+
+"$NATIVE" automate snapshot >/dev/null
+FOCUS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Focus pane".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
+if [ -z "$FOCUS_ID" ]; then
+    echo "could not find the Focus pane button" >&2
+    cat "$AUTOMATION/snapshot.txt" >&2
+    exit 1
+fi
+"$NATIVE" automate widget-click main-canvas "$FOCUS_ID" >/dev/null
+"$NATIVE" automate assert "Exit focus" >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+EXIT_FOCUS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Exit focus".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+"$NATIVE" automate widget-click main-canvas "$EXIT_FOCUS_ID" >/dev/null
+sleep 0.2
+
 save_credential "$DEV_PASSPHRASE"
-"$NATIVE" automate widget-click main-canvas "$CONNECT_ID" >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+KEY_CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
+KEY_DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
+TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+"$NATIVE" automate widget-click main-canvas "$KEY_CONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Connected" >/dev/null
 sleep 0.3
 "$NATIVE" automate widget-click main-canvas "$TERMINAL_ID" >/dev/null
@@ -289,7 +393,7 @@ sleep 0.3
 "$NATIVE" automate widget-key main-canvas k "echo OARS_KEY_OK" >/dev/null
 "$NATIVE" automate widget-key main-canvas enter >/dev/null
 "$NATIVE" automate assert "OARS_KEY_OK" >/dev/null
-"$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
+"$NATIVE" automate widget-click main-canvas "$KEY_DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
 echo "native SSH terminal smoke test passed"

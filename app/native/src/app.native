@@ -1,3 +1,296 @@
+<template name="pane-card" args="items group_tabs peers processes files">
+  <column grow="1" gap="0" background="background">
+    <for each="items" key="pane_id" as="p">
+      <column grow="1" gap="0" background="background" radius="md">
+        <if test="{p.drop_highlighted}">
+          <row height="3" background="accent" />
+        </if>
+        <else>
+          <if test="{p.active}">
+            <row height="2" background="accent" />
+          </if>
+        </else>
+        <if test="{p.has_group_tabs}">
+          <row gap="4" padding="6" cross="center" background="surface_subtle">
+            <for each="group_tabs" key="pane_id" as="gt">
+              <row gap="2" cross="center" background="surface" radius="md" padding="1">
+                <list-item selected="{gt.active}" label="{gt.name}" height="26" on-press="activate_pane:{gt.pane_id}" on-drag="pane_drag:{gt.pane_id}">
+                  <row gap="6" cross="center">
+                    <if test="{gt.ready}"><text foreground="success">●</text></if>
+                    <else>
+                      <if test="{gt.attention}"><text foreground="warning">●</text></if>
+                      <else>
+                        <if test="{gt.failed}"><text foreground="destructive">●</text></if>
+                        <else><text foreground="text_muted">●</text></else>
+                      </else>
+                    </else>
+                    <text>{gt.name}</text>
+                  </row>
+                </list-item>
+                <button size="icon" variant="ghost" icon="x" label="Close grouped pane" on-press="close_pane:{gt.pane_id}" />
+              </row>
+            </for>
+            <spacer grow="1" />
+            <button size="sm" variant="ghost" on-press="split_out_pane:{p.pane_id}">Split out</button>
+          </row>
+          <separator />
+        </if>
+        <row padding="12" gap="8" cross="center" background="surface">
+          <row grow="1" gap="8" cross="center" label="{p.name}" on-press="activate_pane:{p.pane_id}" on-double-press="focus_pane:{p.pane_id}" on-drag="pane_drag:{p.pane_id}">
+            <icon name="menu" width="14" height="14" foreground="text_muted" />
+            <if test="{p.connected}"><text foreground="success">●</text></if>
+            <else>
+              <if test="{p.attention}"><text foreground="warning">●</text></if>
+              <else>
+                <if test="{p.failed}"><text foreground="destructive">●</text></if>
+                <else><text foreground="text_muted">●</text></else>
+              </else>
+            </else>
+            <column grow="1" gap="0">
+              <text size="lg">{p.name}</text>
+              <text foreground="text_muted">{p.user}@{p.host}:{p.port}</text>
+            </column>
+          </row>
+          <text foreground="text_muted">{p.status_text}</text>
+          <button size="sm" variant="primary" on-press="connect_pane:{p.pane_id}">Connect</button>
+          <button size="sm" variant="secondary" on-press="disconnect_pane:{p.pane_id}">Disconnect</button>
+          <button size="icon" variant="ghost" icon="panel-right" selected="{p.focused}" label="{p.focus_label}" on-press="focus_pane:{p.pane_id}" />
+          <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings_pane:{p.pane_id}" />
+          <stack>
+            <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu_for:{p.pane_id}" />
+            <if test="{p.pane_menu_shown}">
+              <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
+                <if test="{p.can_duplicate}">
+                  <menu-item on-press="duplicate_pane:{p.pane_id}">Open another view</menu-item>
+                </if>
+                <menu-item on-press="edit_pane_profile:{p.pane_id}">Edit profile</menu-item>
+                <menu-item on-press="focus_pane:{p.pane_id}">{p.focus_label}</menu-item>
+                <if test="{p.has_group_tabs}">
+                  <menu-item on-press="split_out_pane:{p.pane_id}">Split out of group</menu-item>
+                </if>
+                <if test="{p.has_peers}">
+                  <for each="peers" key="pane_id" as="peer">
+                    <menu-item on-press="dock_action:{peer.left_code}">Move left of {peer.name}</menu-item>
+                    <menu-item on-press="dock_action:{peer.right_code}">Move right of {peer.name}</menu-item>
+                    <menu-item on-press="dock_action:{peer.top_code}">Move above {peer.name}</menu-item>
+                    <menu-item on-press="dock_action:{peer.bottom_code}">Move below {peer.name}</menu-item>
+                    <menu-item on-press="dock_action:{peer.tab_code}">Group with {peer.name}</menu-item>
+                  </for>
+                </if>
+                <menu-item on-press="close_pane:{p.pane_id}">Close pane</menu-item>
+              </dropdown-menu>
+            </if>
+          </stack>
+          <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_pane:{p.pane_id}" />
+        </row>
+        <row gap="4" padding="6" cross="center">
+          <button size="sm" variant="ghost" selected="{p.is_monitor}" on-press="set_pane_monitor:{p.pane_id}">Monitor</button>
+          <button size="sm" variant="ghost" selected="{p.is_terminal}" on-press="set_pane_terminal:{p.pane_id}">Terminal</button>
+          <button size="sm" variant="ghost" selected="{p.is_files}" on-press="set_pane_files:{p.pane_id}">Files</button>
+          <button size="sm" variant="ghost" selected="{p.is_logs}" on-press="set_pane_logs:{p.pane_id}">Logs</button>
+          <stack>
+            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu_for:{p.pane_id}">All views</button>
+            <if test="{p.views_menu_shown}">
+              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu_for:{p.pane_id}">
+                <menu-item on-press="set_pane_scripts:{p.pane_id}">Scripts</menu-item>
+                <menu-item on-press="set_pane_deploy:{p.pane_id}">Deploy</menu-item>
+                <menu-item on-press="set_pane_keys:{p.pane_id}">Keys</menu-item>
+                <menu-item on-press="set_pane_backups:{p.pane_id}">Backups</menu-item>
+                <menu-item on-press="set_pane_ai:{p.pane_id}">AI</menu-item>
+                <menu-item on-press="set_pane_vnc:{p.pane_id}">VNC</menu-item>
+                <menu-item on-press="set_pane_history:{p.pane_id}">History</menu-item>
+                <menu-item on-press="set_pane_agent:{p.pane_id}">Agent</menu-item>
+              </dropdown-menu>
+            </if>
+          </stack>
+        </row>
+        <separator />
+        <if test="{p.is_terminal}">
+          <column grow="1" padding="8" gap="0">
+            <column grow="1" background="surface" radius="lg" gap="0">
+              <row padding="8" gap="8" cross="center">
+                <icon name="terminal" width="15" height="15" foreground="accent" />
+                <text grow="1">Terminal</text>
+                <text foreground="text_muted">{p.status_text}</text>
+              </row>
+              <separator />
+              <terminal pty="{p.terminal_key}" grow="1" label="{p.terminal_label}" />
+            </column>
+          </column>
+        </if>
+        <else>
+          <if test="{p.is_monitor}">
+            <scroll grow="1">
+              <column gap="12" padding="16">
+                <row gap="8" cross="center">
+                  <column grow="1" gap="2">
+                    <text foreground="accent">SYSTEM MONITOR</text>
+                    <text size="lg">{p.name}</text>
+                    <text foreground="text_muted">CPU, memory, disk, load, and the busiest processes.</text>
+                  </column>
+                  <button size="sm" variant="secondary" icon="refresh-cw" on-press="monitor_refresh_pane:{p.pane_id}">Refresh</button>
+                </row>
+                <if test="{p.monitor_has_error}">
+                  <text foreground="destructive">{p.monitor_error_text}</text>
+                </if>
+                <row gap="10">
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                    <text foreground="text_muted">CPU</text>
+                    <text size="heading">{p.monitor_cpu_percent}%</text>
+                    <text foreground="text_muted">{p.monitor_cores} cores</text>
+                  </column>
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                    <text foreground="text_muted">Memory</text>
+                    <text size="heading">{p.monitor_mem_percent}%</text>
+                    <text foreground="text_muted">used</text>
+                  </column>
+                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                    <text foreground="text_muted">Disk</text>
+                    <text size="heading">{p.monitor_disk_percent}%</text>
+                    <text foreground="text_muted">used</text>
+                  </column>
+                </row>
+                <text foreground="text_muted">Load {p.monitor_load_1} · uptime {p.monitor_uptime_seconds}s</text>
+                <column background="surface" radius="lg" padding="14" gap="8">
+                  <text size="lg">Top processes</text>
+                  <for each="processes" key="pid" as="proc">
+                    <row gap="8" cross="center">
+                      <text grow="1">{proc.name}</text>
+                      <text foreground="text_muted">#{proc.pid}</text>
+                    </row>
+                  </for>
+                </column>
+              </column>
+            </scroll>
+          </if>
+          <else>
+            <if test="{p.is_files}">
+              <column grow="1" gap="0" padding="10">
+                <row gap="6" padding="6" cross="center" background="surface" radius="md">
+                  <button size="sm" variant="ghost" icon="chevron-left" label="Parent directory" on-press="files_up_pane:{p.pane_id}" />
+                  <button size="sm" variant="ghost" icon="folder" label="Home directory" on-press="files_home_pane:{p.pane_id}" />
+                  <button size="sm" variant="secondary" on-press="files_open_goto:{p.pane_id}">{p.files_path}</button>
+                  <spacer grow="1" />
+                  <button size="sm" variant="secondary" icon="plus" on-press="files_open_mkdir:{p.pane_id}">New folder</button>
+                  <button size="sm" variant="ghost" selected="{p.files_show_hidden}" on-press="files_toggle_hidden_pane:{p.pane_id}">{p.files_hidden_label}</button>
+                  <button size="sm" variant="ghost" selected="{local_files_shown}" on-press="toggle_local_files">{local_toggle_label}</button>
+                  <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh files" on-press="files_refresh_pane:{p.pane_id}" />
+                </row>
+                <if test="{p.files_has_error}">
+                  <row padding="6">
+                    <text foreground="destructive">{p.files_error_text}</text>
+                  </row>
+                </if>
+                <row grow="1" gap="8" padding="6">
+                  <if test="{local_files_shown}">
+                    <column width="280" background="surface_subtle" radius="lg" gap="0">
+                      <row padding="10" gap="6" cross="center">
+                        <column grow="1" gap="0">
+                          <text foreground="accent">LOCAL</text>
+                          <text foreground="text_muted">{local_dir_path}</text>
+                        </column>
+                        <button size="icon" variant="ghost" icon="chevron-left" label="Local parent" on-press="local_go_up" />
+                        <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh local files" on-press="local_refresh" />
+                      </row>
+                      <separator />
+                      <if test="{local_has_error}">
+                        <row padding="8"><text foreground="destructive">{local_error_text}</text></row>
+                      </if>
+                      <scroll grow="1">
+                        <column gap="2" padding="6">
+                          <if test="{local_files_empty}">
+                            <text foreground="text_muted">Empty local folder.</text>
+                          </if>
+                          <else>
+                            <for each="local_files_rows" key="index" as="lf">
+                              <list-item label="{lf.name}" height="34" on-press="local_open_entry:{lf.index}">
+                                <row grow="1" gap="6" cross="center">
+                                  <if test="{lf.is_dir}">
+                                    <icon name="folder" width="14" height="14" foreground="accent" />
+                                  </if>
+                                  <else>
+                                    <icon name="file-text" width="14" height="14" foreground="text_muted" />
+                                  </else>
+                                  <text grow="1">{lf.name}</text>
+                                  <text foreground="text_muted">{lf.size_text}</text>
+                                </row>
+                              </list-item>
+                            </for>
+                          </else>
+                        </column>
+                      </scroll>
+                    </column>
+                  </if>
+                  <column grow="1" background="surface" radius="lg" gap="0">
+                    <row padding="10" gap="8" cross="center">
+                      <text foreground="accent">REMOTE SFTP</text>
+                      <text foreground="text_muted">{p.files_count} items</text>
+                      <spacer grow="1" />
+                      <if test="{p.files_loading}">
+                        <text foreground="text_muted">Working...</text>
+                      </if>
+                    </row>
+                    <separator />
+                    <scroll grow="1">
+                      <column gap="2" padding="8">
+                        <if test="{p.files_empty}">
+                          <column padding="16" gap="6">
+                            <text foreground="text_muted">{p.files_empty_text}</text>
+                          </column>
+                        </if>
+                        <else>
+                          <for each="files" key="action_id" as="f">
+                            <row gap="6" cross="center" padding="2">
+                              <list-item grow="1" label="{f.name}" height="36" on-press="files_open_item:{f.action_id}">
+                                <row grow="1" gap="8" cross="center">
+                                  <if test="{f.is_dir}">
+                                    <icon name="folder" width="15" height="15" foreground="accent" />
+                                  </if>
+                                  <else>
+                                    <icon name="file-text" width="15" height="15" foreground="text_muted" />
+                                  </else>
+                                  <text grow="1">{f.name}</text>
+                                  <text foreground="text_muted">{f.mode_text}</text>
+                                  <text foreground="text_muted">{f.size_text}</text>
+                                </row>
+                                <context-menu>
+                                  <menu-item on-press="files_open_item:{f.action_id}">Open</menu-item>
+                                  <if test="{f.is_file}">
+                                    <menu-item on-press="files_download_item:{f.action_id}">Download to local folder</menu-item>
+                                  </if>
+                                  <menu-item on-press="files_rename_item:{f.action_id}">Rename</menu-item>
+                                  <menu-item on-press="files_delete_item:{f.action_id}">Delete</menu-item>
+                                </context-menu>
+                              </list-item>
+                              <if test="{f.is_file}">
+                                <button size="icon" variant="ghost" icon="download" label="Download file" on-press="files_download_item:{f.action_id}" />
+                              </if>
+                              <button size="sm" variant="ghost" on-press="files_rename_item:{f.action_id}">Rename</button>
+                              <button size="icon" variant="ghost" icon="x" label="Delete item" on-press="files_delete_item:{f.action_id}" />
+                            </row>
+                          </for>
+                        </else>
+                      </column>
+                    </scroll>
+                  </column>
+                </row>
+              </column>
+            </if>
+            <else>
+              <scroll grow="1">
+                <column gap="12" padding="20">
+                  <text foreground="accent">{p.route_title}</text>
+                  <text size="heading">{p.route_title}</text>
+                  <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, and monitor are live.</text>
+                </column>
+              </scroll>
+            </else>
+          </else>
+        </else>
+      </column>
+    </for>
+  </column>
+</template>
 <stack grow="1">
 <row grow="1" background="background">
   <column width="{sidebar_width}" background="surface_subtle">
@@ -189,130 +482,153 @@
           </row>
         </for>
         <spacer grow="1" />
+        <if test="{workspace_has_pages}">
+          <row gap="4" cross="center">
+            <button size="icon" variant="ghost" icon="chevron-left" label="Previous workspace page" on-press="prev_workspace_page" />
+            <text foreground="text_muted">Page {workspace_page_number} of {workspace_page_total}</text>
+            <button size="icon" variant="ghost" icon="chevron-right" label="Next workspace page" on-press="next_workspace_page" />
+          </row>
+        </if>
+        <if test="{is_focused}">
+          <button size="sm" variant="secondary" on-press="exit_focus">Exit focus</button>
+        </if>
         <text foreground="text_muted">{tab_count} open</text>
-        <button size="icon" variant="ghost" icon="panel-left" label="Workspace layout" on-press="shell_notice" />
+        <stack>
+          <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
+          <if test="{layout_menu_shown}">
+            <dropdown-menu anchor="below" on-dismiss="close_layout_menu">
+              <menu-item selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced — Even space for side-by-side work</menu-item>
+              <menu-item selected="{layout_is_columns}" on-press="choose_layout_columns">Columns — Keep every server at the same height</menu-item>
+              <menu-item selected="{layout_is_focus}" on-press="choose_layout_focus">Focus — Give the first server more room</menu-item>
+              <menu-item on-press="save_default_layout">{layout_default_label}</menu-item>
+            </dropdown-menu>
+          </if>
+        </stack>
       </row>
       <separator />
     </if>
     <if test="{has_active_tab}">
       <column grow="1" gap="0">
-        <row padding="18" gap="8" cross="center">
-          <icon name="menu" width="15" height="15" foreground="text_muted" />
-          <if test="{connected}"><text foreground="success">●</text></if>
-          <else><text foreground="text_muted">●</text></else>
-          <column grow="1" gap="0">
-            <text size="lg">{selected_name}</text>
-            <text foreground="text_muted">{selected_user}@{selected_host}:{selected_port}</text>
-          </column>
-          <text foreground="text_muted">{status_text}</text>
-          <button size="sm" variant="primary" on-press="connect_ssh">Connect</button>
-          <button size="sm" variant="secondary" on-press="disconnect_ssh">Disconnect</button>
-          <button size="icon" variant="ghost" icon="panel-right" label="Focus pane" on-press="shell_notice" />
-          <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings" />
-          <stack>
-            <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu" />
-            <if test="{pane_menu_shown}">
-              <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu">
-                <menu-item on-press="open_edit_profile">Edit profile</menu-item>
-                <menu-item on-press="close_tab:{active_tab_index}">Close pane</menu-item>
-              </dropdown-menu>
-            </if>
-          </stack>
-          <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_tab:{active_tab_index}" />
-        </row>
-        <row gap="4" padding="8" cross="center">
-          <button size="sm" variant="ghost" selected="{is_monitor}" on-press="show_monitor">Monitor</button>
-          <button size="sm" variant="ghost" selected="{is_terminal}" on-press="show_terminal">Terminal</button>
-          <button size="sm" variant="ghost" selected="{is_files}" on-press="show_files">Files</button>
-          <button size="sm" variant="ghost" selected="{is_logs}" on-press="show_logs">Logs</button>
-          <stack>
-            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu">All views</button>
-            <if test="{views_menu_shown}">
-              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu">
-                <menu-item on-press="show_scripts">Scripts</menu-item>
-                <menu-item on-press="show_deploy">Deploy</menu-item>
-                <menu-item on-press="show_keys">Keys</menu-item>
-                <menu-item on-press="show_backups_view">Backups</menu-item>
-                <menu-item on-press="show_ai">AI</menu-item>
-                <menu-item on-press="show_vnc">VNC</menu-item>
-                <menu-item on-press="show_history">History</menu-item>
-                <menu-item on-press="show_agent">Agent</menu-item>
-              </dropdown-menu>
-            </if>
-          </stack>
-        </row>
-        <separator />
-        <if test="{is_terminal}">
-          <column grow="1" padding="10" gap="0">
-            <column grow="1" background="surface" radius="lg" gap="0">
-              <row padding="8" gap="8" cross="center">
-                <icon name="terminal" width="15" height="15" foreground="accent" />
-                <text grow="1">Terminal</text>
-                <text foreground="text_muted">{status_text}</text>
-              </row>
-              <separator />
-              <terminal pty="{terminal_key}" height="470" label="Terminal" />
-            </column>
-          </column>
-        </if>
-        <else>
-          <if test="{is_monitor}">
-            <scroll grow="1">
-              <column gap="12" padding="18">
-                <row gap="8" cross="center">
-                  <column grow="1" gap="2">
-                    <text foreground="accent">SYSTEM MONITOR</text>
-                    <text size="lg">{selected_name}</text>
-                    <text foreground="text_muted">CPU, memory, disk, load, and the busiest processes.</text>
-                  </column>
-                  <button size="sm" variant="secondary" icon="refresh-cw" on-press="monitor_refresh">Refresh</button>
-                </row>
-                <if test="{monitor_has_error}">
-                  <text foreground="destructive">{monitor_error_text}</text>
-                </if>
-                <row gap="12">
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
-                    <text foreground="text_muted">CPU</text>
-                    <text size="heading">{monitor_cpu_percent}%</text>
-                    <text foreground="text_muted">{monitor_cores} cores</text>
-                  </column>
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
-                    <text foreground="text_muted">Memory</text>
-                    <text size="heading">{monitor_mem_percent}%</text>
-                    <text foreground="text_muted">used</text>
-                  </column>
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="16">
-                    <text foreground="text_muted">Disk</text>
-                    <text size="heading">{monitor_disk_percent}%</text>
-                    <text foreground="text_muted">used</text>
-                  </column>
-                </row>
-                <text foreground="text_muted">Load {monitor_load_1} · uptime {monitor_uptime_seconds}s</text>
-                <column background="surface" radius="lg" padding="16" gap="8">
-                  <text size="lg">Top processes</text>
-                  <for each="monitor_processes" key="pid" as="p">
-                    <row gap="8" cross="center">
-                      <text grow="1">{p.name}</text>
-                      <text foreground="text_muted">#{p.pid}</text>
-                    </row>
-                  </for>
-                </column>
-              </column>
-            </scroll>
+        <column grow="1" padding="6" gap="0">
+          <if test="{is_workspace_single}">
+            <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
           </if>
           <else>
-            <scroll grow="1">
-              <column gap="12" padding="24">
-                <text foreground="accent">{route_title}</text>
-                <text size="heading">{route_title}</text>
-                <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, terminal, and monitor are live.</text>
-              </column>
-            </scroll>
+            <if test="{is_workspace_split_h}">
+              <split value="{split_main}" on-resize="resize_main" grow="1" gap="8" label="Workspace panes">
+                <column grow="1" min-width="240" gap="0">
+                  <if test="{a_is_split_h}">
+                    <split value="{split_a}" on-resize="resize_a" grow="1" gap="8" label="Left workspace panes">
+                      <column grow="1" min-width="200" gap="0">
+                        <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
+                      </column>
+                      <column grow="1" min-width="200" gap="0">
+                        <use template="pane-card" items="{slot_a1}" group_tabs="{slot_a1_tabs}" peers="{slot_a1_peers}" processes="{slot_a1_processes}" files="{slot_a1_files}" />
+                      </column>
+                    </split>
+                  </if>
+                  <else>
+                    <column grow="1" gap="8">
+                      <column grow="{a_grow_0}" gap="0">
+                        <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
+                      </column>
+                      <if test="{a_has_second}">
+                        <column grow="{a_grow_1}" gap="0">
+                          <use template="pane-card" items="{slot_a1}" group_tabs="{slot_a1_tabs}" peers="{slot_a1_peers}" processes="{slot_a1_processes}" files="{slot_a1_files}" />
+                        </column>
+                      </if>
+                      <if test="{a_has_third}">
+                        <column grow="{a_grow_2}" gap="0">
+                          <use template="pane-card" items="{slot_a2}" group_tabs="{slot_a2_tabs}" peers="{slot_a2_peers}" processes="{slot_a2_processes}" files="{slot_a2_files}" />
+                        </column>
+                      </if>
+                    </column>
+                  </else>
+                </column>
+                <column grow="1" min-width="240" gap="0">
+                  <if test="{b_is_split_h}">
+                    <split value="{split_b}" on-resize="resize_b" grow="1" gap="8" label="Right workspace panes">
+                      <column grow="1" min-width="200" gap="0">
+                        <use template="pane-card" items="{slot_b0}" group_tabs="{slot_b0_tabs}" peers="{slot_b0_peers}" processes="{slot_b0_processes}" files="{slot_b0_files}" />
+                      </column>
+                      <column grow="1" min-width="200" gap="0">
+                        <use template="pane-card" items="{slot_b1}" group_tabs="{slot_b1_tabs}" peers="{slot_b1_peers}" processes="{slot_b1_processes}" files="{slot_b1_files}" />
+                      </column>
+                    </split>
+                  </if>
+                  <else>
+                    <column grow="1" gap="8">
+                      <column grow="{b_grow_0}" gap="0">
+                        <use template="pane-card" items="{slot_b0}" group_tabs="{slot_b0_tabs}" peers="{slot_b0_peers}" processes="{slot_b0_processes}" files="{slot_b0_files}" />
+                      </column>
+                      <if test="{b_has_second}">
+                        <column grow="{b_grow_1}" gap="0">
+                          <use template="pane-card" items="{slot_b1}" group_tabs="{slot_b1_tabs}" peers="{slot_b1_peers}" processes="{slot_b1_processes}" files="{slot_b1_files}" />
+                        </column>
+                      </if>
+                      <if test="{b_has_third}">
+                        <column grow="{b_grow_2}" gap="0">
+                          <use template="pane-card" items="{slot_b2}" group_tabs="{slot_b2_tabs}" peers="{slot_b2_peers}" processes="{slot_b2_processes}" files="{slot_b2_files}" />
+                        </column>
+                      </if>
+                    </column>
+                  </else>
+                </column>
+              </split>
+            </if>
+            <else>
+              <if test="{is_workspace_split_v}">
+                <column grow="1" gap="8">
+                  <column grow="{v_grow_0}" gap="0">
+                    <if test="{a_is_split_h}">
+                      <split value="{split_a}" on-resize="resize_a" grow="1" gap="8" label="Top workspace panes">
+                        <column grow="1" min-width="220" gap="0">
+                          <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
+                        </column>
+                        <column grow="1" min-width="220" gap="0">
+                          <use template="pane-card" items="{slot_a1}" group_tabs="{slot_a1_tabs}" peers="{slot_a1_peers}" processes="{slot_a1_processes}" files="{slot_a1_files}" />
+                        </column>
+                      </split>
+                    </if>
+                    <else>
+                      <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
+                    </else>
+                  </column>
+                  <if test="{v_has_second}">
+                    <column grow="{v_grow_1}" gap="0">
+                      <if test="{b_is_split_h}">
+                        <split value="{split_b}" on-resize="resize_b" grow="1" gap="8" label="Bottom workspace panes">
+                          <column grow="1" min-width="220" gap="0">
+                            <use template="pane-card" items="{slot_b0}" group_tabs="{slot_b0_tabs}" peers="{slot_b0_peers}" processes="{slot_b0_processes}" files="{slot_b0_files}" />
+                          </column>
+                          <column grow="1" min-width="220" gap="0">
+                            <use template="pane-card" items="{slot_b1}" group_tabs="{slot_b1_tabs}" peers="{slot_b1_peers}" processes="{slot_b1_processes}" files="{slot_b1_files}" />
+                          </column>
+                        </split>
+                      </if>
+                      <else>
+                        <use template="pane-card" items="{slot_b0}" group_tabs="{slot_b0_tabs}" peers="{slot_b0_peers}" processes="{slot_b0_processes}" files="{slot_b0_files}" />
+                      </else>
+                    </column>
+                  </if>
+                  <if test="{v_has_third}">
+                    <column grow="{v_grow_2}" gap="0">
+                      <use template="pane-card" items="{slot_a2}" group_tabs="{slot_a2_tabs}" peers="{slot_a2_peers}" processes="{slot_a2_processes}" files="{slot_a2_files}" />
+                    </column>
+                  </if>
+                  <if test="{v_has_fourth}">
+                    <column grow="{v_grow_3}" gap="0">
+                      <use template="pane-card" items="{slot_b2}" group_tabs="{slot_b2_tabs}" peers="{slot_b2_peers}" processes="{slot_b2_processes}" files="{slot_b2_files}" />
+                    </column>
+                  </if>
+                </column>
+              </if>
+            </else>
           </else>
-        </else>
+        </column>
         <separator />
         <row padding="8" cross="center">
-          <text foreground="text_muted">Drag a header to split or group · Double-click to focus</text>
+          <text foreground="text_muted">{workspace_footer_hint}</text>
           <spacer grow="1" />
           <text foreground="text_muted">{status_line}</text>
         </row>
@@ -611,6 +927,53 @@
           <spacer grow="1" />
           <button variant="secondary" on-press="close_editor">Cancel</button>
           <button variant="primary" on-press="save_profile">Save profile</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{files_dialog_visible}">
+    <dialog text="{files_dialog_title}" on-dismiss="files_dialog_close">
+      <column width="520" gap="10" padding="16">
+        <spacer height="24" />
+        <text foreground="text_muted">{files_dialog_prompt}</text>
+        <if test="{files_dialog_is_delete}">
+          <text>{files_dialog_target}</text>
+        </if>
+        <if test="{files_dialog_needs_input}">
+          <input text="{files_dialog_input_text}" label="Name or path" placeholder="Enter name or path" on-input="files_dialog_input_edit" autofocus="true" />
+        </if>
+        <if test="{files_dialog_has_error}">
+          <text foreground="destructive">{files_dialog_error}</text>
+        </if>
+        <row gap="8">
+          <spacer grow="1" />
+          <button variant="secondary" on-press="files_dialog_close">Cancel</button>
+          <if test="{files_dialog_is_delete}">
+            <button variant="destructive" on-press="files_dialog_submit">{files_dialog_submit_label}</button>
+          </if>
+          <else>
+            <button variant="primary" on-press="files_dialog_submit">{files_dialog_submit_label}</button>
+          </else>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{file_editor_visible}">
+    <dialog text="Edit remote file" on-dismiss="file_editor_close">
+      <column width="720" gap="10" padding="16">
+        <spacer height="24" />
+        <row gap="8" cross="center">
+          <text grow="1">{file_editor_path}</text>
+          <text foreground="text_muted">{file_editor_status}</text>
+        </row>
+        <textarea text="{file_editor_text}" width="688" height="360" label="File contents" placeholder="Empty file" on-input="file_editor_edit" />
+        <if test="{file_editor_has_error}">
+          <text foreground="destructive">{file_editor_error}</text>
+        </if>
+        <row gap="8">
+          <spacer grow="1" />
+          <button variant="secondary" on-press="file_editor_close">Close</button>
+          <button variant="primary" on-press="file_editor_save">Save file</button>
         </row>
       </column>
     </dialog>
