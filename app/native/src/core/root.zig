@@ -13,3 +13,5 @@ pub const scripts = @import("scripts.zig");
 pub const broadcast = @import("broadcast.zig");
 pub const deploy = @import("deploy.zig");
 pub const preflight = @import("preflight.zig");
+pub const agent = @import("agent.zig");
+pub const vnc = @import("vnc.zig");

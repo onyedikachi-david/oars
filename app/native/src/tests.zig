@@ -17,6 +17,7 @@ const Effects = main.Effects;
 test {
     _ = @import("logs_ops.zig");
     _ = @import("ops_automation.zig");
+    _ = @import("vnc_ops.zig");
 }
 
 const sample_servers = [_]servers.Server{
