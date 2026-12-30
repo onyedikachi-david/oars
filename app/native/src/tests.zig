@@ -2370,11 +2370,32 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     _ = try expectByText(server_tree.root, .button, "VNC");
     _ = try expectByText(server_tree.root, .button, "AI");
 
-    // 6. Conditional disclosure: Key inputs only appear for Key auth; Jump Host hides with 0 candidates; Exa & AI provider forms hide until toggled/opened.
+    // 6. Conditional disclosure: Password/Key/Passphrase inputs appear strictly for their active mode; Jump Host hides with 0 candidates; Exa & AI provider forms hide until toggled/opened.
     var empty_model = main.initialModel();
     main.update(&empty_model, .open_add_profile, &fx);
     try testing.expect(!empty_model.editor_has_jump_candidates());
+    try testing.expectApproxEqAbs(@as(f32, 492.0), empty_model.editor_dialog_height(), 0.01);
+    try testing.expect(empty_model.editor_is_password());
     try testing.expect(!empty_model.editor_is_key());
+    try testing.expect(!empty_model.editor_passphrase_visible());
+
+    // Toggling Key + Key has a passphrase reveals the passphrase input and keeps Save profile inside the compact 492px frame.
+    main.update(&empty_model, .editor_auth_key, &fx);
+    try testing.expect(!empty_model.editor_passphrase_visible());
+    main.update(&empty_model, .editor_toggle_passphrase, &fx);
+    try testing.expect(empty_model.editor_passphrase_visible());
+    const pass_tree = try buildTree(arena, &empty_model);
+    const pass_layout = try canvas.layoutWidgetTree(pass_tree.root, viewport, layout_nodes);
+    var pass_dialog_rect: ?native_sdk.geometry.RectF = null;
+    var pass_save_rect: ?native_sdk.geometry.RectF = null;
+    for (pass_layout.nodes) |node| {
+        if (node.widget.kind == .dialog and pass_dialog_rect == null) pass_dialog_rect = node.frame;
+        if (node.widget.kind == .button and std.mem.eql(u8, node.widget.text, "Save profile")) pass_save_rect = node.frame;
+    }
+    try testing.expect(pass_dialog_rect != null);
+    try testing.expect(pass_save_rect != null);
+    try testing.expect(pass_save_rect.?.y + pass_save_rect.?.height <= pass_dialog_rect.?.y + pass_dialog_rect.?.height - 8.0);
+
     try testing.expect(!empty_model.ai_provider_form_visible());
     try testing.expect(!empty_model.exa_enabled());
     main.update(&empty_model, .ai_provider_new, &fx);

@@ -3314,7 +3314,7 @@
   </column>
   <if test="{editor_open}">
     <dialog text="Server profile" on-dismiss="close_editor">
-      <column width="520" height="568" gap="12" padding="16">
+      <column width="520" height="{editor_dialog_height}" gap="8" padding="16">
         <spacer height="24" />
         <column gap="8">
           <text size="sm" foreground="text_muted">CONNECTION</text>
@@ -3332,10 +3332,16 @@
             <button size="sm" selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
             <button size="sm" selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
           </row>
+          <if test="{editor_is_password}">
+            <input size="sm" text="{editor_secret_text}" placeholder="Password (optional — saved in OS keychain)" label="Password" on-input="editor_secret_edit" />
+          </if>
           <if test="{editor_is_key}">
             <column gap="8">
               <input size="sm" text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
               <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
+              <if test="{editor_passphrase_visible}">
+                <input size="sm" text="{editor_secret_text}" placeholder="Key passphrase (optional — saved in OS keychain)" label="Key passphrase" on-input="editor_secret_edit" />
+              </if>
             </column>
           </if>
         </column>

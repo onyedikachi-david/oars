@@ -1278,6 +1278,7 @@ pub const Msg = union(enum) {
     editor_user_edit: canvas.TextInputEvent,
     editor_port_edit: canvas.TextInputEvent,
     editor_key_edit: canvas.TextInputEvent,
+    editor_secret_edit: canvas.TextInputEvent,
     editor_group_edit: canvas.TextInputEvent,
     editor_tags_edit: canvas.TextInputEvent,
     editor_auth_password,
@@ -1510,6 +1511,7 @@ pub const Model = struct {
     editor_user_buffer: canvas.TextBuffer(64) = .{},
     editor_port_buffer: canvas.TextBuffer(8) = .{},
     editor_key_buffer: canvas.TextBuffer(256) = .{},
+    editor_secret_buffer: canvas.TextBuffer(256) = .{},
     editor_group_buffer: canvas.TextBuffer(96) = .{},
     editor_tags_buffer: canvas.TextBuffer(192) = .{},
     editor_via_id_buf: [64]u8 = [_]u8{0} ** 64,
@@ -2278,6 +2280,7 @@ pub const Model = struct {
         "editor_user_buffer",
         "editor_port_buffer",
         "editor_key_buffer",
+        "editor_secret_buffer",
         "editor_group_buffer",
         "editor_tags_buffer",
         "editor_error_buf",
@@ -2751,6 +2754,18 @@ pub const Model = struct {
 
     pub fn editor_key_text(model: *const Model) []const u8 {
         return model.editor_key_buffer.text();
+    }
+
+    pub fn editor_secret_text(model: *const Model) []const u8 {
+        return model.editor_secret_buffer.text();
+    }
+
+    pub fn editor_passphrase_visible(model: *const Model) bool {
+        return model.editor_auth == .key and model.editor_key_has_passphrase;
+    }
+
+    pub fn editor_dialog_height(model: *const Model) f32 {
+        return if (model.editor_has_jump_candidates()) 572.0 else 492.0;
     }
 
     pub fn editor_group_text(model: *const Model) []const u8 {
@@ -11297,6 +11312,7 @@ fn resetEditor(model: *Model) void {
     model.editor_user_buffer.clear();
     model.editor_port_buffer.clear();
     model.editor_key_buffer.clear();
+    model.editor_secret_buffer.clear();
     model.editor_group_buffer.clear();
     model.editor_tags_buffer.clear();
     model.editor_via_id_len = 0;
@@ -11346,7 +11362,7 @@ fn openEditProfile(model: *Model) void {
     model.status_line = "Edit profile";
 }
 
-fn saveProfile(model: *Model) void {
+fn saveProfile(model: *Model, fx: *Effects) void {
     const name = model.editor_name_buffer.text();
     const host = model.editor_host_buffer.text();
     const user = model.editor_user_buffer.text();
@@ -11452,6 +11468,18 @@ fn saveProfile(model: *Model) void {
         setEditorError(model, "Cannot save the profile");
         return;
     };
+
+    const secret = model.editor_secret_buffer.text();
+    if (secret.len > 0 and (model.editor_auth == .password or (model.editor_auth == .key and model.editor_key_has_passphrase))) {
+        var acct_buf: [320]u8 = undefined;
+        const account = credentialAccount(&acct_buf, id);
+        fx.credentialsSet(.{
+            .key = nextCredentialKey(model),
+            .credential_key = account,
+            .secret = secret,
+            .on_result = Effects.credentialsMsg(.credential_result),
+        });
+    }
 
     reloadProfiles(model);
     if (findServer(model, id).id.len == 0) {
@@ -14979,24 +15007,36 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .editor_user_edit => |edit| model.editor_user_buffer.apply(edit),
         .editor_port_edit => |edit| model.editor_port_buffer.apply(edit),
         .editor_key_edit => |edit| model.editor_key_buffer.apply(edit),
+        .editor_secret_edit => |edit| model.editor_secret_buffer.apply(edit),
         .editor_group_edit => |edit| model.editor_group_buffer.apply(edit),
         .editor_tags_edit => |edit| model.editor_tags_buffer.apply(edit),
         .editor_auth_password => {
             model.editor_auth = .password;
             model.editor_key_has_passphrase = false;
+            model.editor_secret_buffer.clear();
+            model.editor_error_len = 0;
         },
-        .editor_auth_key => model.editor_auth = .key,
+        .editor_auth_key => {
+            model.editor_auth = .key;
+            model.editor_secret_buffer.clear();
+            model.editor_error_len = 0;
+        },
         .editor_auth_agent => {
             model.editor_auth = .agent;
             model.editor_key_has_passphrase = false;
+            model.editor_secret_buffer.clear();
+            model.editor_error_len = 0;
         },
-        .editor_toggle_passphrase => model.editor_key_has_passphrase = !model.editor_key_has_passphrase,
+        .editor_toggle_passphrase => {
+            model.editor_key_has_passphrase = !model.editor_key_has_passphrase;
+            if (!model.editor_key_has_passphrase) model.editor_secret_buffer.clear();
+        },
         .editor_cycle_via => editorCycleVia(model),
         .editor_clear_via => {
             model.editor_via_id_len = 0;
             model.editor_error_len = 0;
         },
-        .save_profile => saveProfile(model),
+        .save_profile => saveProfile(model, fx),
         .delete_profile => deleteProfile(model, false),
         .confirm_delete_profile => deleteProfile(model, true),
         .trust_accept => {
