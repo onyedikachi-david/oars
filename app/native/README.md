@@ -2,7 +2,7 @@
 
 This is the Native SDK 0.11 native-rendered Oars app. It is built beside the current WebView app; the current app remains the shipping app until the native app reaches parity.
 
-The native app now mirrors the WebView shell: the warm light/dark palette, grouped fleet sidebar, workspace sections, breadcrumbs and search, server tab strip, multi-pane mosaic workspace (Balanced, Columns, Focus, resizable splits, menu and drag docking, tab grouping, focus mode, and 4-pane pagination across up to 16 sessions), pane chrome, command palette, settings rail, and toasts. A real SSH terminal with independent sessions per tab, profiles (including groups and tags), host trust, credentials, the profile editor, live monitoring, and two-pane Files & SFTP (remote browsing, inline editing with atomic save, mkdir/rename/delete, and local upload/download) are wired. Logs, operations, AI, and VNC are the next feature screens.
+The native app now achieves **100% desktop feature parity (22/22 parity-matrix rows, all 12 server views, zero placeholders)** in an **Apple Liquid Glass** material design system (frosted translucent surfaces, specular hairlines, Gaussian `backdrop-blur`, concentric radii, spring motion, rubber-band scroll, and segmented activity indicators): grouped fleet sidebar with group rollups, all workspace sections (`Overview`, `Servers`, `Activity`, `Automation`, `Security`, `Backups`, `AI Context`), breadcrumbs and search, server tab strip, multi-pane mosaic workspace (Balanced, Columns, Focus, resizable splits, menu and drag docking, tab grouping, focus mode, and 4-pane pagination across up to 16 sessions), command palette (`Cmd/Ctrl+K`), themed settings rail (`Appearance`, `Terminal`, `Updates`, `Data / Encrypted Vault`, `AI & Exa`, `Credentials`), and toasts. Every server view is live: SSH Terminal (password, key, SSH agent, and multi-hop `ProxyJump` bastion chaining), Live Monitor, two-pane Files & SFTP, Logs (discovery, search, level filters, follow), History & Audit (redaction-aware PTY replay, CSV/JSON export), Scripts & Multi-Server Broadcast, Deployment (profiles, preflight, plan preview, step execution, rollback), SSH Keys & Access/SSHD Audit, Backups (rclone jobs/probe/run/verify/restore), AI Assistant & Reviewed Tools + **Exa Phase 1 & 2 Web/Docs Retrieval** (live leak scanner, US/EU residency, OS keychain secrets), Remote Desktop VNC (`<media-surface>` + RFB 3.8 client + SSH `direct-tcpip` tunnel), and SSH Agent & Jump Host management.
 
 ## Requirements
 
@@ -84,7 +84,7 @@ The app reads `servers.json` from the same data directory as the current Oars ap
 
 - `password` uses the password stored in the OS credential store.
 - `key` reads the private key at `key_path` and uses the stored passphrase when the key is encrypted. OpenSSH Ed25519 keys use the native signer; RSA and ECDSA keys go through libssh2.
-- `agent` is declared but not wired yet.
+- `agent` authenticates directly against the local SSH agent (`SSH_AUTH_SOCK` / custom socket path) via `vnc_ops.authenticateWithAgent` without prompting for a password. Profiles also support multi-hop Jump Host (`ProxyJump`) bastion routing via `via_server_id`.
 
 Use **Add** to create a profile, **Edit** to change the selected one, and **Delete** in the editor with the second confirmation to remove it. Profiles are written to `servers.json` with owner-only permissions. The app reads the same file as the current Oars app.
 
@@ -143,12 +143,10 @@ The test opens a profile from the fleet, saves both credentials through the Sett
 
 ## What is not real yet
 
-- Credential migration from the current app's service name.
-- Jump hosts, agent forwarding/authentication, and key management.
-- Mobile navigation and the mobile hosts.
-- Logs, operations, AI, and VNC.
-- Data migration, packaging, signing, and mobile hosts.
-- The current WebView bridge. The native app does not use it.
+- Credential migration from the current WebView app's OS keychain service name.
+- Mobile UI packaging and device/simulator runs (iOS static library builds; Android NDK build pending).
+- Production code signing, notarization, and five-platform CI automation.
+- The current WebView bridge (the native app does not use it).
 
 ## Beta identity
 
