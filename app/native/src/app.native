@@ -1216,13 +1216,279 @@
                           </column>
                         </if>
                         <else>
-                          <scroll grow="1">
-                            <column gap="12" padding="20">
-                              <text foreground="accent">{p.route_title}</text>
-                              <text size="heading">{p.route_title}</text>
-                              <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, deploy, keys, and backups are live.</text>
+                          <if test="{p.is_ai}">
+                            <column grow="1" gap="8" padding="10">
+                              <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                                <column grow="1" gap="0">
+                                  <text foreground="accent">AI ASSISTANT · {p.name}</text>
+                                  <text foreground="text_muted">{ai_selected_provider_label} · {exa_status_badge}</text>
+                                </column>
+                                <button size="sm" variant="secondary" icon="settings" on-press="open_ai_settings">AI & Exa Settings</button>
+                                <button size="sm" variant="ghost" on-press="ai_clear_chat">Clear chat</button>
+                              </row>
+                              <row grow="1" gap="10">
+                                <column width="340" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                                  <scroll grow="1">
+                                    <column gap="10" padding="10">
+                                      <column background="surface" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                                        <row gap="6" cross="center">
+                                          <text grow="1" foreground="accent">REVIEWED CONTEXT</text>
+                                          <if test="{ai_disclosure_accepted}">
+                                            <text foreground="success">Reviewed</text>
+                                          </if>
+                                          <else>
+                                            <text foreground="warning">Review required</text>
+                                          </else>
+                                        </row>
+                                        <text>{ai_context_server_summary}</text>
+                                        <text foreground="text_muted">{ai_context_monitor_summary}</text>
+                                        <switch checked="{ai_include_logs}" on-toggle="ai_toggle_include_logs">Include recent log excerpt</switch>
+                                        <text foreground="text_muted">{ai_context_logs_summary}</text>
+                                        <separator />
+                                        <row gap="6" cross="center">
+                                          <text grow="1" foreground="accent">ATTACHED WEB EXCERPTS</text>
+                                          <if test="{ai_attached_excerpts_empty}">
+                                            <text foreground="text_muted">0/5</text>
+                                          </if>
+                                          <else>
+                                            <button size="sm" variant="ghost" on-press="ai_clear_excerpts">Clear all</button>
+                                          </else>
+                                        </row>
+                                        <text foreground="text_muted">{ai_web_budget_text}</text>
+                                        <if test="{ai_attached_excerpts_empty}">
+                                          <text foreground="text_muted">Attach Exa search highlights or fetched doc pages below as untrusted external reference data.</text>
+                                        </if>
+                                        <else>
+                                          <for each="ai_attached_excerpt_rows" key="index" as="ex">
+                                            <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                              <column grow="1" gap="0">
+                                                <text>{ex.title}</text>
+                                                <text foreground="text_muted">{ex.source_kind} · {ex.size_text} · {ex.url}</text>
+                                              </column>
+                                              <button size="icon" variant="ghost" icon="x" label="Remove attached excerpt" on-press="ai_remove_excerpt:{ex.index}" />
+                                            </row>
+                                          </for>
+                                        </else>
+                                        <separator />
+                                        <switch checked="{ai_disclosure_accepted}" on-toggle="ai_toggle_disclosure">Context reviewed before sending</switch>
+                                        <text foreground="text_muted">Only the reviewed snapshot and attached excerpts above are sent to {ai_selected_provider_label}.</text>
+                                      </column>
+                                      <column background="surface" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                                        <row gap="6" cross="center">
+                                          <text grow="1" foreground="accent">EXA DOCS & WEB LOOKUP</text>
+                                          <text foreground="text_muted">{exa_region_label}</text>
+                                        </row>
+                                        <row gap="4" cross="center">
+                                          <button size="sm" variant="ghost" selected="{exa_is_search_mode}" on-press="exa_lookup_mode_search">Web Search</button>
+                                          <button size="sm" variant="ghost" selected="{exa_is_fetch_mode}" on-press="exa_lookup_mode_fetch">Fetch URL</button>
+                                        </row>
+                                        <input text="{exa_query_text}" label="Exa query or URL" placeholder="{exa_query_placeholder}" on-input="exa_query_edit" size="sm" />
+                                        <if test="{exa_is_search_mode}">
+                                          <input text="{exa_domains_text}" label="Optional domain filter" placeholder="Optional domains: nginx.org, docs.docker.com" on-input="exa_domains_edit" size="sm" />
+                                        </if>
+                                        <row gap="6" cross="center">
+                                          <button size="sm" variant="primary" icon="search" on-press="exa_run_lookup">{exa_lookup_button_label}</button>
+                                          <if test="{exa_is_lookup_running}">
+                                            <button size="sm" variant="secondary" on-press="exa_cancel_lookup">Cancel</button>
+                                          </if>
+                                          <spacer grow="1" />
+                                        </row>
+                                        <if test="{exa_leak_warning_visible}">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="6" backdrop-blur="md">
+                                            <text foreground="warning">LEAK SCANNER GUARD</text>
+                                            <text foreground="destructive">Sensitive data detected before sending to Exa:</text>
+                                            <for each="exa_leak_rows" key="index" as="lk">
+                                              <column gap="0">
+                                                <text foreground="warning">• {lk.kind_label}: {lk.matched}</text>
+                                                <text foreground="text_muted">{lk.reason}</text>
+                                              </column>
+                                            </for>
+                                            <row gap="6" cross="center">
+                                              <button size="sm" variant="primary" on-press="exa_redact_and_run">Redact & Search</button>
+                                              <button size="sm" variant="destructive" on-press="exa_send_anyway">Send anyway</button>
+                                              <button size="sm" variant="ghost" on-press="exa_dismiss_leak_warning">Dismiss</button>
+                                            </row>
+                                          </column>
+                                        </if>
+                                        <if test="{exa_lookup_has_error}">
+                                          <text foreground="destructive">{exa_lookup_error_text}</text>
+                                        </if>
+                                        <text foreground="text_muted">{exa_lookup_status_text}</text>
+                                        <if test="{exa_results_empty}">
+                                          <text foreground="text_muted">No lookup results yet.</text>
+                                        </if>
+                                        <else>
+                                          <for each="exa_result_rows" key="index" as="res">
+                                            <column background="surface_subtle" border-color="border" radius="lg" padding="8" gap="4" backdrop-blur="sm">
+                                              <row gap="6" cross="center">
+                                                <text grow="1">{res.title}</text>
+                                                <if test="{res.has_freshness}">
+                                                  <text foreground="accent">{res.freshness}</text>
+                                                </if>
+                                              </row>
+                                              <text foreground="text_muted">{res.domain} · {res.url}</text>
+                                              <text foreground="text_muted">{res.excerpt}</text>
+                                              <row gap="6">
+                                                <button size="sm" variant="secondary" icon="plus" on-press="exa_attach_result:{res.index}">Attach to context</button>
+                                                <spacer grow="1" />
+                                              </row>
+                                            </column>
+                                          </for>
+                                        </else>
+                                      </column>
+                                    </column>
+                                  </scroll>
+                                </column>
+                                <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
+                                  <row padding="10" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+                                    <text foreground="accent">CONVERSATION & REVIEWED TOOLS</text>
+                                    <spacer grow="1" />
+                                    <if test="{ai_is_turn_running}">
+                                      <text foreground="warning">{ai_turn_status_text}</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">{ai_turn_status_text}</text>
+                                    </else>
+                                  </row>
+                                  <separator />
+                                  <scroll grow="1">
+                                    <column gap="8" padding="12">
+                                      <if test="{ai_transcript_empty}">
+                                        <column padding="16" gap="6" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm">
+                                          <text size="lg">Reviewed AI Server Assistant</text>
+                                          <text foreground="text_muted">Review server context on the left, confirm disclosure, and ask a question or request a diagnostic command. Every proposed command and Exa web lookup requires your explicit approval before execution.</text>
+                                        </column>
+                                      </if>
+                                      <else>
+                                        <for each="ai_transcript_rows" key="index" as="msg">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
+                                            <row gap="6" cross="center">
+                                              <if test="{msg.is_user}">
+                                                <text foreground="accent">{msg.role_label}</text>
+                                              </if>
+                                              <else>
+                                                <if test="{msg.is_assistant}">
+                                                  <text foreground="success">{msg.role_label}</text>
+                                                </if>
+                                                <else>
+                                                  <if test="{msg.is_proposal}">
+                                                    <text foreground="warning">{msg.role_label}</text>
+                                                  </if>
+                                                  <else>
+                                                    <if test="{msg.is_web_tool}">
+                                                      <text foreground="info">{msg.role_label}</text>
+                                                    </if>
+                                                    <else>
+                                                      <text foreground="text_muted">{msg.role_label}</text>
+                                                    </else>
+                                                  </else>
+                                                </else>
+                                              </else>
+                                              <if test="{msg.destructive}">
+                                                <text foreground="destructive">Destructive</text>
+                                              </if>
+                                            </row>
+                                            <text>{msg.text}</text>
+                                            <if test="{msg.has_command}">
+                                              <column background="surface" border-color="border" radius="md" padding="8">
+                                                <text foreground="text_muted">{msg.command}</text>
+                                              </column>
+                                            </if>
+                                          </column>
+                                        </for>
+                                      </else>
+                                      <if test="{ai_cmd_proposal_visible}">
+                                        <column background="surface_subtle" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                          <row gap="8" cross="center">
+                                            <text foreground="accent">REVIEWED COMMAND PROPOSAL</text>
+                                            <if test="{ai_cmd_proposal_hash_valid}">
+                                              <text foreground="success">SHA-256 Verified ({ai_cmd_proposal_hash_short})</text>
+                                            </if>
+                                            <else>
+                                              <text foreground="destructive">SHA-256 Mismatch</text>
+                                            </else>
+                                            <if test="{ai_cmd_proposal_is_sudo}">
+                                              <text foreground="warning">sudo</text>
+                                            </if>
+                                            <spacer grow="1" />
+                                            <if test="{ai_cmd_proposal_is_running}">
+                                              <text foreground="warning">Running...</text>
+                                            </if>
+                                          </row>
+                                          <if test="{ai_cmd_proposal_is_destructive}">
+                                            <column background="surface" border-color="border" radius="lg" padding="10" gap="6">
+                                              <text foreground="destructive">Destructive command — review carefully before approving</text>
+                                              <switch checked="{ai_cmd_destructive_acknowledged}" on-toggle="ai_toggle_destructive_ack">I understand this command may modify or delete data</switch>
+                                            </column>
+                                          </if>
+                                          <text foreground="text_muted">{ai_cmd_proposal_rationale}</text>
+                                          <input text="{ai_cmd_proposal_input_text}" label="Proposed server command" placeholder="Command to run on server" on-input="ai_cmd_proposal_edit" size="sm" />
+                                          <row gap="8" cross="center">
+                                            <button size="sm" variant="primary" icon="play" on-press="ai_cmd_proposal_approve">Approve & Run</button>
+                                            <button size="sm" variant="secondary" on-press="ai_cmd_proposal_reject">Reject</button>
+                                            <spacer grow="1" />
+                                          </row>
+                                        </column>
+                                      </if>
+                                      <if test="{ai_web_proposal_visible}">
+                                        <column background="surface_subtle" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                          <row gap="8" cross="center">
+                                            <text foreground="info">REVIEWED EXA TOOL PROPOSAL · {ai_web_proposal_kind_label}</text>
+                                            <spacer grow="1" />
+                                            <if test="{ai_web_proposal_is_running}">
+                                              <text foreground="warning">Fetching via Exa...</text>
+                                            </if>
+                                          </row>
+                                          <text>{ai_web_proposal_objective}</text>
+                                          <if test="{ai_web_proposal_leaks_detected}">
+                                            <row gap="8" cross="center" background="surface" border-color="border" radius="lg" padding="8">
+                                              <text grow="1" foreground="warning">Leak scan: {ai_web_proposal_leak_summary}</text>
+                                              <button size="sm" variant="secondary" on-press="ai_web_proposal_redact">Redact query</button>
+                                            </row>
+                                          </if>
+                                          <else>
+                                            <text foreground="success">Leak scan: {ai_web_proposal_leak_summary}</text>
+                                          </else>
+                                          <input text="{ai_web_proposal_input_text}" label="{ai_web_proposal_input_label}" placeholder="Review or edit before sending to Exa" on-input="ai_web_proposal_edit" size="sm" />
+                                          <row gap="8" cross="center">
+                                            <button size="sm" variant="primary" icon="search" on-press="ai_web_proposal_approve">Approve Exa Lookup</button>
+                                            <button size="sm" variant="secondary" on-press="ai_web_proposal_reject">Reject</button>
+                                            <spacer grow="1" />
+                                          </row>
+                                        </column>
+                                      </if>
+                                    </column>
+                                  </scroll>
+                                  <if test="{ai_has_error}">
+                                    <row padding="8" background="surface_subtle">
+                                      <text foreground="destructive">{ai_error_text}</text>
+                                    </row>
+                                  </if>
+                                  <separator />
+                                  <column padding="10" gap="8" background="surface_subtle" backdrop-blur="sm">
+                                    <textarea text="{ai_composer_text}" height="74" label="Ask AI assistant" placeholder="Ask about this server, inspect logs, or propose a diagnostic command..." on-input="ai_composer_edit" on-submit="ai_send_message" submit-on-enter="true" />
+                                    <row gap="8" cross="center">
+                                      <text grow="1" foreground="text_muted">Enter sends · Shift+Enter newline · Commands require approval</text>
+                                      <if test="{ai_is_turn_running}">
+                                        <button size="sm" variant="destructive" on-press="ai_cancel_turn">Cancel</button>
+                                      </if>
+                                      <button size="sm" variant="ghost" on-press="ai_clear_chat">Clear</button>
+                                      <button size="sm" variant="primary" icon="send" on-press="ai_send_message">Send</button>
+                                    </row>
+                                  </column>
+                                </column>
+                              </row>
                             </column>
-                          </scroll>
+                          </if>
+                          <else>
+                            <scroll grow="1">
+                              <column gap="12" padding="20">
+                                <text foreground="accent">{p.route_title}</text>
+                                <text size="heading">{p.route_title}</text>
+                                <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, deploy, keys, backups, and AI assistant are live.</text>
+                              </column>
+                            </scroll>
+                          </else>
                         </else>
                       </else>
                     </else>
@@ -2326,17 +2592,117 @@
                       </column>
                     </if>
                     <else>
-                      <column background="surface" radius="lg" padding="24" gap="10">
-                        <text size="lg">Choose a server to work with</text>
-                        <text foreground="text_muted">Review its context, configure your provider, and start a conversation.</text>
-                        <for each="servers" key="id" as="s">
-                          <list-item label="{s.name}" on-press="open_server:{s.id}" height="44">
-                            <row grow="1" gap="8" cross="center">
-                              <text grow="1">{s.name}</text>
-                              <text foreground="text_muted">{s.user}@{s.host}</text>
+                      <column gap="12">
+                        <row padding="14" gap="10" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                          <column grow="1" gap="2">
+                            <text foreground="accent">AI ASSISTANT & EXA RETRIEVAL</text>
+                            <text size="lg">{ai_selected_provider_label}</text>
+                            <text foreground="text_muted">{exa_status_badge} · {ai_web_budget_text}</text>
+                          </column>
+                          <button size="sm" variant="primary" icon="settings" on-press="open_ai_settings">Configure AI & Exa</button>
+                        </row>
+                        <row gap="12">
+                          <column width="340" gap="12">
+                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                              <text foreground="accent">OPEN SERVER AI ASSISTANT</text>
+                              <text foreground="text_muted">Pick a server to open its per-server AI pane with live telemetry, reviewed context, and approved command execution.</text>
+                              <for each="servers" key="id" as="s">
+                                <list-item label="{s.name}" on-press="open_server_ai:{s.id}" height="44">
+                                  <row grow="1" gap="8" cross="center">
+                                    <text grow="1">{s.name}</text>
+                                    <text foreground="text_muted">{s.user}@{s.host}</text>
+                                  </row>
+                                </list-item>
+                              </for>
+                            </column>
+                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                              <row gap="6" cross="center">
+                                <text grow="1" foreground="accent">REVIEWED CONTEXT BUNDLE</text>
+                                <if test="{ai_attached_excerpts_empty}">
+                                  <text foreground="text_muted">0/5</text>
+                                </if>
+                                <else>
+                                  <button size="sm" variant="ghost" on-press="ai_clear_excerpts">Clear all</button>
+                                </else>
+                              </row>
+                              <text foreground="text_muted">{ai_web_budget_text}</text>
+                              <switch checked="{ai_disclosure_accepted}" on-toggle="ai_toggle_disclosure">Context reviewed before sending</switch>
+                              <if test="{ai_attached_excerpts_empty}">
+                                <text foreground="text_muted">No web excerpts attached yet.</text>
+                              </if>
+                              <else>
+                                <for each="ai_attached_excerpt_rows" key="index" as="ex">
+                                  <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                    <column grow="1" gap="0">
+                                      <text>{ex.title}</text>
+                                      <text foreground="text_muted">{ex.source_kind} · {ex.size_text}</text>
+                                    </column>
+                                    <button size="icon" variant="ghost" icon="x" label="Remove attached excerpt" on-press="ai_remove_excerpt:{ex.index}" />
+                                  </row>
+                                </for>
+                              </else>
+                            </column>
+                          </column>
+                          <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                            <row gap="8" cross="center">
+                              <column grow="1" gap="2">
+                                <text foreground="accent">EXA PHASE 1 — DOCS & ADVISORY LOOKUP</text>
+                                <text foreground="text_muted">{exa_region_label} · Queries are scanned locally for private IPs, hostnames, and secrets before leaving this device.</text>
+                              </column>
+                              <row gap="4" cross="center">
+                                <button size="sm" variant="ghost" selected="{exa_is_search_mode}" on-press="exa_lookup_mode_search">Web Search</button>
+                                <button size="sm" variant="ghost" selected="{exa_is_fetch_mode}" on-press="exa_lookup_mode_fetch">Fetch URL</button>
+                              </row>
                             </row>
-                          </list-item>
-                        </for>
+                            <row gap="8" cross="center">
+                              <input text="{exa_query_text}" label="Exa query or URL" placeholder="{exa_query_placeholder}" on-input="exa_query_edit" size="sm" grow="1" />
+                              <button size="sm" variant="primary" icon="search" on-press="exa_run_lookup">{exa_lookup_button_label}</button>
+                              <if test="{exa_is_lookup_running}">
+                                <button size="sm" variant="secondary" on-press="exa_cancel_lookup">Cancel</button>
+                              </if>
+                            </row>
+                            <if test="{exa_is_search_mode}">
+                              <input text="{exa_domains_text}" label="Optional domain filter" placeholder="Optional domain filter (e.g. nginx.org, docs.docker.com)" on-input="exa_domains_edit" size="sm" />
+                            </if>
+                            <if test="{exa_leak_warning_visible}">
+                              <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="md">
+                                <text foreground="warning">LEAK SCANNER GUARD</text>
+                                <text foreground="destructive">Sensitive data detected before sending to Exa:</text>
+                                <for each="exa_leak_rows" key="index" as="lk">
+                                  <row gap="6" cross="center">
+                                    <text foreground="warning">• {lk.kind_label}: {lk.matched}</text>
+                                    <text foreground="text_muted">— {lk.reason}</text>
+                                  </row>
+                                </for>
+                                <row gap="8" cross="center">
+                                  <button size="sm" variant="primary" on-press="exa_redact_and_run">Redact & Search</button>
+                                  <button size="sm" variant="destructive" on-press="exa_send_anyway">Send anyway</button>
+                                  <button size="sm" variant="ghost" on-press="exa_dismiss_leak_warning">Dismiss</button>
+                                </row>
+                              </column>
+                            </if>
+                            <if test="{exa_lookup_has_error}">
+                              <text foreground="destructive">{exa_lookup_error_text}</text>
+                            </if>
+                            <text foreground="text_muted">{exa_lookup_status_text}</text>
+                            <if test="{exa_results_empty}">
+                              <text foreground="text_muted">Run a docs search or fetch a public https:// page, then attach selected excerpts into your reviewed AI context.</text>
+                            </if>
+                            <else>
+                              <for each="exa_result_rows" key="index" as="res">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
+                                  <row gap="8" cross="center">
+                                    <text grow="1">{res.title}</text>
+                                    <text foreground="text_muted">{res.domain}</text>
+                                    <button size="sm" variant="secondary" icon="plus" on-press="exa_attach_result:{res.index}">Attach to context</button>
+                                  </row>
+                                  <text foreground="text_muted">{res.url}</text>
+                                  <text foreground="text_muted">{res.excerpt}</text>
+                                </column>
+                              </for>
+                            </else>
+                          </column>
+                        </row>
                       </column>
                     </else>
                   </else>
@@ -2374,6 +2740,7 @@
             <list-item height="30" padding="6" on-press="show_deploy">Deploy</list-item>
             <list-item height="30" padding="6" on-press="show_keys">Keys</list-item>
             <list-item height="30" padding="6" on-press="show_backups_view">Backups</list-item>
+            <list-item height="30" padding="6" on-press="show_ai">AI</list-item>
             <list-item height="30" padding="6" on-press="show_history">History</list-item>
           </if>
           <if test="{fleet_empty}">
@@ -2403,6 +2770,7 @@
               <list-item selected="{settings_is_updates}" height="32" padding="6" icon="download" on-press="settings_updates">Updates</list-item>
               <list-item selected="{settings_is_data}" height="32" padding="6" icon="archive" on-press="settings_data">Data</list-item>
               <list-item selected="{settings_is_credentials}" height="32" padding="6" icon="settings" on-press="settings_credentials">Credentials</list-item>
+              <list-item selected="{settings_is_ai_exa}" height="32" padding="6" icon="send" on-press="settings_ai_exa">AI & Exa</list-item>
             </column>
             <column width="1" background="border" />
             <column grow="1" gap="10" padding="4">
@@ -2495,17 +2863,148 @@
                       </column>
                     </if>
                     <else>
-                      <text size="lg">Credentials</text>
-                      <if test="{has_active_tab}">
-                        <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
-                        <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
-                        <row gap="8">
-                          <button variant="primary" on-press="save_password">Save credential</button>
-                          <button variant="secondary" on-press="forget_password">Forget credential</button>
-                        </row>
+                      <if test="{settings_is_ai_exa}">
+                        <scroll height="460">
+                          <column gap="12" padding="4">
+                            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                              <row gap="8" cross="center">
+                                <column grow="1" gap="0">
+                                  <text foreground="accent">AI PROVIDERS (ai.json)</text>
+                                  <text foreground="text_muted">{ai_providers_count} configured · Active: {ai_selected_provider_label}</text>
+                                </column>
+                                <button size="sm" variant="secondary" icon="plus" on-press="ai_provider_new">New provider</button>
+                              </row>
+                              <if test="{ai_providers_empty}">
+                                <text foreground="text_muted">No AI providers saved yet. Add an OpenAI-compatible provider below.</text>
+                              </if>
+                              <else>
+                                <for each="ai_provider_rows" key="index" as="pr">
+                                  <row gap="6" cross="center" background="surface" border-color="border" radius="lg" padding="6" backdrop-blur="sm">
+                                    <list-item grow="1" selected="{pr.selected}" label="{pr.name}" height="44" on-press="ai_provider_select:{pr.index}">
+                                      <column grow="1" gap="0">
+                                        <row gap="6" cross="center">
+                                          <text>{pr.name}</text>
+                                          <text foreground="accent">{pr.model}</text>
+                                          <text foreground="text_muted">{pr.adapter_label}</text>
+                                          <text foreground="text_muted">{pr.tool_mode_label}</text>
+                                        </row>
+                                        <row gap="8" cross="center">
+                                          <if test="{pr.has_key}">
+                                            <text foreground="success">{pr.cred_label}</text>
+                                          </if>
+                                          <else>
+                                            <text foreground="warning">{pr.cred_label}</text>
+                                          </else>
+                                          <if test="{pr.test_passed}">
+                                            <text foreground="success">{pr.test_status_label}</text>
+                                          </if>
+                                          <else>
+                                            <if test="{pr.test_failed}">
+                                              <text foreground="destructive">{pr.test_status_label}</text>
+                                            </if>
+                                            <else>
+                                              <text foreground="text_muted">{pr.test_status_label}</text>
+                                            </else>
+                                          </else>
+                                        </row>
+                                      </column>
+                                    </list-item>
+                                    <button size="sm" variant="ghost" on-press="ai_provider_edit_row:{pr.index}">Edit</button>
+                                  </row>
+                                </for>
+                              </else>
+                              <input text="{ai_provider_name_text}" label="Provider display name" placeholder="OpenAI Production" on-input="ai_provider_name_edit" size="sm" />
+                              <row gap="6" cross="center">
+                                <text foreground="text_muted">Protocol</text>
+                                <button size="sm" selected="{ai_provider_is_responses}" on-press="ai_provider_adapter_responses">OpenAI Responses</button>
+                                <button size="sm" selected="{ai_provider_is_chat}" on-press="ai_provider_adapter_chat">Chat Completions</button>
+                              </row>
+                              <row gap="6" cross="center">
+                                <text foreground="text_muted">Tool mode</text>
+                                <button size="sm" selected="{ai_provider_is_tool_native}" on-press="ai_provider_tool_native">Native function</button>
+                                <button size="sm" selected="{ai_provider_is_tool_structured}" on-press="ai_provider_tool_structured">Structured result</button>
+                              </row>
+                              <input text="{ai_provider_base_url_text}" label="Base URL" placeholder="https://api.openai.com/v1" on-input="ai_provider_base_url_edit" size="sm" />
+                              <input text="{ai_provider_model_text}" label="Model" placeholder="gpt-5" on-input="ai_provider_model_edit" size="sm" />
+                              <row gap="6" cross="center">
+                                <input text="{ai_provider_apikey_text}" label="Provider API key" placeholder="sk-... (stored in OS keychain, never ai.json)" on-input="ai_provider_apikey_edit" size="sm" grow="1" />
+                                <button size="sm" variant="secondary" on-press="ai_provider_save_key">Save key</button>
+                                <button size="sm" variant="ghost" on-press="ai_provider_forget_key">Forget key</button>
+                              </row>
+                              <if test="{ai_provider_has_error}">
+                                <text foreground="destructive">{ai_provider_error_text}</text>
+                              </if>
+                              <text foreground="text_muted">{ai_provider_status_text}</text>
+                              <row gap="8" cross="center">
+                                <button size="sm" variant="primary" on-press="ai_provider_save">Save provider</button>
+                                <if test="{ai_has_selected_provider}">
+                                  <button size="sm" variant="secondary" on-press="ai_provider_test">Test provider</button>
+                                </if>
+                                <if test="{ai_provider_editing}">
+                                  <button size="sm" variant="destructive" on-press="ai_provider_delete">Delete provider</button>
+                                </if>
+                                <spacer grow="1" />
+                                <if test="{ai_provider_is_testing}">
+                                  <text foreground="warning">Testing...</text>
+                                </if>
+                              </row>
+                              <text foreground="text_muted">{ai_provider_test_status_text}</text>
+                            </column>
+                            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                              <row gap="8" cross="center">
+                                <text grow="1" foreground="accent">EXA WEB & DOCS RETRIEVAL (BYOK, OPT-IN)</text>
+                                <text foreground="text_muted">{exa_status_badge}</text>
+                              </row>
+                              <switch checked="{exa_enabled}" on-toggle="exa_toggle_enabled">Enable Exa web & docs lookup</switch>
+                              <text foreground="text_muted">Exa offers free $10/month Starter credits — create a key at dashboard.exa.ai/api-keys.</text>
+                              <text foreground="text_muted">DATA RESIDENCY REGION</text>
+                              <row gap="6" cross="center">
+                                <button size="sm" selected="{exa_is_us}" on-press="exa_region_us">Global — api.exa.ai</button>
+                                <button size="sm" selected="{exa_is_eu}" on-press="exa_region_eu">EU Residency — api.eu.exa.ai</button>
+                              </row>
+                              <text foreground="text_muted">Keys are region-locked. EU Residency enforces Zero Data Retention and verifies x-exa-processing-region: eu fail-closed.</text>
+                              <text foreground="text_muted">DEFAULT SEARCH MODE</text>
+                              <row gap="6" cross="center">
+                                <button size="sm" selected="{exa_is_auto}" on-press="exa_mode_auto">Auto — $7/1k</button>
+                                <button size="sm" selected="{exa_is_lite}" on-press="exa_mode_lite">Lite — $4/1k</button>
+                              </row>
+                              <row gap="6" cross="center">
+                                <input text="{exa_default_domains_text}" label="Default Exa domains" placeholder="Optional default domains (e.g. nginx.org, ubuntu.com)" on-input="exa_default_domains_edit" size="sm" grow="1" />
+                                <button size="sm" variant="secondary" on-press="exa_save_config">Save Exa config</button>
+                              </row>
+                              <row gap="6" cross="center">
+                                <input text="{exa_apikey_text}" label="Exa API key" placeholder="Exa API key (stored in OS keychain as exa:api_key)" on-input="exa_apikey_edit" size="sm" grow="1" />
+                                <button size="sm" variant="primary" on-press="exa_save_key">Save Exa key</button>
+                                <button size="sm" variant="ghost" on-press="exa_forget_key">Forget key</button>
+                              </row>
+                              <text foreground="text_muted">{exa_key_status_text}</text>
+                              <text foreground="text_muted">{exa_config_status_text}</text>
+                              <row gap="8" cross="center">
+                                <button size="sm" variant="secondary" on-press="exa_test_connection">Test Exa</button>
+                                <if test="{exa_is_testing}">
+                                  <text foreground="warning">Testing Exa...</text>
+                                </if>
+                                <else>
+                                  <text foreground="text_muted">{exa_test_status_text}</text>
+                                </else>
+                              </row>
+                            </column>
+                          </column>
+                        </scroll>
                       </if>
                       <else>
-                        <text foreground="text_muted">Open a server profile to manage its credential.</text>
+                        <text size="lg">Credentials</text>
+                        <if test="{has_active_tab}">
+                          <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
+                          <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
+                          <row gap="8">
+                            <button variant="primary" on-press="save_password">Save credential</button>
+                            <button variant="secondary" on-press="forget_password">Forget credential</button>
+                          </row>
+                        </if>
+                        <else>
+                          <text foreground="text_muted">Open a server profile to manage its credential.</text>
+                        </else>
                       </else>
                     </else>
                   </else>

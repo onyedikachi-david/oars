@@ -248,7 +248,8 @@ pub const Workspace = struct {
 
     pub fn pollProviderTest(self: *Workspace, operation_id: []const u8, cursor: u64, rewind: bool) !struct { poll: ai.events.Poll, state: ai.provider_test.State } {
         const tests = &(self.subsystem.provider_tests orelse return error.NotStarted);
-        return tests.poll(operation_id, cursor, rewind);
+        const r = try tests.poll(operation_id, cursor, rewind);
+        return .{ .poll = r.poll, .state = r.state };
     }
 
     pub fn cancelProviderTest(self: *Workspace, operation_id: []const u8) !ai.provider_test.State {
@@ -291,6 +292,10 @@ pub const Workspace = struct {
         return self.subsystem.credential_facade.statusNamed(ai.credentials.exa_account);
     }
 
+    pub fn copyExaSecret(self: *Workspace) !ai.credentials.SecretBuffer {
+        return self.subsystem.credential_facade.copySecretNamed(ai.credentials.exa_account);
+    }
+
     pub fn scanExaQuery(self: *Workspace, query: []const u8, active_hostname: ?[]const u8, active_host: ?[]const u8) !ai.exa.LeakReport {
         return ai.exa.scanQueryForLeaks(self.allocator, query, active_hostname, active_host);
     }
@@ -300,16 +305,19 @@ pub const Workspace = struct {
     }
 
     pub fn testExaConnection(self: *Workspace, cancellation: *ai.transport.Cancellation) !ai.exa.TestResult {
+        var secret = try self.copyExaSecret();
+        defer secret.clear();
+        return self.testExaConnectionWithSecret(&secret, cancellation);
+    }
+
+    pub fn testExaConnectionWithSecret(self: *Workspace, secret: *const ai.credentials.SecretBuffer, cancellation: *ai.transport.Cancellation) !ai.exa.TestResult {
         var cfg = try self.subsystem.exa_config.load(self.io);
         defer cfg.deinit(self.allocator);
         if (!cfg.isCredentialBound()) return error.ExaCredentialNotBound;
         if (!self.subsystem.exa_limiter.tryAcquire()) return error.ExaBusy;
         defer self.subsystem.exa_limiter.release();
 
-        var secret = try self.subsystem.credential_facade.copySecretNamed(ai.credentials.exa_account);
-        defer secret.clear();
-
-        const res = ai.exa.testConnection(self.allocator, self.io, cfg.region, &secret, cancellation, self.exa_http) catch |err| {
+        const res = ai.exa.testConnection(self.allocator, self.io, cfg.region, secret, cancellation, self.exa_http) catch |err| {
             var failed_cfg = self.subsystem.exa_config.recordTestResult(self.io, .failed, nowMs(self.io)) catch null;
             if (failed_cfg) |*c| c.deinit(self.allocator);
             return err;
@@ -320,6 +328,12 @@ pub const Workspace = struct {
     }
 
     pub fn searchWeb(self: *Workspace, req: ai.exa.SearchRequest, cancellation: *ai.transport.Cancellation) !ai.exa.SearchResponse {
+        var secret = try self.copyExaSecret();
+        defer secret.clear();
+        return self.searchWebWithSecret(&secret, req, cancellation);
+    }
+
+    pub fn searchWebWithSecret(self: *Workspace, secret: *const ai.credentials.SecretBuffer, req: ai.exa.SearchRequest, cancellation: *ai.transport.Cancellation) !ai.exa.SearchResponse {
         var cfg = try self.subsystem.exa_config.load(self.io);
         defer cfg.deinit(self.allocator);
         if (!cfg.enabled) return error.ExaDisabled;
@@ -337,15 +351,12 @@ pub const Workspace = struct {
         if (!self.subsystem.exa_limiter.tryAcquire()) return error.ExaBusy;
         defer self.subsystem.exa_limiter.release();
 
-        var secret = try self.subsystem.credential_facade.copySecretNamed(ai.credentials.exa_account);
-        defer secret.clear();
-
         var effective = req;
         if (effective.include_domains.len == 0 and cfg.default_domains.len > 0) {
             effective.include_domains = cfg.default_domains;
         }
 
-        const resp = try ai.exa.search(self.allocator, self.io, cfg.region, &secret, effective, cancellation, self.exa_http);
+        const resp = try ai.exa.search(self.allocator, self.io, cfg.region, secret, effective, cancellation, self.exa_http);
         if (cache_key) |k| {
             self.subsystem.exa_cache.put(k, &resp, now) catch {};
         }
@@ -353,6 +364,12 @@ pub const Workspace = struct {
     }
 
     pub fn fetchWebUrls(self: *Workspace, req: ai.exa.ContentsRequest, cancellation: *ai.transport.Cancellation) !ai.exa.ContentsResponse {
+        var secret = try self.copyExaSecret();
+        defer secret.clear();
+        return self.fetchWebUrlsWithSecret(&secret, req, cancellation);
+    }
+
+    pub fn fetchWebUrlsWithSecret(self: *Workspace, secret: *const ai.credentials.SecretBuffer, req: ai.exa.ContentsRequest, cancellation: *ai.transport.Cancellation) !ai.exa.ContentsResponse {
         var cfg = try self.subsystem.exa_config.load(self.io);
         defer cfg.deinit(self.allocator);
         if (!cfg.enabled) return error.ExaDisabled;
@@ -360,9 +377,7 @@ pub const Workspace = struct {
         if (!self.subsystem.exa_limiter.tryAcquire()) return error.ExaBusy;
         defer self.subsystem.exa_limiter.release();
 
-        var secret = try self.subsystem.credential_facade.copySecretNamed(ai.credentials.exa_account);
-        defer secret.clear();
-        return ai.exa.fetchContents(self.allocator, self.io, cfg.region, &secret, req, cancellation, self.exa_http);
+        return ai.exa.fetchContents(self.allocator, self.io, cfg.region, secret, req, cancellation, self.exa_http);
     }
 
     // --- Reviewed context & web excerpt attachment -------------------------
@@ -488,7 +503,8 @@ pub const Workspace = struct {
 
     pub fn pollTurn(self: *Workspace, turn_id: []const u8, cursor: u64, rewind: bool) !struct { poll: ai.events.Poll, state: ai.types.TurnState } {
         const turns = &(self.subsystem.turns orelse return error.NotStarted);
-        return turns.poll(turn_id, cursor, rewind);
+        const r = try turns.poll(turn_id, cursor, rewind);
+        return .{ .poll = r.poll, .state = r.state };
     }
 
     pub fn cancelTurn(self: *Workspace, turn_id: []const u8) !ai.types.TurnState {
@@ -715,6 +731,18 @@ pub const Workspace = struct {
         edited_query: ?[]const u8,
         cancellation: *ai.transport.Cancellation,
     ) !*WebToolProposal {
+        var secret = try self.copyExaSecret();
+        defer secret.clear();
+        return self.approveAndExecuteWebToolWithSecret(&secret, proposal_id, edited_query, cancellation);
+    }
+
+    pub fn approveAndExecuteWebToolWithSecret(
+        self: *Workspace,
+        secret: *const ai.credentials.SecretBuffer,
+        proposal_id: []const u8,
+        edited_query: ?[]const u8,
+        cancellation: *ai.transport.Cancellation,
+    ) !*WebToolProposal {
         const prop = self.findWebToolProposal(proposal_id) orelse return error.ProposalNotFound;
         if (prop.state != .awaiting_approval) return error.InvalidProposalState;
         if (self.exa_calls_in_current_turn >= ai.types.max_exa_calls_per_turn) return error.ExaTurnBudgetExceeded;
@@ -753,7 +781,7 @@ pub const Workspace = struct {
                 defer self.allocator.free(domain_slices);
                 for (prop.include_domains, 0..) |d, i| domain_slices[i] = d;
 
-                var resp = self.searchWeb(.{
+                var resp = self.searchWebWithSecret(secret, .{
                     .query = prop.query orelse "",
                     .objective = prop.objective,
                     .search_type = cfg.default_type,
@@ -792,7 +820,7 @@ pub const Workspace = struct {
                 defer self.allocator.free(url_slices);
                 for (prop.urls, 0..) |u, i| url_slices[i] = u;
 
-                var resp = self.fetchWebUrls(.{
+                var resp = self.fetchWebUrlsWithSecret(secret, .{
                     .urls = url_slices,
                     .view = .highlights,
                     .query = prop.objective,

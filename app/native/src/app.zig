@@ -18,6 +18,7 @@ pub const sftp_ops = @import("sftp_ops.zig");
 pub const logs_ops = @import("logs_ops.zig");
 pub const ops_automation = @import("ops_automation.zig");
 pub const ops_security = @import("ops_security.zig");
+pub const ai_ops = @import("ai_ops.zig");
 const backupmod = core.backup;
 const accessmod = core.access;
 const vaultmod = core.vault;
@@ -56,6 +57,10 @@ var security_data_dir_buf: [1024]u8 = undefined;
 var security_data_dir: []const u8 = "";
 var backup_jobs_path_buf: [2048]u8 = undefined;
 var backup_jobs_path: []const u8 = "";
+var ai_workspace: ?*ai_ops.Workspace = null;
+var ai_io_ready = false;
+var ai_op_counter: u64 = 1;
+var exa_worker: ?*ExaWorker = null;
 
 pub const OpsCmdTag = enum {
     script_run,
@@ -122,7 +127,7 @@ pub const shell_scene: native_sdk.ShellConfig = .{ .windows = &shell_windows };
 pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, backups, ai, vnc, history, agent, settings };
 
 pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
-pub const SettingsSection = enum { appearance, terminal, updates, data, credentials };
+pub const SettingsSection = enum { appearance, terminal, updates, data, credentials, ai_exa };
 
 pub const max_tabs: usize = 16;
 pub const max_terminal_keys: usize = max_tabs;
@@ -460,6 +465,7 @@ pub const PaneView = struct {
     is_deploy: bool = false,
     is_keys: bool = false,
     is_backups: bool = false,
+    is_ai: bool = false,
     is_history: bool = false,
     views_menu_shown: bool = false,
     pane_menu_shown: bool = false,
@@ -770,6 +776,148 @@ pub const ServerListRow = struct {
     is_failed: bool = false,
 };
 
+pub const AiProviderViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    name: []u8 = &.{},
+    model: []u8 = &.{},
+    adapter_label: []u8 = &.{},
+    tool_mode_label: []u8 = &.{},
+    test_status_label: []u8 = &.{},
+    cred_label: []u8 = &.{},
+    selected: bool = false,
+    test_passed: bool = false,
+    test_failed: bool = false,
+    has_key: bool = false,
+};
+
+pub const AiAttachedExcerptRow = struct {
+    index: usize = 0,
+    title: []u8 = &.{},
+    url: []u8 = &.{},
+    source_kind: []u8 = &.{},
+    size_text: []u8 = &.{},
+};
+
+pub const ExaLeakViewRow = struct {
+    index: usize = 0,
+    kind_label: []u8 = &.{},
+    matched: []u8 = &.{},
+    reason: []u8 = &.{},
+};
+
+pub const ExaResultViewRow = struct {
+    index: usize = 0,
+    title: []u8 = &.{},
+    url: []u8 = &.{},
+    domain: []u8 = &.{},
+    excerpt: []u8 = &.{},
+    freshness: []u8 = &.{},
+    has_freshness: bool = false,
+};
+
+pub const AiTranscriptViewRow = struct {
+    index: usize = 0,
+    role_label: []u8 = &.{},
+    text: []u8 = &.{},
+    command: []u8 = &.{},
+    has_command: bool = false,
+    is_user: bool = false,
+    is_assistant: bool = false,
+    is_proposal: bool = false,
+    is_web_tool: bool = false,
+    is_system: bool = false,
+    destructive: bool = false,
+};
+
+const AiCredOpKind = enum {
+    none,
+    provider_set,
+    provider_get,
+    provider_delete,
+    exa_set,
+    exa_get,
+    exa_delete,
+};
+
+const AiPendingCred = struct {
+    key: u64 = 0,
+    kind: AiCredOpKind = .none,
+    provider_id_buf: [96]u8 = [_]u8{0} ** 96,
+    provider_id_len: usize = 0,
+};
+
+const ExaStoredResult = struct {
+    url: []u8,
+    title: []u8,
+    published_date: ?[]u8 = null,
+    source_kind: ai_ops.ai.exa.WebExcerptKind = .search_highlight,
+    source_freshness: ?[]u8 = null,
+    excerpt: []u8,
+
+    fn deinit(self: *ExaStoredResult, allocator: std.mem.Allocator) void {
+        allocator.free(self.url);
+        allocator.free(self.title);
+        if (self.published_date) |v| allocator.free(v);
+        if (self.source_freshness) |v| allocator.free(v);
+        allocator.free(self.excerpt);
+    }
+};
+
+const ExaJobKind = enum { test_connection, search, fetch_urls, web_tool_proposal };
+
+const ExaWorker = struct {
+    allocator: std.mem.Allocator,
+    ws: *ai_ops.Workspace,
+    kind: ExaJobKind,
+    secret: ai_ops.ai.credentials.SecretBuffer = .{},
+    query: []u8 = &.{},
+    domains: [][]u8 = &.{},
+    urls: [][]u8 = &.{},
+    proposal_id: []u8 = &.{},
+    edited_query: ?[]u8 = null,
+    cancellation: ai_ops.ai.transport.Cancellation = .{},
+    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    ok: bool = false,
+    error_buf: [256]u8 = [_]u8{0} ** 256,
+    error_len: usize = 0,
+    test_result: ?ai_ops.ai.exa.TestResult = null,
+    search_response: ?ai_ops.ai.exa.SearchResponse = null,
+    contents_response: ?ai_ops.ai.exa.ContentsResponse = null,
+    thread: ?std.Thread = null,
+
+    fn setError(self: *ExaWorker, msg: []const u8) void {
+        const n = @min(msg.len, self.error_buf.len);
+        if (n > 0) @memcpy(self.error_buf[0..n], msg[0..n]);
+        self.error_len = n;
+    }
+
+    fn errorText(self: *const ExaWorker) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+
+    fn deinitAndDestroy(self: *ExaWorker) void {
+        self.cancellation.cancel();
+        if (self.thread) |t| {
+            t.join();
+            self.thread = null;
+        }
+        self.secret.clear();
+        const alloc = self.allocator;
+        if (self.query.len > 0) alloc.free(self.query);
+        for (self.domains) |d| alloc.free(d);
+        if (self.domains.len > 0) alloc.free(self.domains);
+        for (self.urls) |u| alloc.free(u);
+        if (self.urls.len > 0) alloc.free(self.urls);
+        if (self.proposal_id.len > 0) alloc.free(self.proposal_id);
+        if (self.edited_query) |q| alloc.free(q);
+        if (self.test_result) |*r| r.deinit(alloc);
+        if (self.search_response) |*r| r.deinit(alloc);
+        if (self.contents_response) |*r| r.deinit(alloc);
+        alloc.destroy(self);
+    }
+};
+
 pub const FilesDialogKind = enum { none, mkdir, rename, delete, goto_path };
 
 pub const Msg = union(enum) {
@@ -1004,6 +1152,62 @@ pub const Msg = union(enum) {
     settings_updates,
     settings_data,
     settings_credentials,
+    settings_ai_exa,
+    open_ai_settings,
+    open_server_ai: []const u8,
+    ai_provider_new,
+    ai_provider_select: usize,
+    ai_provider_edit_row: usize,
+    ai_provider_name_edit: canvas.TextInputEvent,
+    ai_provider_base_url_edit: canvas.TextInputEvent,
+    ai_provider_model_edit: canvas.TextInputEvent,
+    ai_provider_apikey_edit: canvas.TextInputEvent,
+    ai_provider_adapter_responses,
+    ai_provider_adapter_chat,
+    ai_provider_tool_native,
+    ai_provider_tool_structured,
+    ai_provider_save,
+    ai_provider_delete,
+    ai_provider_save_key,
+    ai_provider_forget_key,
+    ai_provider_test,
+    exa_toggle_enabled,
+    exa_region_us,
+    exa_region_eu,
+    exa_mode_auto,
+    exa_mode_lite,
+    exa_default_domains_edit: canvas.TextInputEvent,
+    exa_save_config,
+    exa_apikey_edit: canvas.TextInputEvent,
+    exa_save_key,
+    exa_forget_key,
+    exa_test_connection,
+    ai_toggle_disclosure,
+    ai_toggle_include_logs,
+    ai_remove_excerpt: usize,
+    ai_clear_excerpts,
+    exa_lookup_mode_search,
+    exa_lookup_mode_fetch,
+    exa_query_edit: canvas.TextInputEvent,
+    exa_domains_edit: canvas.TextInputEvent,
+    exa_run_lookup,
+    exa_cancel_lookup,
+    exa_redact_and_run,
+    exa_send_anyway,
+    exa_dismiss_leak_warning,
+    exa_attach_result: usize,
+    ai_composer_edit: canvas.TextInputEvent,
+    ai_send_message,
+    ai_cancel_turn,
+    ai_clear_chat,
+    ai_cmd_proposal_edit: canvas.TextInputEvent,
+    ai_toggle_destructive_ack,
+    ai_cmd_proposal_approve,
+    ai_cmd_proposal_reject,
+    ai_web_proposal_edit: canvas.TextInputEvent,
+    ai_web_proposal_redact,
+    ai_web_proposal_approve,
+    ai_web_proposal_reject,
     theme_light,
     theme_dark,
     toggle_theme,
@@ -1055,7 +1259,6 @@ pub const Msg = union(enum) {
         "shell_notice",
         "toggle_pane_menu",
         "toggle_views_menu",
-        "show_ai",
         "show_vnc",
         "show_agent",
     };
@@ -1372,9 +1575,213 @@ pub const Model = struct {
     servers_group_filter_buf: [96]u8 = [_]u8{0} ** 96,
     servers_group_filter_len: usize = 0,
     servers_list_rows_data: []ServerListRow = &.{},
+    ai_cred_pending: [8]AiPendingCred = [_]AiPendingCred{.{}} ** 8,
+    ai_providers_list: []ai_ops.ai.provider.Public = &.{},
+    ai_provider_rows_data: []AiProviderViewRow = &.{},
+    ai_selected_provider_id_buf: [96]u8 = [_]u8{0} ** 96,
+    ai_selected_provider_id_len: usize = 0,
+    ai_selected_provider_label_buf: [160]u8 = [_]u8{0} ** 160,
+    ai_selected_provider_label_len: usize = 0,
+    ai_provider_editing_id_buf: [96]u8 = [_]u8{0} ** 96,
+    ai_provider_editing_id_len: usize = 0,
+    ai_provider_editing_rev: u64 = 0,
+    ai_provider_adapter_is_chat: bool = false,
+    ai_provider_tool_is_native: bool = true,
+    ai_provider_name_buf: canvas.TextBuffer(96) = .{},
+    ai_provider_base_url_buf: canvas.TextBuffer(512) = .{},
+    ai_provider_model_buf: canvas.TextBuffer(256) = .{},
+    ai_provider_apikey_buf: canvas.TextBuffer(512) = .{},
+    ai_provider_status_buf: [256]u8 = [_]u8{0} ** 256,
+    ai_provider_status_len: usize = 0,
+    ai_provider_error_buf: [256]u8 = [_]u8{0} ** 256,
+    ai_provider_error_len: usize = 0,
+    ai_provider_test_op_buf: [64]u8 = [_]u8{0} ** 64,
+    ai_provider_test_op_len: usize = 0,
+    ai_provider_test_cursor: u64 = 0,
+    ai_provider_test_running: bool = false,
+    ai_provider_test_status_buf: [256]u8 = [_]u8{0} ** 256,
+    ai_provider_test_status_len: usize = 0,
+    exa_enabled_flag: bool = false,
+    exa_region_is_eu: bool = false,
+    exa_mode_is_lite: bool = false,
+    exa_key_bound: bool = false,
+    exa_default_domains_buf: canvas.TextBuffer(256) = .{},
+    exa_apikey_buf: canvas.TextBuffer(512) = .{},
+    exa_config_status_buf: [256]u8 = [_]u8{0} ** 256,
+    exa_config_status_len: usize = 0,
+    exa_test_status_buf: [256]u8 = [_]u8{0} ** 256,
+    exa_test_status_len: usize = 0,
+    exa_test_running: bool = false,
+    ai_disclosure_accepted_flag: bool = false,
+    ai_include_logs_flag: bool = true,
+    ai_context_server_buf: [192]u8 = [_]u8{0} ** 192,
+    ai_context_server_len: usize = 0,
+    ai_context_monitor_buf: [192]u8 = [_]u8{0} ** 192,
+    ai_context_monitor_len: usize = 0,
+    ai_context_logs_buf: [192]u8 = [_]u8{0} ** 192,
+    ai_context_logs_len: usize = 0,
+    ai_web_budget_buf: [128]u8 = [_]u8{0} ** 128,
+    ai_web_budget_len: usize = 0,
+    ai_attached_excerpt_rows_data: []AiAttachedExcerptRow = &.{},
+    exa_lookup_is_fetch: bool = false,
+    exa_query_buf: canvas.TextBuffer(512) = .{},
+    exa_domains_buf: canvas.TextBuffer(256) = .{},
+    exa_lookup_running: bool = false,
+    exa_lookup_status_buf: [256]u8 = [_]u8{0} ** 256,
+    exa_lookup_status_len: usize = 0,
+    exa_lookup_error_buf: [256]u8 = [_]u8{0} ** 256,
+    exa_lookup_error_len: usize = 0,
+    exa_leak_warning_open: bool = false,
+    exa_leak_rows_data: []ExaLeakViewRow = &.{},
+    exa_result_rows_data: []ExaResultViewRow = &.{},
+    exa_stored_results: []ExaStoredResult = &.{},
+    ai_transcript_rows_data: []AiTranscriptViewRow = &.{},
+    ai_composer_buf: canvas.TextBuffer(4096) = .{},
+    ai_turn_running: bool = false,
+    ai_active_turn_id_buf: [96]u8 = [_]u8{0} ** 96,
+    ai_active_turn_id_len: usize = 0,
+    ai_active_turn_cursor: u64 = 0,
+    ai_turn_status_buf: [256]u8 = [_]u8{0} ** 256,
+    ai_turn_status_len: usize = 0,
+    ai_error_buf: [256]u8 = [_]u8{0} ** 256,
+    ai_error_len: usize = 0,
+    ai_cmd_proposal_active: bool = false,
+    ai_cmd_proposal_id_buf: [96]u8 = [_]u8{0} ** 96,
+    ai_cmd_proposal_id_len: usize = 0,
+    ai_cmd_proposal_revision: u64 = 1,
+    ai_cmd_proposal_from_coordinator: bool = false,
+    ai_cmd_proposal_command: canvas.TextBuffer(2048) = .{},
+    ai_cmd_proposal_sha256_buf: [64]u8 = [_]u8{0} ** 64,
+    ai_cmd_proposal_sha256_len: usize = 0,
+    ai_cmd_proposal_rationale_buf: [512]u8 = [_]u8{0} ** 512,
+    ai_cmd_proposal_rationale_len: usize = 0,
+    ai_cmd_proposal_model_destructive: bool = false,
+    ai_cmd_proposal_destructive: bool = false,
+    ai_cmd_proposal_needs_sudo: bool = false,
+    ai_cmd_destructive_ack: bool = false,
+    ai_cmd_proposal_running: bool = false,
+    ai_cmd_proposal_pending_key: u64 = 0,
+    ai_cmd_proposal_pane_id: u64 = 0,
+    ai_cmd_proposal_exec_cmd_buf: [2048]u8 = [_]u8{0} ** 2048,
+    ai_cmd_proposal_exec_cmd_len: usize = 0,
+    ai_web_proposal_active: bool = false,
+    ai_web_proposal_id_buf: [96]u8 = [_]u8{0} ** 96,
+    ai_web_proposal_id_len: usize = 0,
+    ai_web_proposal_kind_buf: [32]u8 = [_]u8{0} ** 32,
+    ai_web_proposal_kind_len: usize = 0,
+    ai_web_proposal_is_fetch: bool = false,
+    ai_web_proposal_objective_buf: [512]u8 = [_]u8{0} ** 512,
+    ai_web_proposal_objective_len: usize = 0,
+    ai_web_proposal_input: canvas.TextBuffer(1024) = .{},
+    ai_web_proposal_has_leaks: bool = false,
+    ai_web_proposal_leak_summary_buf: [384]u8 = [_]u8{0} ** 384,
+    ai_web_proposal_leak_summary_len: usize = 0,
+    ai_web_proposal_running: bool = false,
 
     pub const view_unbound = .{
         "route",
+        "ai_cred_pending",
+        "ai_providers_list",
+        "ai_provider_rows_data",
+        "ai_selected_provider_id_buf",
+        "ai_selected_provider_id_len",
+        "ai_selected_provider_label_buf",
+        "ai_selected_provider_label_len",
+        "ai_provider_editing_id_buf",
+        "ai_provider_editing_id_len",
+        "ai_provider_editing_rev",
+        "ai_provider_adapter_is_chat",
+        "ai_provider_tool_is_native",
+        "ai_provider_name_buf",
+        "ai_provider_base_url_buf",
+        "ai_provider_model_buf",
+        "ai_provider_apikey_buf",
+        "ai_provider_status_buf",
+        "ai_provider_status_len",
+        "ai_provider_error_buf",
+        "ai_provider_error_len",
+        "ai_provider_test_op_buf",
+        "ai_provider_test_op_len",
+        "ai_provider_test_cursor",
+        "ai_provider_test_running",
+        "ai_provider_test_status_buf",
+        "ai_provider_test_status_len",
+        "exa_enabled_flag",
+        "exa_region_is_eu",
+        "exa_mode_is_lite",
+        "exa_key_bound",
+        "exa_default_domains_buf",
+        "exa_apikey_buf",
+        "exa_config_status_buf",
+        "exa_config_status_len",
+        "exa_test_status_buf",
+        "exa_test_status_len",
+        "exa_test_running",
+        "ai_disclosure_accepted_flag",
+        "ai_include_logs_flag",
+        "ai_context_server_buf",
+        "ai_context_server_len",
+        "ai_context_monitor_buf",
+        "ai_context_monitor_len",
+        "ai_context_logs_buf",
+        "ai_context_logs_len",
+        "ai_web_budget_buf",
+        "ai_web_budget_len",
+        "ai_attached_excerpt_rows_data",
+        "exa_lookup_is_fetch",
+        "exa_query_buf",
+        "exa_domains_buf",
+        "exa_lookup_running",
+        "exa_lookup_status_buf",
+        "exa_lookup_status_len",
+        "exa_lookup_error_buf",
+        "exa_lookup_error_len",
+        "exa_leak_warning_open",
+        "exa_leak_rows_data",
+        "exa_result_rows_data",
+        "exa_stored_results",
+        "ai_transcript_rows_data",
+        "ai_composer_buf",
+        "ai_turn_running",
+        "ai_active_turn_id_buf",
+        "ai_active_turn_id_len",
+        "ai_active_turn_cursor",
+        "ai_turn_status_buf",
+        "ai_turn_status_len",
+        "ai_error_buf",
+        "ai_error_len",
+        "ai_cmd_proposal_active",
+        "ai_cmd_proposal_id_buf",
+        "ai_cmd_proposal_id_len",
+        "ai_cmd_proposal_revision",
+        "ai_cmd_proposal_from_coordinator",
+        "ai_cmd_proposal_command",
+        "ai_cmd_proposal_sha256_buf",
+        "ai_cmd_proposal_sha256_len",
+        "ai_cmd_proposal_rationale_buf",
+        "ai_cmd_proposal_rationale_len",
+        "ai_cmd_proposal_model_destructive",
+        "ai_cmd_proposal_destructive",
+        "ai_cmd_proposal_needs_sudo",
+        "ai_cmd_destructive_ack",
+        "ai_cmd_proposal_running",
+        "ai_cmd_proposal_pending_key",
+        "ai_cmd_proposal_pane_id",
+        "ai_cmd_proposal_exec_cmd_buf",
+        "ai_cmd_proposal_exec_cmd_len",
+        "ai_web_proposal_active",
+        "ai_web_proposal_id_buf",
+        "ai_web_proposal_id_len",
+        "ai_web_proposal_kind_buf",
+        "ai_web_proposal_kind_len",
+        "ai_web_proposal_is_fetch",
+        "ai_web_proposal_objective_buf",
+        "ai_web_proposal_objective_len",
+        "ai_web_proposal_input",
+        "ai_web_proposal_has_leaks",
+        "ai_web_proposal_leak_summary_buf",
+        "ai_web_proposal_leak_summary_len",
+        "ai_web_proposal_running",
         "security_tab_is_access",
         "keys_source_path",
         "keys_comment_buf",
@@ -1955,6 +2362,10 @@ pub const Model = struct {
 
     pub fn settings_is_credentials(model: *const Model) bool {
         return model.settings_section == .credentials;
+    }
+
+    pub fn settings_is_ai_exa(model: *const Model) bool {
+        return model.settings_section == .ai_exa;
     }
 
     pub fn views_menu_shown(model: *const Model) bool {
@@ -3334,6 +3745,343 @@ pub const Model = struct {
     pub fn servers_list_rows(model: *const Model) []const ServerListRow {
         return model.servers_list_rows_data;
     }
+
+    // --- Slice 3.4: AI Assistant, Reviewed Tools & Exa getters ---
+
+    pub fn ai_provider_rows(model: *const Model) []const AiProviderViewRow {
+        return model.ai_provider_rows_data;
+    }
+
+    pub fn ai_providers_empty(model: *const Model) bool {
+        return model.ai_provider_rows_data.len == 0;
+    }
+
+    pub fn ai_providers_count(model: *const Model) u32 {
+        return @intCast(model.ai_provider_rows_data.len);
+    }
+
+    pub fn ai_selected_provider_label(model: *const Model) []const u8 {
+        if (model.ai_selected_provider_label_len > 0) return model.ai_selected_provider_label_buf[0..model.ai_selected_provider_label_len];
+        return "No provider configured";
+    }
+
+    pub fn ai_has_selected_provider(model: *const Model) bool {
+        return model.ai_selected_provider_id_len > 0;
+    }
+
+    pub fn ai_provider_editing(model: *const Model) bool {
+        return model.ai_provider_editing_id_len > 0;
+    }
+
+    pub fn ai_provider_is_responses(model: *const Model) bool {
+        return !model.ai_provider_adapter_is_chat;
+    }
+
+    pub fn ai_provider_is_chat(model: *const Model) bool {
+        return model.ai_provider_adapter_is_chat;
+    }
+
+    pub fn ai_provider_is_tool_native(model: *const Model) bool {
+        return model.ai_provider_tool_is_native;
+    }
+
+    pub fn ai_provider_is_tool_structured(model: *const Model) bool {
+        return !model.ai_provider_tool_is_native;
+    }
+
+    pub fn ai_provider_name_text(model: *const Model) []const u8 {
+        return model.ai_provider_name_buf.text();
+    }
+
+    pub fn ai_provider_base_url_text(model: *const Model) []const u8 {
+        return model.ai_provider_base_url_buf.text();
+    }
+
+    pub fn ai_provider_model_text(model: *const Model) []const u8 {
+        return model.ai_provider_model_buf.text();
+    }
+
+    pub fn ai_provider_apikey_text(model: *const Model) []const u8 {
+        return model.ai_provider_apikey_buf.text();
+    }
+
+    pub fn ai_provider_status_text(model: *const Model) []const u8 {
+        if (model.ai_provider_status_len > 0) return model.ai_provider_status_buf[0..model.ai_provider_status_len];
+        return "Save a provider and bind its API key in OS keychain.";
+    }
+
+    pub fn ai_provider_has_error(model: *const Model) bool {
+        return model.ai_provider_error_len > 0;
+    }
+
+    pub fn ai_provider_error_text(model: *const Model) []const u8 {
+        return model.ai_provider_error_buf[0..model.ai_provider_error_len];
+    }
+
+    pub fn ai_provider_is_testing(model: *const Model) bool {
+        return model.ai_provider_test_running;
+    }
+
+    pub fn ai_provider_test_status_text(model: *const Model) []const u8 {
+        if (model.ai_provider_test_status_len > 0) return model.ai_provider_test_status_buf[0..model.ai_provider_test_status_len];
+        return "Not tested yet.";
+    }
+
+    pub fn exa_enabled(model: *const Model) bool {
+        return model.exa_enabled_flag;
+    }
+
+    pub fn exa_is_us(model: *const Model) bool {
+        return !model.exa_region_is_eu;
+    }
+
+    pub fn exa_is_eu(model: *const Model) bool {
+        return model.exa_region_is_eu;
+    }
+
+    pub fn exa_region_label(model: *const Model) []const u8 {
+        return if (model.exa_region_is_eu) "EU · api.eu.exa.ai" else "Global · api.exa.ai";
+    }
+
+    pub fn exa_is_auto(model: *const Model) bool {
+        return !model.exa_mode_is_lite;
+    }
+
+    pub fn exa_is_lite(model: *const Model) bool {
+        return model.exa_mode_is_lite;
+    }
+
+    pub fn exa_default_domains_text(model: *const Model) []const u8 {
+        return model.exa_default_domains_buf.text();
+    }
+
+    pub fn exa_apikey_text(model: *const Model) []const u8 {
+        return model.exa_apikey_buf.text();
+    }
+
+    pub fn exa_key_status_text(model: *const Model) []const u8 {
+        return if (model.exa_key_bound) "Exa API key bound to current region in OS keychain" else "No Exa API key bound for this region";
+    }
+
+    pub fn exa_status_badge(model: *const Model) []const u8 {
+        if (!model.exa_enabled_flag) return "Exa: Off";
+        if (!model.exa_key_bound) return "Exa: Key required";
+        return if (model.exa_region_is_eu) "Exa: EU ZDR" else "Exa: Global";
+    }
+
+    pub fn exa_config_status_text(model: *const Model) []const u8 {
+        if (model.exa_config_status_len > 0) return model.exa_config_status_buf[0..model.exa_config_status_len];
+        return "Opt-in BYOK web & docs retrieval.";
+    }
+
+    pub fn exa_test_status_text(model: *const Model) []const u8 {
+        if (model.exa_test_status_len > 0) return model.exa_test_status_buf[0..model.exa_test_status_len];
+        return "Not tested yet.";
+    }
+
+    pub fn exa_is_testing(model: *const Model) bool {
+        return model.exa_test_running;
+    }
+
+    pub fn ai_disclosure_accepted(model: *const Model) bool {
+        return model.ai_disclosure_accepted_flag;
+    }
+
+    pub fn ai_include_logs(model: *const Model) bool {
+        return model.ai_include_logs_flag;
+    }
+
+    pub fn ai_context_server_summary(model: *const Model) []const u8 {
+        if (model.ai_context_server_len > 0) return model.ai_context_server_buf[0..model.ai_context_server_len];
+        return "No active server selected";
+    }
+
+    pub fn ai_context_monitor_summary(model: *const Model) []const u8 {
+        if (model.ai_context_monitor_len > 0) return model.ai_context_monitor_buf[0..model.ai_context_monitor_len];
+        return "Monitor snapshot not yet collected";
+    }
+
+    pub fn ai_context_logs_summary(model: *const Model) []const u8 {
+        if (!model.ai_include_logs_flag) return "Log excerpt excluded";
+        if (model.ai_context_logs_len > 0) return model.ai_context_logs_buf[0..model.ai_context_logs_len];
+        return "No recent log lines loaded";
+    }
+
+    pub fn ai_web_budget_text(model: *const Model) []const u8 {
+        if (model.ai_web_budget_len > 0) return model.ai_web_budget_buf[0..model.ai_web_budget_len];
+        return "0/5 excerpts · 0 B / 16 KiB cap";
+    }
+
+    pub fn ai_attached_excerpt_rows(model: *const Model) []const AiAttachedExcerptRow {
+        return model.ai_attached_excerpt_rows_data;
+    }
+
+    pub fn ai_attached_excerpts_empty(model: *const Model) bool {
+        return model.ai_attached_excerpt_rows_data.len == 0;
+    }
+
+    pub fn exa_is_search_mode(model: *const Model) bool {
+        return !model.exa_lookup_is_fetch;
+    }
+
+    pub fn exa_is_fetch_mode(model: *const Model) bool {
+        return model.exa_lookup_is_fetch;
+    }
+
+    pub fn exa_query_text(model: *const Model) []const u8 {
+        return model.exa_query_buf.text();
+    }
+
+    pub fn exa_query_placeholder(model: *const Model) []const u8 {
+        return if (model.exa_lookup_is_fetch) "https://nginx.org/en/docs/..." else "Search docs, CVEs, error messages...";
+    }
+
+    pub fn exa_lookup_button_label(model: *const Model) []const u8 {
+        return if (model.exa_lookup_is_fetch) "Fetch URL" else "Search Docs";
+    }
+
+    pub fn exa_domains_text(model: *const Model) []const u8 {
+        return model.exa_domains_buf.text();
+    }
+
+    pub fn exa_is_lookup_running(model: *const Model) bool {
+        return model.exa_lookup_running;
+    }
+
+    pub fn exa_lookup_status_text(model: *const Model) []const u8 {
+        if (model.exa_lookup_status_len > 0) return model.exa_lookup_status_buf[0..model.exa_lookup_status_len];
+        return "Search official docs or fetch a public https:// page.";
+    }
+
+    pub fn exa_lookup_has_error(model: *const Model) bool {
+        return model.exa_lookup_error_len > 0;
+    }
+
+    pub fn exa_lookup_error_text(model: *const Model) []const u8 {
+        return model.exa_lookup_error_buf[0..model.exa_lookup_error_len];
+    }
+
+    pub fn exa_leak_warning_visible(model: *const Model) bool {
+        return model.exa_leak_warning_open and model.exa_leak_rows_data.len > 0;
+    }
+
+    pub fn exa_leak_rows(model: *const Model) []const ExaLeakViewRow {
+        return model.exa_leak_rows_data;
+    }
+
+    pub fn exa_result_rows(model: *const Model) []const ExaResultViewRow {
+        return model.exa_result_rows_data;
+    }
+
+    pub fn exa_results_empty(model: *const Model) bool {
+        return model.exa_result_rows_data.len == 0;
+    }
+
+    pub fn ai_transcript_rows(model: *const Model) []const AiTranscriptViewRow {
+        return model.ai_transcript_rows_data;
+    }
+
+    pub fn ai_transcript_empty(model: *const Model) bool {
+        return model.ai_transcript_rows_data.len == 0;
+    }
+
+    pub fn ai_composer_text(model: *const Model) []const u8 {
+        return model.ai_composer_buf.text();
+    }
+
+    pub fn ai_is_turn_running(model: *const Model) bool {
+        return model.ai_turn_running;
+    }
+
+    pub fn ai_turn_status_text(model: *const Model) []const u8 {
+        if (model.ai_turn_status_len > 0) return model.ai_turn_status_buf[0..model.ai_turn_status_len];
+        return "Ready";
+    }
+
+    pub fn ai_has_error(model: *const Model) bool {
+        return model.ai_error_len > 0;
+    }
+
+    pub fn ai_error_text(model: *const Model) []const u8 {
+        return model.ai_error_buf[0..model.ai_error_len];
+    }
+
+    pub fn ai_cmd_proposal_visible(model: *const Model) bool {
+        return model.ai_cmd_proposal_active;
+    }
+
+    pub fn ai_cmd_proposal_input_text(model: *const Model) []const u8 {
+        return model.ai_cmd_proposal_command.text();
+    }
+
+    pub fn ai_cmd_proposal_rationale(model: *const Model) []const u8 {
+        if (model.ai_cmd_proposal_rationale_len > 0) return model.ai_cmd_proposal_rationale_buf[0..model.ai_cmd_proposal_rationale_len];
+        return "Proposed server command awaiting operator approval.";
+    }
+
+    pub fn ai_cmd_proposal_hash_valid(model: *const Model) bool {
+        if (model.ai_cmd_proposal_sha256_len != 64) return false;
+        return ai_ops.Workspace.verifyProposalCommand(
+            model.ai_cmd_proposal_command.text(),
+            model.ai_cmd_proposal_sha256_buf[0..model.ai_cmd_proposal_sha256_len],
+        );
+    }
+
+    pub fn ai_cmd_proposal_hash_short(model: *const Model) []const u8 {
+        if (model.ai_cmd_proposal_sha256_len >= 12) return model.ai_cmd_proposal_sha256_buf[0..12];
+        return "unverified";
+    }
+
+    pub fn ai_cmd_proposal_is_destructive(model: *const Model) bool {
+        return model.ai_cmd_proposal_destructive;
+    }
+
+    pub fn ai_cmd_proposal_is_sudo(model: *const Model) bool {
+        return model.ai_cmd_proposal_needs_sudo;
+    }
+
+    pub fn ai_cmd_destructive_acknowledged(model: *const Model) bool {
+        return model.ai_cmd_destructive_ack;
+    }
+
+    pub fn ai_cmd_proposal_is_running(model: *const Model) bool {
+        return model.ai_cmd_proposal_running;
+    }
+
+    pub fn ai_web_proposal_visible(model: *const Model) bool {
+        return model.ai_web_proposal_active;
+    }
+
+    pub fn ai_web_proposal_kind_label(model: *const Model) []const u8 {
+        if (model.ai_web_proposal_kind_len > 0) return model.ai_web_proposal_kind_buf[0..model.ai_web_proposal_kind_len];
+        return "search_web_docs";
+    }
+
+    pub fn ai_web_proposal_objective(model: *const Model) []const u8 {
+        if (model.ai_web_proposal_objective_len > 0) return model.ai_web_proposal_objective_buf[0..model.ai_web_proposal_objective_len];
+        return "Model requested external documentation lookup.";
+    }
+
+    pub fn ai_web_proposal_input_text(model: *const Model) []const u8 {
+        return model.ai_web_proposal_input.text();
+    }
+
+    pub fn ai_web_proposal_input_label(model: *const Model) []const u8 {
+        return if (model.ai_web_proposal_is_fetch) "URLs to fetch (comma-separated https://)" else "Search query";
+    }
+
+    pub fn ai_web_proposal_leaks_detected(model: *const Model) bool {
+        return model.ai_web_proposal_has_leaks;
+    }
+
+    pub fn ai_web_proposal_leak_summary(model: *const Model) []const u8 {
+        if (model.ai_web_proposal_leak_summary_len > 0) return model.ai_web_proposal_leak_summary_buf[0..model.ai_web_proposal_leak_summary_len];
+        return "No sensitive hostnames, private IPs, or secrets detected.";
+    }
+
+    pub fn ai_web_proposal_is_running(model: *const Model) bool {
+        return model.ai_web_proposal_running;
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -3475,6 +4223,7 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .is_deploy = slot.view == .deploy,
         .is_keys = slot.view == .keys,
         .is_backups = slot.view == .backups,
+        .is_ai = slot.view == .ai,
         .is_history = slot.view == .history,
         .views_menu_shown = model.views_menu_pane_id == pane_id,
         .pane_menu_shown = model.pane_menu_pane_id == pane_id,
@@ -3813,6 +4562,10 @@ fn setSection(model: *Model, section: Section) void {
         ensureBackupRestoreDir(model);
         reloadBackupJobs(model);
     }
+    if (section == .ai_context) {
+        reloadAiWorkspaceState(model);
+        syncAiContextSummary(model);
+    }
     refreshShell(model);
 }
 
@@ -4011,6 +4764,10 @@ fn setViewForTab(model: *Model, index: usize, view: Route) void {
     if (view == .backups) {
         ensureBackupRestoreDir(model);
         reloadBackupJobs(model);
+    }
+    if (view == .ai) {
+        reloadAiWorkspaceState(model);
+        syncAiContextSummary(model);
     }
     refreshShell(model);
 }
@@ -6010,6 +6767,7 @@ pub fn deinitModelViews(model: *Model) void {
     clearLocalRows(model);
     deinitAutomationModelViews(model);
     deinitSecurityModelViews(model);
+    deinitAiModelViews(model);
 }
 
 // --- Slice 3.2: Scripts, Broadcast & Deployment wiring ---------------------
@@ -7573,7 +8331,8 @@ fn handleOpsCmdResponse(model: *Model, tab_index: usize, resp_value: OpsCmdRespo
         .keys_op => handleKeysOpResponse(model, tab_index, &resp),
         .access_op => handleAccessOpResponse(model, tab_index, &resp),
         .backup_op => handleBackupOpResponse(model, tab_index, &resp),
-        .ai_command, .vnc_op => {},
+        .ai_command => handleAiCommandResponse(model, tab_index, &resp),
+        .vnc_op => {},
     }
 }
 
@@ -9800,7 +10559,1853 @@ fn deleteProfile(model: *Model, confirm: bool) void {
     showToast(model, "Profile deleted");
 }
 
+// --- Slice 3.4: AI Assistant (11), Reviewed Tools (19) & Exa Retrieval ---
+
+pub fn initAiWorkspaceForDir(io: std.Io, dir: []const u8) !void {
+    deinitAiWorkspace();
+    app_io = io;
+    ai_io_ready = true;
+    std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+    const ws = try ai_ops.Workspace.init(std.heap.page_allocator, io, dir);
+    ws.start(true);
+    ai_workspace = ws;
+}
+
+pub fn deinitAiWorkspace() void {
+    if (exa_worker) |worker| {
+        worker.deinitAndDestroy();
+        exa_worker = null;
+    }
+    if (ai_workspace) |ws| {
+        ws.deinit();
+        ai_workspace = null;
+    }
+    ai_io_ready = false;
+}
+
+pub fn getAiWorkspaceForTest() ?*ai_ops.Workspace {
+    return ai_workspace;
+}
+
+fn nextAiOpId(buf: []u8, prefix: []const u8) []const u8 {
+    const id = ai_op_counter;
+    ai_op_counter += 1;
+    return std.fmt.bufPrint(buf, "{s}-{d}", .{ prefix, id }) catch prefix;
+}
+
+fn aiProviderCredentialAccount(buf: []u8, provider_id: []const u8) []const u8 {
+    return std.fmt.bufPrint(buf, "ai:provider:{s}", .{provider_id}) catch "ai:provider";
+}
+
+fn recordAiPendingCred(model: *Model, key: u64, kind: AiCredOpKind, provider_id: []const u8) void {
+    for (&model.ai_cred_pending) |*slot| {
+        if (slot.kind == .none) {
+            slot.key = key;
+            slot.kind = kind;
+            copyIntoBuf(&slot.provider_id_buf, &slot.provider_id_len, provider_id);
+            return;
+        }
+    }
+    // Overwrite slot 0 if all 8 slots were full.
+    model.ai_cred_pending[0].key = key;
+    model.ai_cred_pending[0].kind = kind;
+    copyIntoBuf(&model.ai_cred_pending[0].provider_id_buf, &model.ai_cred_pending[0].provider_id_len, provider_id);
+}
+
+fn takeAiPendingCred(model: *Model, key: u64) ?AiPendingCred {
+    for (&model.ai_cred_pending) |*slot| {
+        if (slot.kind != .none and slot.key == key) {
+            const copy = slot.*;
+            slot.* = .{};
+            return copy;
+        }
+    }
+    return null;
+}
+
+fn clearAiProviderRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.ai_provider_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.model.len > 0) alloc.free(row.model);
+        if (row.adapter_label.len > 0) alloc.free(row.adapter_label);
+        if (row.tool_mode_label.len > 0) alloc.free(row.tool_mode_label);
+        if (row.test_status_label.len > 0) alloc.free(row.test_status_label);
+        if (row.cred_label.len > 0) alloc.free(row.cred_label);
+    }
+    if (model.ai_provider_rows_data.len > 0) alloc.free(model.ai_provider_rows_data);
+    model.ai_provider_rows_data = &.{};
+}
+
+fn clearAiAttachedExcerptRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.ai_attached_excerpt_rows_data) |row| {
+        if (row.title.len > 0) alloc.free(row.title);
+        if (row.url.len > 0) alloc.free(row.url);
+        if (row.source_kind.len > 0) alloc.free(row.source_kind);
+        if (row.size_text.len > 0) alloc.free(row.size_text);
+    }
+    if (model.ai_attached_excerpt_rows_data.len > 0) alloc.free(model.ai_attached_excerpt_rows_data);
+    model.ai_attached_excerpt_rows_data = &.{};
+}
+
+fn clearExaLeakRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.exa_leak_rows_data) |row| {
+        if (row.kind_label.len > 0) alloc.free(row.kind_label);
+        if (row.matched.len > 0) alloc.free(row.matched);
+        if (row.reason.len > 0) alloc.free(row.reason);
+    }
+    if (model.exa_leak_rows_data.len > 0) alloc.free(model.exa_leak_rows_data);
+    model.exa_leak_rows_data = &.{};
+}
+
+fn clearExaResultRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.exa_result_rows_data) |row| {
+        if (row.title.len > 0) alloc.free(row.title);
+        if (row.url.len > 0) alloc.free(row.url);
+        if (row.domain.len > 0) alloc.free(row.domain);
+        if (row.excerpt.len > 0) alloc.free(row.excerpt);
+        if (row.freshness.len > 0) alloc.free(row.freshness);
+    }
+    if (model.exa_result_rows_data.len > 0) alloc.free(model.exa_result_rows_data);
+    model.exa_result_rows_data = &.{};
+    for (model.exa_stored_results) |*sr| sr.deinit(alloc);
+    if (model.exa_stored_results.len > 0) alloc.free(model.exa_stored_results);
+    model.exa_stored_results = &.{};
+}
+
+fn clearAiTranscriptRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.ai_transcript_rows_data) |row| {
+        if (row.role_label.len > 0) alloc.free(row.role_label);
+        if (row.text.len > 0) alloc.free(row.text);
+        if (row.command.len > 0) alloc.free(row.command);
+    }
+    if (model.ai_transcript_rows_data.len > 0) alloc.free(model.ai_transcript_rows_data);
+    model.ai_transcript_rows_data = &.{};
+}
+
+fn deinitAiModelViews(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.ai_providers_list.len > 0) {
+        ai_ops.ai.provider.deinitList(alloc, model.ai_providers_list);
+        model.ai_providers_list = &.{};
+    }
+    clearAiProviderRows(model);
+    clearAiAttachedExcerptRows(model);
+    clearExaLeakRows(model);
+    clearExaResultRows(model);
+    clearAiTranscriptRows(model);
+}
+
+fn extractDomainFromUrl(url: []const u8) []const u8 {
+    var rest = url;
+    if (std.mem.indexOf(u8, rest, "://")) |idx| {
+        rest = rest[idx + 3 ..];
+    }
+    const end = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
+    return rest[0..end];
+}
+
+fn parseCommaList(alloc: std.mem.Allocator, raw: []const u8, max_items: usize) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |item| alloc.free(item);
+        out.deinit(alloc);
+    }
+    var it = std.mem.tokenizeAny(u8, raw, ",;\r\n ");
+    while (it.next()) |tok| {
+        const trimmed = std.mem.trim(u8, tok, " \t\r\n");
+        if (trimmed.len == 0) continue;
+        if (out.items.len >= max_items) break;
+        try out.append(alloc, try alloc.dupe(u8, trimmed));
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn reloadAiProviders(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.ai_providers_list.len > 0) {
+        ai_ops.ai.provider.deinitList(alloc, model.ai_providers_list);
+        model.ai_providers_list = &.{};
+    }
+    clearAiProviderRows(model);
+
+    const ws = ai_workspace orelse {
+        model.ai_selected_provider_label_len = 0;
+        return;
+    };
+
+    const list = ws.listProviders() catch return;
+    model.ai_providers_list = list;
+
+    // Ensure selected provider stays valid or auto-select first provider.
+    var selected_valid = false;
+    const current_sel = model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len];
+    for (list) |p| {
+        if (current_sel.len > 0 and std.mem.eql(u8, p.id, current_sel)) {
+            selected_valid = true;
+            break;
+        }
+    }
+    if (!selected_valid and list.len > 0) {
+        copyIntoBuf(&model.ai_selected_provider_id_buf, &model.ai_selected_provider_id_len, list[0].id);
+        ws.selectProvider(list[0].id) catch {};
+    } else if (list.len == 0) {
+        model.ai_selected_provider_id_len = 0;
+    }
+
+    const active_id = model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len];
+    model.ai_selected_provider_label_len = 0;
+
+    var rows: std.ArrayList(AiProviderViewRow) = .empty;
+    for (list, 0..) |p, idx| {
+        const is_sel = active_id.len > 0 and std.mem.eql(u8, p.id, active_id);
+        if (is_sel) {
+            var lbl_buf: [160]u8 = undefined;
+            const lbl = std.fmt.bufPrint(&lbl_buf, "{s} · {s}", .{ p.name, p.model }) catch p.name;
+            copyIntoBuf(&model.ai_selected_provider_label_buf, &model.ai_selected_provider_label_len, lbl);
+        }
+        const cred_status = ws.providerCredentialStatus(p.id) catch ai_ops.ai.credentials.Status.missing;
+        const has_key = cred_status == .configured;
+        const adapter_str: []const u8 = if (p.adapter == .openai_responses) "Responses" else "Chat Completions";
+        const tool_str: []const u8 = if (p.tool_mode == .native_function) "Native tools" else "Structured";
+        const test_str: []const u8 = switch (p.test_status) {
+            .passed => "Passed",
+            .failed => "Failed",
+            .stale => "Stale",
+            .untested => "Untested",
+        };
+        const cred_str: []const u8 = if (has_key) "Key set" else "No key";
+
+        rows.append(alloc, .{
+            .index = idx,
+            .id = alloc.dupe(u8, p.id) catch continue,
+            .name = alloc.dupe(u8, p.name) catch continue,
+            .model = alloc.dupe(u8, p.model) catch continue,
+            .adapter_label = alloc.dupe(u8, adapter_str) catch continue,
+            .tool_mode_label = alloc.dupe(u8, tool_str) catch continue,
+            .test_status_label = alloc.dupe(u8, test_str) catch continue,
+            .cred_label = alloc.dupe(u8, cred_str) catch continue,
+            .selected = is_sel,
+            .test_passed = p.test_status == .passed,
+            .test_failed = p.test_status == .failed,
+            .has_key = has_key,
+        }) catch {};
+    }
+    model.ai_provider_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn reloadExaConfig(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    var cfg = ws.loadExaConfig() catch return;
+    defer cfg.deinit(ws.allocator);
+
+    model.exa_enabled_flag = cfg.enabled;
+    model.exa_region_is_eu = cfg.region == .eu;
+    model.exa_mode_is_lite = cfg.default_type == .lite;
+    model.exa_key_bound = cfg.isCredentialBound();
+
+    var dom_buf: [256]u8 = undefined;
+    var dom_len: usize = 0;
+    for (cfg.default_domains, 0..) |d, idx| {
+        if (idx > 0) appendIntoBuf(&dom_buf, &dom_len, ", ");
+        appendIntoBuf(&dom_buf, &dom_len, d);
+    }
+    model.exa_default_domains_buf.set(dom_buf[0..dom_len]);
+
+    const status_str: []const u8 = switch (cfg.test_status) {
+        .passed => "Last Exa connection test passed.",
+        .failed => "Last Exa connection test failed.",
+        .stale => "Exa region/key changed — re-test connection.",
+        .untested => "Exa connection not tested yet.",
+    };
+    if (model.exa_test_status_len == 0) {
+        copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, status_str);
+    }
+}
+
+fn rebuildAiAttachedExcerpts(model: *Model) void {
+    clearAiAttachedExcerptRows(model);
+    const ws = ai_workspace orelse {
+        copyIntoBuf(&model.ai_web_budget_buf, &model.ai_web_budget_len, "0/5 excerpts · 0 B / 16 KiB cap");
+        return;
+    };
+    const alloc = std.heap.page_allocator;
+    var rows: std.ArrayList(AiAttachedExcerptRow) = .empty;
+    var total_bytes: usize = 0;
+    for (ws.attached_web_excerpts.items, 0..) |item, idx| {
+        const bytes = item.url.len + item.title.len + item.excerpt.len;
+        total_bytes += bytes;
+        var sz_buf: [24]u8 = undefined;
+        const sz_str = sftp_ops.formatSize(bytes, &sz_buf);
+        const kind_str: []const u8 = if (item.source_kind == .search_highlight) "Search" else "Page";
+        rows.append(alloc, .{
+            .index = idx,
+            .title = alloc.dupe(u8, if (item.title.len > 0) item.title else extractDomainFromUrl(item.url)) catch continue,
+            .url = alloc.dupe(u8, item.url) catch continue,
+            .source_kind = alloc.dupe(u8, kind_str) catch continue,
+            .size_text = alloc.dupe(u8, sz_str) catch continue,
+        }) catch {};
+    }
+    model.ai_attached_excerpt_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    model.ai_disclosure_accepted_flag = ws.disclosure_accepted;
+
+    var total_sz_buf: [24]u8 = undefined;
+    const total_sz = sftp_ops.formatSize(total_bytes, &total_sz_buf);
+    var budget_buf: [128]u8 = undefined;
+    const budget = std.fmt.bufPrint(&budget_buf, "{d}/{d} excerpts · {s} / 16 KiB cap", .{
+        ws.attached_web_excerpts.items.len,
+        ai_ops.ai.types.max_exa_attached_sources,
+        total_sz,
+    }) catch "0/5 excerpts · 0 B / 16 KiB cap";
+    copyIntoBuf(&model.ai_web_budget_buf, &model.ai_web_budget_len, budget);
+}
+
+fn rebuildAiTranscriptRows(model: *Model) void {
+    clearAiTranscriptRows(model);
+    const ws = ai_workspace orelse return;
+    const alloc = std.heap.page_allocator;
+    var rows: std.ArrayList(AiTranscriptViewRow) = .empty;
+    for (ws.transcript.items, 0..) |entry, idx| {
+        const role_label: []const u8 = switch (entry.role) {
+            .user => "OPERATOR",
+            .assistant => "ASSISTANT",
+            .proposal => "COMMAND PROPOSAL",
+            .question => "QUESTION",
+            .web_tool => "EXA WEB TOOL",
+            .system_notice => "SYSTEM",
+        };
+        const cmd_slice = entry.command orelse "";
+        rows.append(alloc, .{
+            .index = idx,
+            .role_label = alloc.dupe(u8, role_label) catch continue,
+            .text = alloc.dupe(u8, entry.text) catch continue,
+            .command = if (cmd_slice.len > 0) (alloc.dupe(u8, cmd_slice) catch continue) else &.{},
+            .has_command = cmd_slice.len > 0,
+            .is_user = entry.role == .user,
+            .is_assistant = entry.role == .assistant or entry.role == .question,
+            .is_proposal = entry.role == .proposal,
+            .is_web_tool = entry.role == .web_tool,
+            .is_system = entry.role == .system_notice,
+            .destructive = entry.destructive,
+        }) catch {};
+    }
+    model.ai_transcript_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn syncAiContextSummary(model: *Model) void {
+    if (model.activeSlot()) |slot| {
+        const srv = findServer(model, slot.server_id);
+        const session = &slot.session;
+        var sbuf: [192]u8 = undefined;
+        const sline = std.fmt.bufPrint(&sbuf, "{s} ({s}@{s}:{d}) · {s}", .{
+            srv.name,
+            srv.user,
+            srv.host,
+            srv.port,
+            if (session.state == .ready) "Connected" else "Offline",
+        }) catch srv.name;
+        copyIntoBuf(&model.ai_context_server_buf, &model.ai_context_server_len, sline);
+
+        const cpu_pct: u32 = @intFromFloat(@round(@max(0, @min(100, session.monitor_snapshot.cpu.utilization_pct orelse 0))));
+        const mem_pct: u32 = if (session.monitor_snapshot.mem.total_bytes > 0)
+            @intCast(@min(100, session.monitor_snapshot.mem.used_bytes * 100 / session.monitor_snapshot.mem.total_bytes))
+        else
+            0;
+        const disk_pct: u32 = if (session.monitor_snapshot.disk.total_bytes > 0)
+            @intCast(@min(100, session.monitor_snapshot.disk.used_bytes * 100 / session.monitor_snapshot.disk.total_bytes))
+        else
+            0;
+        var mbuf: [192]u8 = undefined;
+        const mline = std.fmt.bufPrint(&mbuf, "CPU {d}% ({d} cores) · Mem {d}% · Disk {d}% · Load {d:.2}", .{
+            cpu_pct,
+            session.monitor_snapshot.cpu.cores,
+            mem_pct,
+            disk_pct,
+            session.monitor_snapshot.cpu.load_1,
+        }) catch "Monitor snapshot ready";
+        copyIntoBuf(&model.ai_context_monitor_buf, &model.ai_context_monitor_len, mline);
+
+        if (session.logs_read_output.lines.len > 0) {
+            var lbuf: [192]u8 = undefined;
+            const lline = std.fmt.bufPrint(&lbuf, "{s} ({d} lines loaded)", .{
+                session.logsSelectedPath(),
+                session.logs_read_output.lines.len,
+            }) catch "Recent logs ready";
+            copyIntoBuf(&model.ai_context_logs_buf, &model.ai_context_logs_len, lline);
+        } else {
+            copyIntoBuf(&model.ai_context_logs_buf, &model.ai_context_logs_len, "No recent log lines loaded");
+        }
+    } else {
+        copyIntoBuf(&model.ai_context_server_buf, &model.ai_context_server_len, "No active server tab open");
+        copyIntoBuf(&model.ai_context_monitor_buf, &model.ai_context_monitor_len, "Open a server pane to include live telemetry");
+        copyIntoBuf(&model.ai_context_logs_buf, &model.ai_context_logs_len, "No recent log lines loaded");
+    }
+    rebuildAiAttachedExcerpts(model);
+}
+
+fn reloadAiWorkspaceState(model: *Model) void {
+    reloadAiProviders(model);
+    reloadExaConfig(model);
+    rebuildAiAttachedExcerpts(model);
+    rebuildAiTranscriptRows(model);
+    syncAiContextSummary(model);
+}
+
+fn requestStoredAiCredentials(model: *Model, fx: *Effects) void {
+    // Load Exa API key from OS keychain.
+    const exa_key = nextCredentialKey(model);
+    recordAiPendingCred(model, exa_key, .exa_get, "");
+    fx.credentialsGet(.{
+        .key = exa_key,
+        .credential_key = ai_ops.ai.credentials.exa_account,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+
+    // Load API keys for configured AI providers (up to 6 at startup to fit pending slots).
+    var count: usize = 0;
+    for (model.ai_providers_list) |p| {
+        if (count >= 6) break;
+        const k = nextCredentialKey(model);
+        var acct_buf: [160]u8 = undefined;
+        const acct = aiProviderCredentialAccount(&acct_buf, p.id);
+        recordAiPendingCred(model, k, .provider_get, p.id);
+        fx.credentialsGet(.{
+            .key = k,
+            .credential_key = acct,
+            .on_result = Effects.credentialsMsg(.credential_result),
+        });
+        count += 1;
+    }
+}
+
+fn resetAiProviderForm(model: *Model) void {
+    model.ai_provider_editing_id_len = 0;
+    model.ai_provider_editing_rev = 0;
+    model.ai_provider_adapter_is_chat = false;
+    model.ai_provider_tool_is_native = true;
+    model.ai_provider_name_buf.clear();
+    model.ai_provider_base_url_buf.set("https://api.openai.com/v1");
+    model.ai_provider_model_buf.set("gpt-5");
+    model.ai_provider_apikey_buf.clear();
+    model.ai_provider_error_len = 0;
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Creating new AI provider.");
+}
+
+fn loadAiProviderIntoForm(model: *Model, index: usize) void {
+    if (index >= model.ai_providers_list.len) return;
+    const p = model.ai_providers_list[index];
+    copyIntoBuf(&model.ai_provider_editing_id_buf, &model.ai_provider_editing_id_len, p.id);
+    model.ai_provider_editing_rev = p.revision;
+    model.ai_provider_adapter_is_chat = p.adapter == .openai_chat_completions;
+    model.ai_provider_tool_is_native = p.tool_mode == .native_function;
+    model.ai_provider_name_buf.set(p.name);
+    model.ai_provider_base_url_buf.set(p.base_url);
+    model.ai_provider_model_buf.set(p.model);
+    model.ai_provider_apikey_buf.clear();
+    model.ai_provider_error_len = 0;
+    var sbuf: [256]u8 = undefined;
+    const sline = std.fmt.bufPrint(&sbuf, "Editing provider \"{s}\" (rev {d}).", .{ p.name, p.revision }) catch "Editing provider.";
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, sline);
+}
+
+fn selectAiProviderByIndex(model: *Model, index: usize) void {
+    if (index >= model.ai_providers_list.len) return;
+    const p = model.ai_providers_list[index];
+    copyIntoBuf(&model.ai_selected_provider_id_buf, &model.ai_selected_provider_id_len, p.id);
+    if (ai_workspace) |ws| {
+        ws.selectProvider(p.id) catch {};
+        model.ai_disclosure_accepted_flag = ws.disclosure_accepted;
+    }
+    loadAiProviderIntoForm(model, index);
+    reloadAiProviders(model);
+    showToast(model, "Selected AI provider");
+}
+
+fn saveAiProvider(model: *Model, fx: *Effects) void {
+    const ws = ai_workspace orelse {
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, "AI workspace not initialized");
+        return;
+    };
+    const name = std.mem.trim(u8, model.ai_provider_name_buf.text(), " \t\r\n");
+    const base_url = std.mem.trim(u8, model.ai_provider_base_url_buf.text(), " \t\r\n");
+    const model_name = std.mem.trim(u8, model.ai_provider_model_buf.text(), " \t\r\n");
+    if (name.len == 0 or base_url.len == 0 or model_name.len == 0) {
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, "Name, base URL, and model are required.");
+        return;
+    }
+
+    var op_buf: [64]u8 = undefined;
+    const op_id = nextAiOpId(&op_buf, "save-prov");
+    const editing_id: ?[]const u8 = if (model.ai_provider_editing_id_len > 0)
+        model.ai_provider_editing_id_buf[0..model.ai_provider_editing_id_len]
+    else
+        null;
+    const expected_rev: ?u64 = if (editing_id != null) model.ai_provider_editing_rev else null;
+
+    const adapter: ai_ops.ai.provider.Adapter = if (model.ai_provider_adapter_is_chat) .openai_chat_completions else .openai_responses;
+    const tool_mode: ai_ops.ai.types.ToolMode = if (model.ai_provider_tool_is_native) .native_function else .structured_result;
+    const instruction_role: ?ai_ops.ai.provider.InstructionRole = if (adapter == .openai_chat_completions and tool_mode == .structured_result) .system else null;
+    const structured_output: ?ai_ops.ai.provider.StructuredOutput = if (adapter == .openai_chat_completions and tool_mode == .structured_result) .json_schema else null;
+
+    var saved = ws.saveProvider(op_id, .{
+        .id = editing_id,
+        .name = name,
+        .adapter = adapter,
+        .tool_mode = tool_mode,
+        .base_url = base_url,
+        .model = model_name,
+        .instruction_role = instruction_role,
+        .structured_output = structured_output,
+    }, expected_rev) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to save provider: {s}", .{@errorName(err)}) catch "Failed to save provider";
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, msg);
+        return;
+    };
+    defer saved.deinit(ws.allocator);
+
+    model.ai_provider_error_len = 0;
+    copyIntoBuf(&model.ai_provider_editing_id_buf, &model.ai_provider_editing_id_len, saved.id);
+    model.ai_provider_editing_rev = saved.revision;
+    copyIntoBuf(&model.ai_selected_provider_id_buf, &model.ai_selected_provider_id_len, saved.id);
+    ws.selectProvider(saved.id) catch {};
+
+    // If operator also entered an API key in the form, store it via OS keychain right away.
+    const api_key = std.mem.trim(u8, model.ai_provider_apikey_buf.text(), " \t\r\n");
+    if (api_key.len > 0) {
+        saveAiProviderKeyForId(model, fx, saved.id, api_key);
+    }
+
+    reloadAiProviders(model);
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Provider saved to ai.json (metadata only).");
+    showToast(model, "AI provider saved");
+}
+
+fn saveAiProviderKeyForId(model: *Model, fx: *Effects, provider_id: []const u8, secret: []const u8) void {
+    const ws = ai_workspace orelse return;
+    ws.injectProviderSecret(provider_id, secret) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to bind key: {s}", .{@errorName(err)}) catch "Failed to bind key";
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, msg);
+        return;
+    };
+    var acct_buf: [160]u8 = undefined;
+    const acct = aiProviderCredentialAccount(&acct_buf, provider_id);
+    const key = nextCredentialKey(model);
+    recordAiPendingCred(model, key, .provider_set, provider_id);
+    fx.credentialsSet(.{
+        .key = key,
+        .credential_key = acct,
+        .secret = secret,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.ai_provider_apikey_buf.clear();
+    model.ai_provider_error_len = 0;
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Provider API key saved to OS keychain.");
+    reloadAiProviders(model);
+}
+
+fn saveAiProviderKey(model: *Model, fx: *Effects) void {
+    const pid = if (model.ai_provider_editing_id_len > 0)
+        model.ai_provider_editing_id_buf[0..model.ai_provider_editing_id_len]
+    else if (model.ai_selected_provider_id_len > 0)
+        model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len]
+    else {
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, "Save or select a provider before saving its API key.");
+        return;
+    };
+    const secret = std.mem.trim(u8, model.ai_provider_apikey_buf.text(), " \t\r\n");
+    if (secret.len == 0) {
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, "Enter an API key first.");
+        return;
+    }
+    saveAiProviderKeyForId(model, fx, pid, secret);
+    showToast(model, "Provider API key saved");
+}
+
+fn forgetAiProviderKey(model: *Model, fx: *Effects) void {
+    const ws = ai_workspace orelse return;
+    const pid = if (model.ai_provider_editing_id_len > 0)
+        model.ai_provider_editing_id_buf[0..model.ai_provider_editing_id_len]
+    else if (model.ai_selected_provider_id_len > 0)
+        model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len]
+    else
+        return;
+    ws.deleteProviderSecret(pid) catch {};
+    var acct_buf: [160]u8 = undefined;
+    const acct = aiProviderCredentialAccount(&acct_buf, pid);
+    const key = nextCredentialKey(model);
+    recordAiPendingCred(model, key, .provider_delete, pid);
+    fx.credentialsDelete(.{
+        .key = key,
+        .credential_key = acct,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.ai_provider_apikey_buf.clear();
+    reloadAiProviders(model);
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Provider API key removed from OS keychain.");
+    showToast(model, "Provider key removed");
+}
+
+fn deleteAiProvider(model: *Model, fx: *Effects) void {
+    const ws = ai_workspace orelse return;
+    const pid = if (model.ai_provider_editing_id_len > 0)
+        model.ai_provider_editing_id_buf[0..model.ai_provider_editing_id_len]
+    else if (model.ai_selected_provider_id_len > 0)
+        model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len]
+    else
+        return;
+
+    var rev: u64 = model.ai_provider_editing_rev;
+    if (rev == 0) {
+        for (model.ai_providers_list) |p| {
+            if (std.mem.eql(u8, p.id, pid)) {
+                rev = p.revision;
+                break;
+            }
+        }
+    }
+    var op_buf: [64]u8 = undefined;
+    const op_id = nextAiOpId(&op_buf, "del-prov");
+    ws.deleteProvider(op_id, pid, rev) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to delete provider: {s}", .{@errorName(err)}) catch "Failed to delete provider";
+        copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, msg);
+        return;
+    };
+
+    var acct_buf: [160]u8 = undefined;
+    const acct = aiProviderCredentialAccount(&acct_buf, pid);
+    const key = nextCredentialKey(model);
+    recordAiPendingCred(model, key, .provider_delete, pid);
+    fx.credentialsDelete(.{
+        .key = key,
+        .credential_key = acct,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+
+    resetAiProviderForm(model);
+    reloadAiProviders(model);
+    copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Provider deleted.");
+    showToast(model, "AI provider deleted");
+}
+
+fn startAiProviderTest(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    const pid = if (model.ai_provider_editing_id_len > 0)
+        model.ai_provider_editing_id_buf[0..model.ai_provider_editing_id_len]
+    else if (model.ai_selected_provider_id_len > 0)
+        model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len]
+    else {
+        copyIntoBuf(&model.ai_provider_test_status_buf, &model.ai_provider_test_status_len, "Select or save a provider first.");
+        return;
+    };
+    var op_buf: [64]u8 = undefined;
+    const op_id = nextAiOpId(&op_buf, "test-prov");
+    _ = ws.startProviderTest(op_id, pid) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Provider test could not start: {s}", .{@errorName(err)}) catch "Provider test failed to start";
+        copyIntoBuf(&model.ai_provider_test_status_buf, &model.ai_provider_test_status_len, msg);
+        return;
+    };
+    copyIntoBuf(&model.ai_provider_test_op_buf, &model.ai_provider_test_op_len, op_id);
+    model.ai_provider_test_cursor = 0;
+    model.ai_provider_test_running = true;
+    copyIntoBuf(&model.ai_provider_test_status_buf, &model.ai_provider_test_status_len, "Testing provider connectivity...");
+}
+
+fn saveExaConfig(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    const alloc = std.heap.page_allocator;
+    const owned_domains = parseCommaList(alloc, model.exa_default_domains_buf.text(), ai_ops.ai.types.max_exa_domains) catch {
+        copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, "Invalid default domains.");
+        return;
+    };
+    defer {
+        for (owned_domains) |d| alloc.free(d);
+        if (owned_domains.len > 0) alloc.free(owned_domains);
+    }
+    const domain_slices = alloc.alloc([]const u8, owned_domains.len) catch return;
+    defer if (domain_slices.len > 0) alloc.free(domain_slices);
+    for (owned_domains, 0..) |d, i| domain_slices[i] = d;
+
+    var saved = ws.saveExaConfig(.{
+        .enabled = model.exa_enabled_flag,
+        .region = if (model.exa_region_is_eu) .eu else .us,
+        .default_type = if (model.exa_mode_is_lite) .lite else .auto,
+        .max_results = 5,
+        .max_chars_per_result = 1500,
+        .default_domains = domain_slices,
+    }) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to save Exa config: {s}", .{@errorName(err)}) catch "Failed to save Exa config";
+        copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, msg);
+        return;
+    };
+    defer saved.deinit(ws.allocator);
+
+    model.exa_key_bound = saved.isCredentialBound();
+    const note = if (model.exa_region_is_eu and !model.exa_key_bound)
+        "Saved EU Residency (api.eu.exa.ai) — re-save EU Exa API key to confirm region binding."
+    else if (model.exa_region_is_eu)
+        "Saved Exa config (EU Residency · api.eu.exa.ai)."
+    else
+        "Saved Exa config (Global · api.exa.ai).";
+    copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, note);
+    showToast(model, "Exa config saved");
+}
+
+fn saveExaApiKey(model: *Model, fx: *Effects) void {
+    const ws = ai_workspace orelse return;
+    const secret = std.mem.trim(u8, model.exa_apikey_buf.text(), " \t\r\n");
+    if (secret.len == 0) {
+        copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, "Enter an Exa API key first.");
+        return;
+    }
+    var bound = ws.injectExaSecret(secret) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to bind Exa key: {s}", .{@errorName(err)}) catch "Failed to bind Exa key";
+        copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, msg);
+        return;
+    };
+    defer bound.deinit(ws.allocator);
+
+    const key = nextCredentialKey(model);
+    recordAiPendingCred(model, key, .exa_set, "");
+    fx.credentialsSet(.{
+        .key = key,
+        .credential_key = ai_ops.ai.credentials.exa_account,
+        .secret = secret,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.exa_apikey_buf.clear();
+    model.exa_key_bound = bound.isCredentialBound();
+    copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, "Exa API key saved to OS keychain and bound to current region.");
+    showToast(model, "Exa API key saved");
+}
+
+fn forgetExaApiKey(model: *Model, fx: *Effects) void {
+    const ws = ai_workspace orelse return;
+    var unbound = ws.deleteExaSecret() catch null;
+    if (unbound) |*c| c.deinit(ws.allocator);
+
+    const key = nextCredentialKey(model);
+    recordAiPendingCred(model, key, .exa_delete, "");
+    fx.credentialsDelete(.{
+        .key = key,
+        .credential_key = ai_ops.ai.credentials.exa_account,
+        .on_result = Effects.credentialsMsg(.credential_result),
+    });
+    model.exa_apikey_buf.clear();
+    model.exa_key_bound = false;
+    copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, "Exa API key removed from OS keychain.");
+    showToast(model, "Exa API key forgotten");
+}
+
+fn exaWorkerMain(worker: *ExaWorker) void {
+    const ws = worker.ws;
+    defer worker.secret.clear();
+    switch (worker.kind) {
+        .test_connection => {
+            if (ws.testExaConnectionWithSecret(&worker.secret, &worker.cancellation)) |res| {
+                worker.test_result = res;
+                worker.ok = true;
+            } else |err| {
+                worker.ok = false;
+                worker.setError(@errorName(err));
+            }
+        },
+        .search => {
+            const alloc = worker.allocator;
+            const domain_slices = alloc.alloc([]const u8, worker.domains.len) catch {
+                worker.ok = false;
+                worker.setError("OutOfMemory");
+                worker.done.store(true, .release);
+                return;
+            };
+            defer if (domain_slices.len > 0) alloc.free(domain_slices);
+            for (worker.domains, 0..) |d, i| domain_slices[i] = d;
+
+            var cfg = ws.loadExaConfig() catch ai_ops.ai.exa.ExaConfig{};
+            defer cfg.deinit(ws.allocator);
+
+            if (ws.searchWebWithSecret(&worker.secret, .{
+                .query = worker.query,
+                .search_type = cfg.default_type,
+                .num_results = cfg.max_results,
+                .max_characters = cfg.max_chars_per_result,
+                .include_domains = domain_slices,
+            }, &worker.cancellation)) |resp| {
+                worker.search_response = resp;
+                worker.ok = true;
+            } else |err| {
+                worker.ok = false;
+                worker.setError(@errorName(err));
+            }
+        },
+        .fetch_urls => {
+            const alloc = worker.allocator;
+            const url_slices = alloc.alloc([]const u8, worker.urls.len) catch {
+                worker.ok = false;
+                worker.setError("OutOfMemory");
+                worker.done.store(true, .release);
+                return;
+            };
+            defer if (url_slices.len > 0) alloc.free(url_slices);
+            for (worker.urls, 0..) |u, i| url_slices[i] = u;
+
+            if (ws.fetchWebUrlsWithSecret(&worker.secret, .{
+                .urls = url_slices,
+                .view = .highlights,
+                .max_characters = 4000,
+            }, &worker.cancellation)) |resp| {
+                worker.contents_response = resp;
+                worker.ok = true;
+            } else |err| {
+                worker.ok = false;
+                worker.setError(@errorName(err));
+            }
+        },
+        .web_tool_proposal => {
+            if (ws.approveAndExecuteWebToolWithSecret(&worker.secret, worker.proposal_id, worker.edited_query, &worker.cancellation)) |_| {
+                worker.ok = true;
+            } else |err| {
+                worker.ok = false;
+                worker.setError(@errorName(err));
+            }
+        },
+    }
+    worker.done.store(true, .release);
+}
+
+fn spawnExaWorker(model: *Model, worker: *ExaWorker) bool {
+    if (exa_worker != null) {
+        worker.deinitAndDestroy();
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, "An Exa request is already running.");
+        return false;
+    }
+    worker.secret = worker.ws.copyExaSecret() catch |err| {
+        worker.deinitAndDestroy();
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Exa API key unavailable: {s}", .{@errorName(err)}) catch "Exa API key unavailable";
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, msg);
+        copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, msg);
+        return false;
+    };
+    worker.thread = std.Thread.spawn(.{}, exaWorkerMain, .{worker}) catch |err| {
+        worker.deinitAndDestroy();
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Failed to start Exa worker: {s}", .{@errorName(err)}) catch "Failed to start Exa worker";
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, msg);
+        return false;
+    };
+    exa_worker = worker;
+    return true;
+}
+
+fn startExaTestConnection(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    if (exa_worker != null) {
+        copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, "Wait for active Exa request to finish.");
+        return;
+    }
+    const alloc = std.heap.page_allocator;
+    const worker = alloc.create(ExaWorker) catch return;
+    worker.* = .{ .allocator = alloc, .ws = ws, .kind = .test_connection };
+    if (spawnExaWorker(model, worker)) {
+        model.exa_test_running = true;
+        copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, "Testing Exa connection...");
+    }
+}
+
+fn activeServerHostInfo(model: *const Model) struct { name: ?[]const u8, host: ?[]const u8 } {
+    if (model.activeSlot()) |slot| {
+        const srv = findServer(model, slot.server_id);
+        return .{
+            .name = if (srv.name.len > 0) srv.name else null,
+            .host = if (srv.host.len > 0) srv.host else null,
+        };
+    }
+    return .{ .name = null, .host = null };
+}
+
+fn leakKindLabel(kind: ai_ops.ai.exa.LeakKind) []const u8 {
+    return switch (kind) {
+        .private_ip => "Private IP",
+        .internal_hostname => "Internal Host",
+        .active_server_host => "Active Server",
+        .secret_pem => "PEM Private Key",
+        .secret_jwt => "JWT Token",
+        .secret_token => "API Token",
+        .secret_assignment => "Credential",
+    };
+}
+
+fn runExaLookupWithGuard(model: *Model, bypass_leak_guard: bool) void {
+    const ws = ai_workspace orelse {
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, "AI workspace not initialized.");
+        return;
+    };
+    const raw_query = std.mem.trim(u8, model.exa_query_buf.text(), " \t\r\n");
+    if (raw_query.len == 0) {
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, "Enter a search query or public https:// URL.");
+        return;
+    }
+    model.exa_lookup_error_len = 0;
+
+    if (!bypass_leak_guard) {
+        const info = activeServerHostInfo(model);
+        var report = ws.scanExaQuery(raw_query, info.name, info.host) catch {
+            copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, "Leak scan failed.");
+            return;
+        };
+        defer report.deinit(ws.allocator);
+
+        if (report.hasLeaks()) {
+            clearExaLeakRows(model);
+            const alloc = std.heap.page_allocator;
+            var rows: std.ArrayList(ExaLeakViewRow) = .empty;
+            for (report.findings, 0..) |f, idx| {
+                rows.append(alloc, .{
+                    .index = idx,
+                    .kind_label = alloc.dupe(u8, leakKindLabel(f.kind)) catch continue,
+                    .matched = alloc.dupe(u8, f.matched) catch continue,
+                    .reason = alloc.dupe(u8, f.reason) catch continue,
+                }) catch {};
+            }
+            model.exa_leak_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+            model.exa_leak_warning_open = true;
+            copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Query blocked by local leak scanner — redact or confirm before sending.");
+            return;
+        }
+    }
+
+    model.exa_leak_warning_open = false;
+    clearExaLeakRows(model);
+
+    const alloc = std.heap.page_allocator;
+    const worker = alloc.create(ExaWorker) catch return;
+    if (model.exa_lookup_is_fetch) {
+        const urls = parseCommaList(alloc, raw_query, ai_ops.ai.types.max_exa_urls_per_fetch) catch {
+            alloc.destroy(worker);
+            copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, "Failed to parse URLs.");
+            return;
+        };
+        worker.* = .{
+            .allocator = alloc,
+            .ws = ws,
+            .kind = .fetch_urls,
+            .urls = urls,
+        };
+        if (spawnExaWorker(model, worker)) {
+            model.exa_lookup_running = true;
+            copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Fetching URL contents via Exa...");
+        }
+    } else {
+        const qcopy = alloc.dupe(u8, raw_query) catch {
+            alloc.destroy(worker);
+            return;
+        };
+        const domains: [][]u8 = parseCommaList(alloc, model.exa_domains_buf.text(), ai_ops.ai.types.max_exa_domains) catch &.{};
+        worker.* = .{
+            .allocator = alloc,
+            .ws = ws,
+            .kind = .search,
+            .query = qcopy,
+            .domains = domains,
+        };
+        if (spawnExaWorker(model, worker)) {
+            model.exa_lookup_running = true;
+            copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Searching Exa web & docs...");
+        }
+    }
+}
+
+fn redactAndRunExaLookup(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    const info = activeServerHostInfo(model);
+    const redacted = ws.redactExaQuery(model.exa_query_buf.text(), info.name, info.host) catch return;
+    defer ws.allocator.free(redacted);
+    model.exa_query_buf.set(redacted);
+    model.exa_leak_warning_open = false;
+    clearExaLeakRows(model);
+    runExaLookupWithGuard(model, true);
+}
+
+fn cancelActiveExaWorker(model: *Model) void {
+    if (exa_worker) |worker| {
+        worker.cancellation.cancel();
+        copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Canceling Exa request...");
+    }
+}
+
+fn joinExaHighlightsPreview(alloc: std.mem.Allocator, highlights: []const []const u8, fallback_text: ?[]const u8) ![]u8 {
+    if (highlights.len == 0) {
+        return alloc.dupe(u8, fallback_text orelse "");
+    }
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+    for (highlights, 0..) |h, idx| {
+        if (idx > 0) try out.appendSlice(alloc, " ... ");
+        try out.appendSlice(alloc, h);
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn populateExaSearchResults(model: *Model, resp: *const ai_ops.ai.exa.SearchResponse) void {
+    clearExaResultRows(model);
+    const alloc = std.heap.page_allocator;
+    var rows: std.ArrayList(ExaResultViewRow) = .empty;
+    var stored: std.ArrayList(ExaStoredResult) = .empty;
+
+    for (resp.results, 0..) |r, idx| {
+        const full_excerpt = joinExaHighlightsPreview(alloc, r.highlights, r.text) catch continue;
+        const preview = singleLinePreview(full_excerpt, 240);
+        const domain = extractDomainFromUrl(r.url);
+        const title = if (r.title.len > 0) r.title else domain;
+
+        stored.append(alloc, .{
+            .url = alloc.dupe(u8, r.url) catch {
+                alloc.free(full_excerpt);
+                continue;
+            },
+            .title = alloc.dupe(u8, title) catch {
+                alloc.free(full_excerpt);
+                continue;
+            },
+            .published_date = if (r.published_date) |d| (alloc.dupe(u8, d) catch null) else null,
+            .source_kind = .search_highlight,
+            .source_freshness = null,
+            .excerpt = full_excerpt,
+        }) catch {
+            alloc.free(full_excerpt);
+            continue;
+        };
+
+        rows.append(alloc, .{
+            .index = idx,
+            .title = alloc.dupe(u8, title) catch continue,
+            .url = alloc.dupe(u8, r.url) catch continue,
+            .domain = alloc.dupe(u8, domain) catch continue,
+            .excerpt = alloc.dupe(u8, preview) catch continue,
+            .freshness = if (resp.from_cache) (alloc.dupe(u8, "cached") catch &.{}) else &.{},
+            .has_freshness = resp.from_cache,
+        }) catch {};
+    }
+    model.exa_stored_results = stored.toOwnedSlice(alloc) catch &.{};
+    model.exa_result_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+
+    var sbuf: [256]u8 = undefined;
+    const status = if (resp.cost_dollars) |cost|
+        std.fmt.bufPrint(&sbuf, "Found {d} results (${d:.4}){s}", .{ resp.results.len, cost, if (resp.from_cache) " · cached" else "" }) catch "Search complete"
+    else
+        std.fmt.bufPrint(&sbuf, "Found {d} results{s}", .{ resp.results.len, if (resp.from_cache) " · cached" else "" }) catch "Search complete";
+    copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, status);
+}
+
+fn populateExaContentsResults(model: *Model, resp: *const ai_ops.ai.exa.ContentsResponse) void {
+    clearExaResultRows(model);
+    const alloc = std.heap.page_allocator;
+    var rows: std.ArrayList(ExaResultViewRow) = .empty;
+    var stored: std.ArrayList(ExaStoredResult) = .empty;
+
+    for (resp.results, 0..) |r, idx| {
+        const full_excerpt = joinExaHighlightsPreview(alloc, r.highlights, r.text) catch continue;
+        const preview = singleLinePreview(full_excerpt, 240);
+        const domain = extractDomainFromUrl(r.url);
+        const title = if (r.title.len > 0) r.title else domain;
+        const fresh: ?[]const u8 = if (idx < resp.statuses.len) resp.statuses[idx].source else null;
+
+        stored.append(alloc, .{
+            .url = alloc.dupe(u8, r.url) catch {
+                alloc.free(full_excerpt);
+                continue;
+            },
+            .title = alloc.dupe(u8, title) catch {
+                alloc.free(full_excerpt);
+                continue;
+            },
+            .published_date = if (r.published_date) |d| (alloc.dupe(u8, d) catch null) else null,
+            .source_kind = .fetched_page,
+            .source_freshness = if (fresh) |f| (alloc.dupe(u8, f) catch null) else null,
+            .excerpt = full_excerpt,
+        }) catch {
+            alloc.free(full_excerpt);
+            continue;
+        };
+
+        rows.append(alloc, .{
+            .index = idx,
+            .title = alloc.dupe(u8, title) catch continue,
+            .url = alloc.dupe(u8, r.url) catch continue,
+            .domain = alloc.dupe(u8, domain) catch continue,
+            .excerpt = alloc.dupe(u8, preview) catch continue,
+            .freshness = if (fresh) |f| (alloc.dupe(u8, f) catch &.{}) else &.{},
+            .has_freshness = fresh != null,
+        }) catch {};
+    }
+    model.exa_stored_results = stored.toOwnedSlice(alloc) catch &.{};
+    model.exa_result_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+
+    var sbuf: [256]u8 = undefined;
+    const status = std.fmt.bufPrint(&sbuf, "Fetched {d} page(s) via Exa /contents", .{resp.results.len}) catch "Fetch complete";
+    copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, status);
+}
+
+fn attachExaResultByIndex(model: *Model, index: usize) void {
+    const ws = ai_workspace orelse return;
+    if (index >= model.exa_stored_results.len) return;
+    const sr = &model.exa_stored_results[index];
+    const excerpt = ai_ops.ai.exa.WebExcerpt{
+        .url = sr.url,
+        .title = sr.title,
+        .published_date = sr.published_date,
+        .source_kind = sr.source_kind,
+        .source_freshness = sr.source_freshness,
+        .excerpt = sr.excerpt,
+    };
+    ws.attachWebExcerpt(excerpt) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&ebuf, "Cannot attach excerpt: {s}", .{@errorName(err)}) catch "Cannot attach excerpt";
+        copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, msg);
+        return;
+    };
+    rebuildAiAttachedExcerpts(model);
+    showToast(model, "Attached web excerpt to reviewed context");
+}
+
+fn computeCommandSha256Into(cmd: []const u8, dest: *[64]u8, len_out: *usize) void {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(cmd, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    @memcpy(dest[0..64], &hex);
+    len_out.* = 64;
+}
+
+fn buildCurrentServerContextSnapshot(model: *const Model, log_buf: []u8) ai_ops.ai.context.ServerContextSnapshot {
+    if (model.activeSlot()) |slot| {
+        const srv = findServer(model, slot.server_id);
+        const session = &slot.session;
+        var log_len: usize = 0;
+        var log_source: ?[]const u8 = null;
+        if (model.ai_include_logs_flag and session.logs_read_output.lines.len > 0) {
+            log_source = session.logsSelectedPath();
+            const start = if (session.logs_read_output.lines.len > 40) session.logs_read_output.lines.len - 40 else 0;
+            for (session.logs_read_output.lines[start..]) |line| {
+                appendIntoBuf(log_buf, &log_len, line.text);
+                appendIntoBuf(log_buf, &log_len, "\n");
+            }
+        }
+        return .{
+            .server_id = srv.id,
+            .hostname = srv.name,
+            .os_release = "",
+            .monitor_summary = model.ai_context_monitor_summary(),
+            .log_source = log_source,
+            .log_excerpt = log_buf[0..log_len],
+            .partial = session.state != .ready,
+        };
+    }
+    return .{
+        .server_id = "local",
+        .hostname = "workspace",
+        .monitor_summary = model.ai_context_monitor_summary(),
+        .partial = true,
+    };
+}
+
+fn sendAiComposerMessage(model: *Model) void {
+    const ws = ai_workspace orelse {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "AI workspace is not initialized.");
+        return;
+    };
+    const msg_text = std.mem.trim(u8, model.ai_composer_buf.text(), " \t\r\n");
+    if (msg_text.len == 0) return;
+    if (model.ai_turn_running) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Wait for the current turn to complete or cancel it.");
+        return;
+    }
+    if (!model.ai_disclosure_accepted_flag) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Confirm 'Context reviewed before sending' in the Reviewed Context panel first.");
+        return;
+    }
+    if (model.ai_selected_provider_id_len == 0) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Configure and select an AI provider in Settings -> AI & Exa.");
+        return;
+    }
+
+    ws.setDisclosureAccepted(true);
+    syncAiContextSummary(model);
+
+    var log_excerpt_buf: [8192]u8 = undefined;
+    const snap = buildCurrentServerContextSnapshot(model, &log_excerpt_buf);
+    const conn_id: u64 = if (model.activeSession()) |s| s.terminal_key else 0;
+    const provider_id = model.ai_selected_provider_id_buf[0..model.ai_selected_provider_id_len];
+
+    var op_buf: [64]u8 = undefined;
+    const op_id = nextAiOpId(&op_buf, "turn");
+
+    const admission = ws.startTurn(op_id, provider_id, conn_id, msg_text, snap) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const emsg = std.fmt.bufPrint(&ebuf, "Could not start AI turn: {s}", .{@errorName(err)}) catch "Could not start AI turn";
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, emsg);
+        return;
+    };
+
+    model.ai_error_len = 0;
+    model.ai_composer_buf.clear();
+    copyIntoBuf(&model.ai_active_turn_id_buf, &model.ai_active_turn_id_len, admission.turn_id);
+    model.ai_active_turn_cursor = 0;
+    model.ai_turn_running = true;
+    copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Thinking...");
+    rebuildAiTranscriptRows(model);
+}
+
+fn cancelActiveAiTurn(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    if (!model.ai_turn_running or model.ai_active_turn_id_len == 0) return;
+    _ = ws.cancelTurn(model.ai_active_turn_id_buf[0..model.ai_active_turn_id_len]) catch {};
+    copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Canceling turn...");
+}
+
+fn clearAiConversation(model: *Model) void {
+    if (ai_workspace) |ws| {
+        for (ws.transcript.items) |*t| t.deinit(ws.allocator);
+        ws.transcript.clearRetainingCapacity();
+        if (ws.active_thread_id) |tid| {
+            ws.allocator.free(tid);
+            ws.active_thread_id = null;
+        }
+        for (ws.web_tool_proposals.items) |*p| p.deinit(ws.allocator);
+        ws.web_tool_proposals.clearRetainingCapacity();
+    }
+    model.ai_cmd_proposal_active = false;
+    model.ai_cmd_proposal_running = false;
+    model.ai_web_proposal_active = false;
+    model.ai_web_proposal_running = false;
+    model.ai_error_len = 0;
+    copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Conversation cleared");
+    rebuildAiTranscriptRows(model);
+}
+
+pub fn setAiCommandProposalForTest(
+    model: *Model,
+    proposal_id: []const u8,
+    command: []const u8,
+    rationale: []const u8,
+    model_destructive: bool,
+    needs_sudo: bool,
+) void {
+    activateAiCommandProposal(model, proposal_id, 1, false, command, null, rationale, model_destructive, needs_sudo);
+}
+
+fn activateAiCommandProposal(
+    model: *Model,
+    proposal_id: []const u8,
+    revision: u64,
+    from_coordinator: bool,
+    command: []const u8,
+    provided_sha256: ?[]const u8,
+    rationale: []const u8,
+    model_destructive: bool,
+    needs_sudo: bool,
+) void {
+    copyIntoBuf(&model.ai_cmd_proposal_id_buf, &model.ai_cmd_proposal_id_len, proposal_id);
+    model.ai_cmd_proposal_revision = revision;
+    model.ai_cmd_proposal_from_coordinator = from_coordinator;
+    model.ai_cmd_proposal_command.set(command);
+    if (provided_sha256) |h| {
+        copyIntoBuf(&model.ai_cmd_proposal_sha256_buf, &model.ai_cmd_proposal_sha256_len, h);
+    } else {
+        computeCommandSha256Into(command, &model.ai_cmd_proposal_sha256_buf, &model.ai_cmd_proposal_sha256_len);
+    }
+    copyIntoBuf(&model.ai_cmd_proposal_rationale_buf, &model.ai_cmd_proposal_rationale_len, rationale);
+    model.ai_cmd_proposal_model_destructive = model_destructive;
+    model.ai_cmd_proposal_destructive = model_destructive or ai_ops.Workspace.isDestructiveCommand(command);
+    model.ai_cmd_proposal_needs_sudo = needs_sudo;
+    model.ai_cmd_destructive_ack = false;
+    model.ai_cmd_proposal_running = false;
+    model.ai_cmd_proposal_active = true;
+    model.ai_error_len = 0;
+
+    if (ai_workspace) |ws| {
+        ws.appendTranscript(
+            .proposal,
+            rationale,
+            command,
+            model.ai_cmd_proposal_sha256_buf[0..model.ai_cmd_proposal_sha256_len],
+            model.ai_cmd_proposal_destructive,
+            needs_sudo,
+        ) catch {};
+        rebuildAiTranscriptRows(model);
+    }
+}
+
+fn editAiCommandProposal(model: *Model, edit: canvas.TextInputEvent) void {
+    model.ai_cmd_proposal_command.apply(edit);
+    const cmd = model.ai_cmd_proposal_command.text();
+    model.ai_cmd_proposal_destructive = model.ai_cmd_proposal_model_destructive or ai_ops.Workspace.isDestructiveCommand(cmd);
+    if (model.ai_cmd_proposal_destructive) model.ai_cmd_destructive_ack = false;
+    computeCommandSha256Into(cmd, &model.ai_cmd_proposal_sha256_buf, &model.ai_cmd_proposal_sha256_len);
+    if (model.ai_cmd_proposal_from_coordinator) {
+        if (ai_workspace) |ws| {
+            var op_buf: [64]u8 = undefined;
+            const op_id = nextAiOpId(&op_buf, "edit-prop");
+            if (ws.editCommandProposal(op_id, model.ai_cmd_proposal_id_buf[0..model.ai_cmd_proposal_id_len], model.ai_cmd_proposal_revision, cmd)) |frozen_val| {
+                var frozen = frozen_val;
+                defer frozen.deinit(ws.allocator);
+                model.ai_cmd_proposal_revision = frozen.revision;
+                copyIntoBuf(&model.ai_cmd_proposal_sha256_buf, &model.ai_cmd_proposal_sha256_len, frozen.command_sha256);
+            } else |_| {}
+        }
+    }
+}
+
+fn approveAiCommandProposal(model: *Model) void {
+    if (!model.ai_cmd_proposal_active or model.ai_cmd_proposal_running) return;
+    const cmd = std.mem.trim(u8, model.ai_cmd_proposal_command.text(), " \t\r\n");
+    if (cmd.len == 0) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Command cannot be empty.");
+        return;
+    }
+    const expected_sha = model.ai_cmd_proposal_sha256_buf[0..model.ai_cmd_proposal_sha256_len];
+    if (!ai_ops.Workspace.verifyProposalCommand(model.ai_cmd_proposal_command.text(), expected_sha)) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Proposal SHA-256 verification failed — command does not match reviewed hash.");
+        return;
+    }
+    if ((model.ai_cmd_proposal_destructive or ai_ops.Workspace.isDestructiveCommand(cmd)) and !model.ai_cmd_destructive_ack) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Destructive command detected — toggle the acknowledgement switch before running.");
+        return;
+    }
+    const slot = model.activeSlotMut() orelse {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Open a server tab to execute an approved command.");
+        return;
+    };
+    const conn = slot.session.connection orelse {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Connect to this server first to execute approved commands.");
+        return;
+    };
+    if (slot.session.state != .ready) {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Wait until the SSH connection is ready.");
+        return;
+    }
+
+    const proposal_id = model.ai_cmd_proposal_id_buf[0..model.ai_cmd_proposal_id_len];
+    if (model.ai_cmd_proposal_from_coordinator) {
+        if (ai_workspace) |ws| {
+            var op_buf: [64]u8 = undefined;
+            const op_id = nextAiOpId(&op_buf, "approve-prop");
+            _ = ws.approveCommandProposal(op_id, proposal_id, model.ai_cmd_proposal_revision, expected_sha, model.ai_cmd_destructive_ack, slot.session.terminal_key) catch {};
+        }
+    }
+
+    const key = conn.sendOpsCmd(.ai_command, proposal_id, cmd, 64 * 1024) catch |err| {
+        var ebuf: [256]u8 = undefined;
+        const emsg = std.fmt.bufPrint(&ebuf, "Failed to dispatch command: {s}", .{@errorName(err)}) catch "Failed to dispatch command";
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, emsg);
+        return;
+    };
+
+    model.ai_error_len = 0;
+    model.ai_cmd_proposal_running = true;
+    model.ai_cmd_proposal_pending_key = key;
+    model.ai_cmd_proposal_pane_id = slot.session.terminal_key;
+    copyIntoBuf(&model.ai_cmd_proposal_exec_cmd_buf, &model.ai_cmd_proposal_exec_cmd_len, cmd);
+    recordAuditEvent(model, "ai.command_approve", slot.server_id, cmd, "approved", proposal_id);
+    copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Running approved command on server...");
+}
+
+fn rejectAiCommandProposal(model: *Model) void {
+    if (!model.ai_cmd_proposal_active) return;
+    const proposal_id = model.ai_cmd_proposal_id_buf[0..model.ai_cmd_proposal_id_len];
+    const cmd = model.ai_cmd_proposal_command.text();
+    if (model.ai_cmd_proposal_from_coordinator) {
+        if (ai_workspace) |ws| {
+            var op_buf: [64]u8 = undefined;
+            const op_id = nextAiOpId(&op_buf, "reject-prop");
+            _ = ws.cancelCommandProposal(op_id, proposal_id, model.ai_cmd_proposal_revision) catch {};
+        }
+    }
+    const server_id = if (model.activeSlot()) |slot| slot.server_id else "";
+    recordAuditEvent(model, "ai.command_reject", server_id, cmd, "rejected", proposal_id);
+    model.ai_cmd_proposal_active = false;
+    model.ai_cmd_proposal_running = false;
+    model.ai_cmd_destructive_ack = false;
+    if (ai_workspace) |ws| {
+        ws.appendTranscript(.system_notice, "Operator rejected proposed command.", cmd, null, false, false) catch {};
+        rebuildAiTranscriptRows(model);
+    }
+    showToast(model, "Command proposal rejected");
+}
+
+fn handleAiCommandResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const server_id = if (tab_index < model.tabs_len) model.tabs[tab_index].server_id else "";
+    const cmd = model.ai_cmd_proposal_exec_cmd_buf[0..model.ai_cmd_proposal_exec_cmd_len];
+    const out_text = if (resp.output.len > 0) resp.output else resp.error_text;
+    const snippet_cap = @min(out_text.len, 2048);
+    const snippet = out_text[0..snippet_cap];
+
+    model.ai_cmd_proposal_running = false;
+    model.ai_cmd_proposal_active = false;
+    model.ai_cmd_proposal_pending_key = 0;
+
+    recordHistoryCommand(model, .{
+        .server_id = server_id,
+        .kind = "ai",
+        .command = cmd,
+        .exit = resp.exit_code,
+        .duration_ms = 0,
+        .output_snippet = singleLinePreview(snippet, 200),
+    });
+
+    var summary_buf: [4096]u8 = undefined;
+    const summary = std.fmt.bufPrint(&summary_buf, "Command exited {d} ({s}):\n{s}", .{
+        resp.exit_code,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        if (snippet.len > 0) snippet else "(no output)",
+    }) catch "Command completed";
+
+    recordAuditEvent(
+        model,
+        "ai.command_exec",
+        server_id,
+        cmd,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        singleLinePreview(snippet, 160),
+    );
+
+    if (ai_workspace) |ws| {
+        ws.appendTranscript(.system_notice, summary, cmd, null, false, false) catch {};
+        rebuildAiTranscriptRows(model);
+    }
+
+    var toast_buf: [96]u8 = undefined;
+    const tmsg = std.fmt.bufPrint(&toast_buf, "AI command finished (exit {d})", .{resp.exit_code}) catch "AI command finished";
+    copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, tmsg);
+    showToast(model, tmsg);
+}
+
+fn formatLeakSummaryInto(report: *const ai_ops.ai.exa.LeakReport, dest: []u8, len_out: *usize) void {
+    len_out.* = 0;
+    if (!report.hasLeaks()) {
+        copyIntoBuf(dest, len_out, "No sensitive hostnames, private IPs, or secrets detected.");
+        return;
+    }
+    for (report.findings, 0..) |f, idx| {
+        if (idx > 0) appendIntoBuf(dest, len_out, "; ");
+        appendIntoBuf(dest, len_out, leakKindLabel(f.kind));
+        appendIntoBuf(dest, len_out, ": ");
+        appendIntoBuf(dest, len_out, f.matched);
+    }
+}
+
+pub fn proposeAiWebToolForTest(
+    model: *Model,
+    turn_id: []const u8,
+    provider_call_id: []const u8,
+    tool_name: []const u8,
+    arguments_json: []const u8,
+) !void {
+    try activateAiWebToolProposal(model, turn_id, provider_call_id, tool_name, arguments_json);
+}
+
+fn activateAiWebToolProposal(
+    model: *Model,
+    turn_id: []const u8,
+    provider_call_id: []const u8,
+    tool_name: []const u8,
+    arguments_json: []const u8,
+) !void {
+    const ws = ai_workspace orelse return error.NotStarted;
+    const info = activeServerHostInfo(model);
+    const prop = try ws.proposeWebTool(turn_id, provider_call_id, tool_name, arguments_json, info.name, info.host);
+
+    copyIntoBuf(&model.ai_web_proposal_id_buf, &model.ai_web_proposal_id_len, prop.id);
+    copyIntoBuf(&model.ai_web_proposal_kind_buf, &model.ai_web_proposal_kind_len, prop.kind.name());
+    model.ai_web_proposal_is_fetch = prop.kind == .fetch_web_page;
+    copyIntoBuf(&model.ai_web_proposal_objective_buf, &model.ai_web_proposal_objective_len, prop.objective);
+
+    if (prop.kind == .fetch_web_page) {
+        var ubuf: [1024]u8 = undefined;
+        var ulen: usize = 0;
+        for (prop.urls, 0..) |u, idx| {
+            if (idx > 0) appendIntoBuf(&ubuf, &ulen, ", ");
+            appendIntoBuf(&ubuf, &ulen, u);
+        }
+        model.ai_web_proposal_input.set(ubuf[0..ulen]);
+    } else {
+        model.ai_web_proposal_input.set(prop.query orelse "");
+    }
+
+    model.ai_web_proposal_has_leaks = prop.leak_report.hasLeaks();
+    formatLeakSummaryInto(&prop.leak_report, &model.ai_web_proposal_leak_summary_buf, &model.ai_web_proposal_leak_summary_len);
+    model.ai_web_proposal_running = false;
+    model.ai_web_proposal_active = true;
+
+    ws.appendTranscript(.web_tool, prop.objective, model.ai_web_proposal_input.text(), null, false, false) catch {};
+    rebuildAiTranscriptRows(model);
+}
+
+fn editAiWebToolProposal(model: *Model, edit: canvas.TextInputEvent) void {
+    model.ai_web_proposal_input.apply(edit);
+    const ws = ai_workspace orelse return;
+    const info = activeServerHostInfo(model);
+    if (ws.scanExaQuery(model.ai_web_proposal_input.text(), info.name, info.host)) |report_val| {
+        var report = report_val;
+        defer report.deinit(ws.allocator);
+        model.ai_web_proposal_has_leaks = report.hasLeaks();
+        formatLeakSummaryInto(&report, &model.ai_web_proposal_leak_summary_buf, &model.ai_web_proposal_leak_summary_len);
+    } else |_| {}
+}
+
+fn redactAiWebToolProposal(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    const info = activeServerHostInfo(model);
+    const redacted = ws.redactExaQuery(model.ai_web_proposal_input.text(), info.name, info.host) catch return;
+    defer ws.allocator.free(redacted);
+    model.ai_web_proposal_input.set(redacted);
+    model.ai_web_proposal_has_leaks = false;
+    copyIntoBuf(&model.ai_web_proposal_leak_summary_buf, &model.ai_web_proposal_leak_summary_len, "Redacted sensitive items from query.");
+}
+
+fn approveAiWebToolProposal(model: *Model) void {
+    const ws = ai_workspace orelse return;
+    if (!model.ai_web_proposal_active or model.ai_web_proposal_running) return;
+    const pid = model.ai_web_proposal_id_buf[0..model.ai_web_proposal_id_len];
+    const prop = ws.findWebToolProposal(pid) orelse {
+        copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "Web tool proposal not found.");
+        return;
+    };
+
+    const alloc = std.heap.page_allocator;
+    const edited_text = std.mem.trim(u8, model.ai_web_proposal_input.text(), " \t\r\n");
+    if (model.ai_web_proposal_is_fetch) {
+        const new_urls = parseCommaList(ws.allocator, edited_text, ai_ops.ai.types.max_exa_urls_per_fetch) catch return;
+        for (prop.urls) |u| ws.allocator.free(u);
+        if (prop.urls.len > 0) ws.allocator.free(prop.urls);
+        prop.urls = new_urls;
+    }
+
+    const worker = alloc.create(ExaWorker) catch return;
+    worker.* = .{
+        .allocator = alloc,
+        .ws = ws,
+        .kind = .web_tool_proposal,
+        .proposal_id = alloc.dupe(u8, pid) catch {
+            alloc.destroy(worker);
+            return;
+        },
+        .edited_query = if (!model.ai_web_proposal_is_fetch and edited_text.len > 0)
+            (alloc.dupe(u8, edited_text) catch null)
+        else
+            null,
+    };
+    if (spawnExaWorker(model, worker)) {
+        model.ai_web_proposal_running = true;
+        copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Executing approved Exa web lookup...");
+    }
+}
+
+fn rejectAiWebToolProposal(model: *Model) void {
+    if (!model.ai_web_proposal_active) return;
+    const pid = model.ai_web_proposal_id_buf[0..model.ai_web_proposal_id_len];
+    if (ai_workspace) |ws| {
+        ws.cancelWebToolProposal(pid) catch {};
+        ws.appendTranscript(.system_notice, "Operator rejected Exa web tool proposal.", model.ai_web_proposal_input.text(), null, false, false) catch {};
+        rebuildAiTranscriptRows(model);
+    }
+    const server_id = if (model.activeSlot()) |slot| slot.server_id else "";
+    recordAuditEvent(model, "exa.tool_reject", server_id, model.ai_web_proposal_input.text(), "rejected", pid);
+    model.ai_web_proposal_active = false;
+    model.ai_web_proposal_running = false;
+    showToast(model, "Exa web tool proposal rejected");
+}
+
+fn harvestExaWorker(model: *Model) bool {
+    const worker = exa_worker orelse return false;
+    if (!worker.done.load(.acquire)) return false;
+    exa_worker = null;
+    defer worker.deinitAndDestroy();
+
+    switch (worker.kind) {
+        .test_connection => {
+            model.exa_test_running = false;
+            if (worker.ok) {
+                if (worker.test_result) |res| {
+                    var sbuf: [256]u8 = undefined;
+                    const msg = std.fmt.bufPrint(&sbuf, "Exa connection OK ({s} · req {s})", .{
+                        if (res.region == .eu) "EU ZDR" else "Global",
+                        res.request_id,
+                    }) catch "Exa connection passed";
+                    copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, msg);
+                } else {
+                    copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, "Exa connection passed.");
+                }
+                showToast(model, "Exa connection verified");
+            } else {
+                var ebuf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&ebuf, "Exa test failed: {s}", .{worker.errorText()}) catch "Exa test failed";
+                copyIntoBuf(&model.exa_test_status_buf, &model.exa_test_status_len, msg);
+            }
+            reloadExaConfig(model);
+        },
+        .search => {
+            model.exa_lookup_running = false;
+            if (worker.ok) {
+                if (worker.search_response) |*resp| {
+                    populateExaSearchResults(model, resp);
+                }
+                model.exa_lookup_error_len = 0;
+            } else {
+                var ebuf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&ebuf, "Exa search failed: {s}", .{worker.errorText()}) catch "Exa search failed";
+                copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, msg);
+                copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Search failed.");
+            }
+        },
+        .fetch_urls => {
+            model.exa_lookup_running = false;
+            if (worker.ok) {
+                if (worker.contents_response) |*resp| {
+                    populateExaContentsResults(model, resp);
+                }
+                model.exa_lookup_error_len = 0;
+            } else {
+                var ebuf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&ebuf, "Exa fetch failed: {s}", .{worker.errorText()}) catch "Exa fetch failed";
+                copyIntoBuf(&model.exa_lookup_error_buf, &model.exa_lookup_error_len, msg);
+                copyIntoBuf(&model.exa_lookup_status_buf, &model.exa_lookup_status_len, "Fetch failed.");
+            }
+        },
+        .web_tool_proposal => {
+            model.ai_web_proposal_running = false;
+            if (worker.ok) {
+                const ws = worker.ws;
+                if (ws.findWebToolProposal(worker.proposal_id)) |prop| {
+                    if (prop.result_context_text) |snippet| {
+                        if (snippet.len > 0) {
+                            const excerpt = ai_ops.ai.exa.WebExcerpt{
+                                .url = if (prop.urls.len > 0) prop.urls[0] else @constCast("https://exa.ai/search"),
+                                .title = prop.objective,
+                                .source_kind = if (prop.kind == .fetch_web_page) .fetched_page else .search_highlight,
+                                .excerpt = snippet,
+                            };
+                            ws.attachWebExcerpt(excerpt) catch {};
+                            rebuildAiAttachedExcerpts(model);
+                        }
+                        ws.appendTranscript(.web_tool, if (snippet.len > 0) singleLinePreview(snippet, 400) else "Exa lookup completed.", prop.query, null, false, false) catch {};
+                    } else {
+                        ws.appendTranscript(.web_tool, "Exa lookup completed.", prop.query, null, false, false) catch {};
+                    }
+                    rebuildAiTranscriptRows(model);
+                }
+                const server_id = if (model.activeSlot()) |slot| slot.server_id else "";
+                recordAuditEvent(model, "exa.tool_approve", server_id, worker.proposal_id, "ok", "Attached bounded web excerpts");
+                model.ai_web_proposal_active = false;
+                copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, "Exa tool results attached to context.");
+                showToast(model, "Exa lookup attached to context");
+            } else {
+                var ebuf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&ebuf, "Exa tool execution failed: {s}", .{worker.errorText()}) catch "Exa tool failed";
+                copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, msg);
+            }
+        },
+    }
+    return true;
+}
+
+pub fn waitForExaWorkerForTest(model: *Model) void {
+    var spins: usize = 0;
+    while (exa_worker != null and spins < 5000) : (spins += 1) {
+        if (harvestExaWorker(model)) break;
+        if (ai_io_ready) {
+            std.Io.sleep(app_io, std.Io.Duration.fromMilliseconds(2), .awake) catch {};
+        } else {
+            std.atomic.spinLoopHint();
+        }
+    }
+}
+
+fn processAiTurnEvent(model: *Model, ws: *ai_ops.Workspace, event: *const ai_ops.ai.events.Event) void {
+    const alloc = std.heap.page_allocator;
+    if (std.mem.eql(u8, event.type, "assistant.message")) {
+        const Payload = struct { message: ?[]const u8 = null, explanation: ?[]const u8 = null };
+        if (std.json.parseFromSlice(Payload, alloc, event.payload_json, .{ .ignore_unknown_fields = true })) |parsed| {
+            defer parsed.deinit();
+            if (parsed.value.message) |m| {
+                ws.appendTranscript(.assistant, m, null, null, false, false) catch {};
+                rebuildAiTranscriptRows(model);
+            }
+        } else |_| {}
+    } else if (std.mem.eql(u8, event.type, "question.ready")) {
+        const Payload = struct { question: ?[]const u8 = null };
+        if (std.json.parseFromSlice(Payload, alloc, event.payload_json, .{ .ignore_unknown_fields = true })) |parsed| {
+            defer parsed.deinit();
+            if (parsed.value.question) |q| {
+                ws.appendTranscript(.question, q, null, null, false, false) catch {};
+                rebuildAiTranscriptRows(model);
+            }
+        } else |_| {}
+    } else if (std.mem.eql(u8, event.type, "proposal.ready")) {
+        const PropObj = struct {
+            id: ?[]const u8 = null,
+            revision: ?u64 = null,
+            command: ?[]const u8 = null,
+            command_sha256: ?[]const u8 = null,
+            explanation: ?[]const u8 = null,
+            model_destructive: ?bool = null,
+            needs_sudo: ?bool = null,
+        };
+        const Payload = struct { proposal: ?PropObj = null };
+        if (std.json.parseFromSlice(Payload, alloc, event.payload_json, .{ .ignore_unknown_fields = true })) |parsed| {
+            defer parsed.deinit();
+            if (parsed.value.proposal) |p| {
+                activateAiCommandProposal(
+                    model,
+                    p.id orelse "prop-1",
+                    p.revision orelse 1,
+                    true,
+                    p.command orelse "",
+                    p.command_sha256,
+                    p.explanation orelse "Proposed command awaiting operator approval.",
+                    p.model_destructive orelse false,
+                    p.needs_sudo orelse false,
+                );
+            }
+        } else |_| {}
+    } else if (std.mem.eql(u8, event.type, "exa.proposal_ready")) {
+        if (std.json.parseFromSlice(std.json.Value, alloc, event.payload_json, .{})) |parsed| {
+            defer parsed.deinit();
+            if (parsed.value == .object) {
+                const obj = parsed.value.object;
+                const tool_name = if (obj.get("tool_name")) |v| (if (v == .string) v.string else "search_web_docs") else "search_web_docs";
+                const call_id = if (obj.get("provider_call_id")) |v| (if (v == .string) v.string else "call_exa") else "call_exa";
+                if (obj.get("arguments")) |args_val| {
+                    var out: std.Io.Writer.Allocating = .init(alloc);
+                    defer out.deinit();
+                    std.json.Stringify.value(args_val, .{}, &out.writer) catch return;
+                    activateAiWebToolProposal(
+                        model,
+                        model.ai_active_turn_id_buf[0..model.ai_active_turn_id_len],
+                        call_id,
+                        tool_name,
+                        out.writer.buffered(),
+                    ) catch {};
+                }
+            }
+        } else |_| {}
+    } else if (std.mem.eql(u8, event.type, "turn.failed")) {
+        const Payload = struct { @"error": ?[]const u8 = null };
+        if (std.json.parseFromSlice(Payload, alloc, event.payload_json, .{ .ignore_unknown_fields = true })) |parsed| {
+            defer parsed.deinit();
+            copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, parsed.value.@"error" orelse "AI turn failed.");
+        } else |_| {
+            copyIntoBuf(&model.ai_error_buf, &model.ai_error_len, "AI turn failed.");
+        }
+    }
+}
+
+fn pumpAiWorkspace(model: *Model, refresh_needed: *bool) void {
+    if (harvestExaWorker(model)) {
+        refresh_needed.* = true;
+    }
+
+    const ws = ai_workspace orelse return;
+
+    if (model.ai_provider_test_running and model.ai_provider_test_op_len > 0) {
+        const op_id = model.ai_provider_test_op_buf[0..model.ai_provider_test_op_len];
+        if (ws.pollProviderTest(op_id, model.ai_provider_test_cursor, false)) |res_val| {
+            var res = res_val;
+            defer res.poll.deinit(ws.allocator);
+            model.ai_provider_test_cursor = res.poll.cursor;
+            if (res.state.terminal()) {
+                model.ai_provider_test_running = false;
+                const msg: []const u8 = switch (res.state) {
+                    .passed => "Provider test passed.",
+                    .failed => "Provider test failed — check base URL, model, and API key.",
+                    .canceled => "Provider test canceled.",
+                    else => "Provider test finished.",
+                };
+                copyIntoBuf(&model.ai_provider_test_status_buf, &model.ai_provider_test_status_len, msg);
+                reloadAiProviders(model);
+                refresh_needed.* = true;
+            }
+        } else |_| {
+            model.ai_provider_test_running = false;
+            refresh_needed.* = true;
+        }
+    }
+
+    if (model.ai_turn_running and model.ai_active_turn_id_len > 0) {
+        const turn_id = model.ai_active_turn_id_buf[0..model.ai_active_turn_id_len];
+        if (ws.pollTurn(turn_id, model.ai_active_turn_cursor, false)) |res_val| {
+            var res = res_val;
+            defer res.poll.deinit(ws.allocator);
+            model.ai_active_turn_cursor = res.poll.cursor;
+            for (res.poll.events) |*ev| {
+                processAiTurnEvent(model, ws, ev);
+                refresh_needed.* = true;
+            }
+            if (res.state.terminal() or res.state == .awaiting_approval) {
+                model.ai_turn_running = false;
+                const st_msg: []const u8 = switch (res.state) {
+                    .awaiting_approval => "Awaiting operator approval",
+                    .completed => "Ready",
+                    .canceled => "Turn canceled",
+                    .failed, .interrupted, .recovery_required => "Turn failed",
+                    else => "Ready",
+                };
+                copyIntoBuf(&model.ai_turn_status_buf, &model.ai_turn_status_len, st_msg);
+                refresh_needed.* = true;
+            }
+        } else |_| {
+            model.ai_turn_running = false;
+            refresh_needed.* = true;
+        }
+    }
+}
+
 fn handleCredentialResult(model: *Model, result: native_sdk.EffectCredentialsResult) void {
+    if (takeAiPendingCred(model, result.key)) |pending| {
+        const pid = pending.provider_id_buf[0..pending.provider_id_len];
+        switch (pending.kind) {
+            .provider_get => {
+                if (result.outcome == .ok and result.bytes.len > 0) {
+                    if (ai_workspace) |ws| {
+                        ws.injectProviderSecret(pid, result.bytes) catch {};
+                        reloadAiProviders(model);
+                    }
+                }
+            },
+            .exa_get => {
+                if (result.outcome == .ok and result.bytes.len > 0) {
+                    if (ai_workspace) |ws| {
+                        var cfg = ws.injectExaSecret(result.bytes) catch null;
+                        if (cfg) |*c| c.deinit(ws.allocator);
+                        reloadExaConfig(model);
+                    }
+                }
+            },
+            .provider_set => {
+                if (result.outcome != .ok) {
+                    copyIntoBuf(&model.ai_provider_error_buf, &model.ai_provider_error_len, "OS keychain rejected saving provider API key.");
+                }
+            },
+            .exa_set => {
+                if (result.outcome != .ok) {
+                    copyIntoBuf(&model.exa_config_status_buf, &model.exa_config_status_len, "OS keychain rejected saving Exa API key.");
+                }
+            },
+            .provider_delete, .exa_delete, .none => {},
+        }
+        return;
+    }
+
     if (result.operation == .get) {
         var target_index: ?usize = null;
         for (0..model.tabs_len) |index| {
@@ -10763,6 +13368,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
                 drainSession(model, index, &refresh_needed);
             }
             if (model.broadcast_running) pumpBroadcastJob(model);
+            pumpAiWorkspace(model, &refresh_needed);
             reapRetiredConnections(false);
             if (refresh_needed) refreshShell(model);
         },
@@ -10785,6 +13391,131 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             ensureVaultDefaultPath(model);
         },
         .settings_credentials => model.settings_section = .credentials,
+        .settings_ai_exa => {
+            model.settings_section = .ai_exa;
+            reloadAiWorkspaceState(model);
+            if (model.ai_provider_editing_id_len == 0 and model.ai_providers_list.len > 0) {
+                loadAiProviderIntoForm(model, 0);
+            } else if (model.ai_providers_list.len == 0 and model.ai_provider_base_url_buf.text().len == 0) {
+                resetAiProviderForm(model);
+            }
+        },
+        .open_ai_settings => {
+            model.palette_open = false;
+            model.settings_open = true;
+            model.settings_section = .ai_exa;
+            reloadAiWorkspaceState(model);
+            if (model.ai_provider_editing_id_len == 0 and model.ai_providers_list.len > 0) {
+                loadAiProviderIntoForm(model, 0);
+            } else if (model.ai_providers_list.len == 0 and model.ai_provider_base_url_buf.text().len == 0) {
+                resetAiProviderForm(model);
+            }
+            model.status_line = "AI & Exa Settings";
+        },
+        .open_server_ai => |id| {
+            openTab(model, id, .ai);
+            reloadAiWorkspaceState(model);
+            syncAiContextSummary(model);
+        },
+        .ai_provider_new => resetAiProviderForm(model),
+        .ai_provider_select => |idx| selectAiProviderByIndex(model, idx),
+        .ai_provider_edit_row => |idx| loadAiProviderIntoForm(model, idx),
+        .ai_provider_name_edit => |edit| model.ai_provider_name_buf.apply(edit),
+        .ai_provider_base_url_edit => |edit| model.ai_provider_base_url_buf.apply(edit),
+        .ai_provider_model_edit => |edit| model.ai_provider_model_buf.apply(edit),
+        .ai_provider_apikey_edit => |edit| model.ai_provider_apikey_buf.apply(edit),
+        .ai_provider_adapter_responses => model.ai_provider_adapter_is_chat = false,
+        .ai_provider_adapter_chat => model.ai_provider_adapter_is_chat = true,
+        .ai_provider_tool_native => model.ai_provider_tool_is_native = true,
+        .ai_provider_tool_structured => model.ai_provider_tool_is_native = false,
+        .ai_provider_save => saveAiProvider(model, fx),
+        .ai_provider_delete => deleteAiProvider(model, fx),
+        .ai_provider_save_key => saveAiProviderKey(model, fx),
+        .ai_provider_forget_key => forgetAiProviderKey(model, fx),
+        .ai_provider_test => startAiProviderTest(model),
+        .exa_toggle_enabled => {
+            model.exa_enabled_flag = !model.exa_enabled_flag;
+            saveExaConfig(model);
+        },
+        .exa_region_us => {
+            model.exa_region_is_eu = false;
+            saveExaConfig(model);
+        },
+        .exa_region_eu => {
+            model.exa_region_is_eu = true;
+            saveExaConfig(model);
+        },
+        .exa_mode_auto => {
+            model.exa_mode_is_lite = false;
+            saveExaConfig(model);
+        },
+        .exa_mode_lite => {
+            model.exa_mode_is_lite = true;
+            saveExaConfig(model);
+        },
+        .exa_default_domains_edit => |edit| model.exa_default_domains_buf.apply(edit),
+        .exa_save_config => saveExaConfig(model),
+        .exa_apikey_edit => |edit| model.exa_apikey_buf.apply(edit),
+        .exa_save_key => saveExaApiKey(model, fx),
+        .exa_forget_key => forgetExaApiKey(model, fx),
+        .exa_test_connection => startExaTestConnection(model),
+        .ai_toggle_disclosure => {
+            model.ai_disclosure_accepted_flag = !model.ai_disclosure_accepted_flag;
+            if (ai_workspace) |ws| ws.setDisclosureAccepted(model.ai_disclosure_accepted_flag);
+            model.ai_error_len = 0;
+        },
+        .ai_toggle_include_logs => {
+            model.ai_include_logs_flag = !model.ai_include_logs_flag;
+            if (ai_workspace) |ws| ws.setDisclosureAccepted(false);
+            model.ai_disclosure_accepted_flag = false;
+            syncAiContextSummary(model);
+        },
+        .ai_remove_excerpt => |idx| {
+            if (ai_workspace) |ws| ws.removeWebExcerpt(idx);
+            rebuildAiAttachedExcerpts(model);
+        },
+        .ai_clear_excerpts => {
+            if (ai_workspace) |ws| ws.clearWebExcerpts();
+            rebuildAiAttachedExcerpts(model);
+            showToast(model, "Cleared attached web excerpts");
+        },
+        .exa_lookup_mode_search => {
+            model.exa_lookup_is_fetch = false;
+            model.exa_leak_warning_open = false;
+        },
+        .exa_lookup_mode_fetch => {
+            model.exa_lookup_is_fetch = true;
+            model.exa_leak_warning_open = false;
+        },
+        .exa_query_edit => |edit| {
+            model.exa_query_buf.apply(edit);
+            model.exa_leak_warning_open = false;
+        },
+        .exa_domains_edit => |edit| model.exa_domains_buf.apply(edit),
+        .exa_run_lookup => runExaLookupWithGuard(model, false),
+        .exa_cancel_lookup => cancelActiveExaWorker(model),
+        .exa_redact_and_run => redactAndRunExaLookup(model),
+        .exa_send_anyway => runExaLookupWithGuard(model, true),
+        .exa_dismiss_leak_warning => {
+            model.exa_leak_warning_open = false;
+            clearExaLeakRows(model);
+        },
+        .exa_attach_result => |idx| attachExaResultByIndex(model, idx),
+        .ai_composer_edit => |edit| model.ai_composer_buf.apply(edit),
+        .ai_send_message => sendAiComposerMessage(model),
+        .ai_cancel_turn => cancelActiveAiTurn(model),
+        .ai_clear_chat => clearAiConversation(model),
+        .ai_cmd_proposal_edit => |edit| editAiCommandProposal(model, edit),
+        .ai_toggle_destructive_ack => {
+            model.ai_cmd_destructive_ack = !model.ai_cmd_destructive_ack;
+            model.ai_error_len = 0;
+        },
+        .ai_cmd_proposal_approve => approveAiCommandProposal(model),
+        .ai_cmd_proposal_reject => rejectAiCommandProposal(model),
+        .ai_web_proposal_edit => |edit| editAiWebToolProposal(model, edit),
+        .ai_web_proposal_redact => redactAiWebToolProposal(model),
+        .ai_web_proposal_approve => approveAiWebToolProposal(model),
+        .ai_web_proposal_reject => rejectAiWebToolProposal(model),
         .close_settings => model.settings_open = false,
         .toggle_theme => model.dark = !model.dark,
         .theme_light => model.dark = false,
@@ -10993,6 +13724,9 @@ pub fn initFx(model: *Model, fx: *Effects) void {
         .mode = .repeating,
         .on_fire = Effects.timerMsg(.drain),
     });
+    if (ai_workspace != null) {
+        requestStoredAiCredentials(model, fx);
+    }
 }
 
 pub const AppUi = canvas.Ui(Msg);
@@ -11035,6 +13769,7 @@ pub fn prepare(init: std.process.Init) void {
         history_journal = logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir) catch null;
         initAutomationStoresForDir(init.io, data_dir) catch {};
         initSecurityStoresForDir(init.io, data_dir) catch {};
+        initAiWorkspaceForDir(init.io, data_dir) catch {};
     }
 }
 
@@ -11045,6 +13780,7 @@ pub fn loadInitialProfiles(model: *Model) void {
     reloadDeployProfiles(model);
     reloadBackupJobs(model);
     ensureVaultDefaultPath(model);
+    reloadAiWorkspaceState(model);
 }
 
 pub fn setAppHandle(app: *OarsApp) void {
@@ -11083,6 +13819,7 @@ pub fn shutdown() void {
     deinitHistoryJournal();
     deinitAutomationStores();
     deinitSecurityStores();
+    deinitAiWorkspace();
     reapRetiredConnections(true);
     transport_connections = [_]?*Connection{null} ** max_terminal_keys;
     app_handle = null;

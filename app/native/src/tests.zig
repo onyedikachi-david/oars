@@ -19,6 +19,7 @@ test {
     _ = @import("ops_automation.zig");
     _ = @import("vnc_ops.zig");
     _ = @import("ops_security.zig");
+    _ = @import("ai_ops.zig");
 }
 
 const sample_servers = [_]servers.Server{
@@ -1542,4 +1543,310 @@ test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check,
     try testing.expect(std.mem.indexOf(u8, imported_bytes, "10.10.0.5") != null);
 
     main.update(&model, .close_settings, &fx);
+}
+
+const TestMockExaHttp = struct {
+    body: []const u8,
+    eu_header: []const u8 = "",
+    calls: usize = 0,
+
+    fn postJson(
+        context: ?*anyopaque,
+        allocator: std.mem.Allocator,
+        _: std.Io,
+        _: []const u8,
+        _: *const app_module.ai_ops.ai.credentials.SecretBuffer,
+        _: []const u8,
+        _: usize,
+        _: *app_module.ai_ops.ai.transport.Cancellation,
+        _: app_module.ai_ops.ai.transport.Timeouts,
+    ) app_module.ai_ops.ai.transport.Error!app_module.ai_ops.ai.transport.JsonResponse {
+        const self: *TestMockExaHttp = @ptrCast(@alignCast(context.?));
+        self.calls += 1;
+        var resp = app_module.ai_ops.ai.transport.JsonResponse{
+            .status = 200,
+            .body = allocator.dupe(u8, self.body) catch return error.OutOfMemory,
+        };
+        const ct = "application/json";
+        @memcpy(resp.content_type[0..ct.len], ct);
+        resp.content_type_len = ct.len;
+        const rid = "req-ui-test-1";
+        @memcpy(resp.provider_request_id[0..rid.len], rid);
+        resp.provider_request_id_len = rid.len;
+        const eu_len = @min(self.eu_header.len, resp.exa_processing_region.len);
+        @memcpy(resp.exa_processing_region[0..eu_len], self.eu_header[0..eu_len]);
+        resp.exa_processing_region_len = eu_len;
+        return resp;
+    }
+
+    fn transport(self: *TestMockExaHttp) app_module.ai_ops.ai.exa.HttpTransport {
+        return .{ .context = self, .post_json_fn = postJson };
+    }
+};
+
+test "Slice 3.4: Settings AI & Exa provider CRUD, OS keychain isolation, US/EU Exa config, and Command Palette AI" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initAiWorkspaceForDir(io, dir_path);
+    defer app_module.deinitAiWorkspace();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Open Settings directly to AI & Exa and render cleanly.
+    main.update(&model, .open_ai_settings, &fx);
+    try testing.expect(model.settings_visible());
+    try testing.expect(model.settings_is_ai_exa());
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "AI PROVIDERS (ai.json)");
+    _ = try expectByText(tree.root, .text, "EXA WEB & DOCS RETRIEVAL (BYOK, OPT-IN)");
+
+    // 2. Add provider #1 (OpenAI Responses + Native function + OS keychain API key).
+    main.update(&model, .ai_provider_new, &fx);
+    model.ai_provider_name_buf.set("OpenAI Prod");
+    model.ai_provider_base_url_buf.set("https://api.openai.com/v1");
+    model.ai_provider_model_buf.set("gpt-5");
+    model.ai_provider_apikey_buf.set("sk-secret-never-in-json-12345");
+    main.update(&model, .ai_provider_adapter_responses, &fx);
+    main.update(&model, .ai_provider_tool_native, &fx);
+    main.update(&model, .ai_provider_save, &fx);
+    try testing.expect(!model.ai_provider_has_error());
+    try testing.expectEqual(@as(usize, 1), model.ai_provider_rows().len);
+    try testing.expectEqualStrings("OpenAI Prod", model.ai_provider_rows()[0].name);
+    try testing.expect(model.ai_provider_rows()[0].has_key);
+    try testing.expectEqualStrings("", model.ai_provider_apikey_text());
+
+    // Verify API key is NEVER written to ai.json!
+    const ai_json_path = try std.fs.path.join(testing.allocator, &.{ dir_path, "ai.json" });
+    defer testing.allocator.free(ai_json_path);
+    const ai_json_bytes = try std.Io.Dir.cwd().readFileAlloc(io, ai_json_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(ai_json_bytes);
+    try testing.expect(std.mem.indexOf(u8, ai_json_bytes, "sk-secret-never-in-json-12345") == null);
+
+    // 3. Add provider #2 (Chat Completions + Structured), select #1, then delete #2.
+    main.update(&model, .ai_provider_new, &fx);
+    model.ai_provider_name_buf.set("Local Gateway");
+    model.ai_provider_base_url_buf.set("https://llm.example.com/v1");
+    model.ai_provider_model_buf.set("llama-3.3");
+    main.update(&model, .ai_provider_adapter_chat, &fx);
+    main.update(&model, .ai_provider_tool_structured, &fx);
+    main.update(&model, .ai_provider_save, &fx);
+    try testing.expectEqual(@as(usize, 2), model.ai_provider_rows().len);
+    main.update(&model, .{ .ai_provider_select = 0 }, &fx);
+    try testing.expect(std.mem.indexOf(u8, model.ai_selected_provider_label(), "OpenAI Prod") != null);
+    main.update(&model, .{ .ai_provider_edit_row = 1 }, &fx);
+    main.update(&model, .ai_provider_delete, &fx);
+    try testing.expectEqual(@as(usize, 1), model.ai_provider_rows().len);
+
+    // 4. Configure Exa BYOK: enable, switch to EU residency, Lite -> Auto, default domains, OS keychain key.
+    main.update(&model, .exa_toggle_enabled, &fx);
+    try testing.expect(model.exa_enabled());
+    main.update(&model, .exa_region_eu, &fx);
+    try testing.expect(model.exa_is_eu());
+    try testing.expectEqualStrings("EU · api.eu.exa.ai", model.exa_region_label());
+    main.update(&model, .exa_mode_lite, &fx);
+    try testing.expect(model.exa_is_lite());
+    main.update(&model, .exa_mode_auto, &fx);
+    try testing.expect(model.exa_is_auto());
+    model.exa_default_domains_buf.set("nginx.org, docs.docker.com");
+    main.update(&model, .exa_save_config, &fx);
+    model.exa_apikey_buf.set("exa-eu-secret-key-9999");
+    main.update(&model, .exa_save_key, &fx);
+    try testing.expectEqualStrings("", model.exa_apikey_text());
+    try testing.expect(std.mem.indexOf(u8, model.exa_status_badge(), "EU ZDR") != null);
+
+    // Verify Exa API key is NEVER written to exa.json!
+    const exa_json_path = try std.fs.path.join(testing.allocator, &.{ dir_path, "exa.json" });
+    defer testing.allocator.free(exa_json_path);
+    const exa_json_bytes = try std.Io.Dir.cwd().readFileAlloc(io, exa_json_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(exa_json_bytes);
+    try testing.expect(std.mem.indexOf(u8, exa_json_bytes, "exa-eu-secret-key-9999") == null);
+
+    // Test Exa connection via background worker with mock EU ZDR transport.
+    const ws = app_module.getAiWorkspaceForTest().?;
+    var mock_exa = TestMockExaHttp{
+        .body = "{\"requestId\":\"req-ui-test-1\",\"results\":[{\"title\":\"Linux uname\",\"url\":\"https://man7.org/linux/man-pages/man1/uname.1.html\",\"highlights\":[\"uname prints system info\"]}]}",
+        .eu_header = "eu",
+    };
+    ws.exa_http = mock_exa.transport();
+    main.update(&model, .exa_test_connection, &fx);
+    app_module.waitForExaWorkerForTest(&model);
+    try testing.expect(!model.exa_is_testing());
+    try testing.expect(std.mem.indexOf(u8, model.exa_test_status_text(), "EU ZDR") != null);
+
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .button, "Test Exa");
+    main.update(&model, .close_settings, &fx);
+
+    // 5. Command Palette includes AI view when a server tab is open.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .open_palette, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "AI");
+    main.update(&model, .show_ai, &fx);
+    try testing.expect(model.slot_a0()[0].is_ai);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+}
+
+test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach, reviewed command & Phase 2 Exa proposals" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initAiWorkspaceForDir(io, dir_path);
+    defer app_module.deinitAiWorkspace();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Seed Exa enabled + key bound + mock Exa transport.
+    const ws = app_module.getAiWorkspaceForTest().?;
+    var exa_cfg = try ws.saveExaConfig(.{ .enabled = true, .region = .us, .default_type = .auto });
+    exa_cfg.deinit(ws.allocator);
+    var bound_cfg = try ws.injectExaSecret("exa-live-test-key");
+    bound_cfg.deinit(ws.allocator);
+
+    var mock_exa = TestMockExaHttp{
+        .body = "{\"requestId\":\"req-search-1\",\"results\":[{\"title\":\"Nginx HTTP/2 Module\",\"url\":\"https://nginx.org/en/docs/http/ngx_http_v2_module.html\",\"highlights\":[\"Use the http2 directive instead of listen ... http2.\"]}],\"costDollars\":{\"total\":0.007}}",
+    };
+    ws.exa_http = mock_exa.transport();
+
+    // 1. Top-level AI Context section renders cleanly.
+    main.update(&model, .show_ai_context, &fx);
+    try testing.expect(model.is_ai_context());
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "AI ASSISTANT & EXA RETRIEVAL");
+    _ = try expectByText(tree.root, .text, "EXA PHASE 1 — DOCS & ADVISORY LOOKUP");
+
+    // 2. Jump directly into server "1" AI pane and render Liquid Glass layout.
+    main.update(&model, .{ .open_server_ai = "1" }, &fx);
+    try testing.expect(model.slot_a0()[0].is_ai);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "AI ASSISTANT · prod-web-1");
+    _ = try expectByText(tree.root, .text, "REVIEWED CONTEXT");
+    _ = try expectByText(tree.root, .text, "CONVERSATION & REVIEWED TOOLS");
+
+    // 3. Exa Phase 1 Leak Scanner Guard blocks sensitive query, then Redact & Search succeeds.
+    model.exa_query_buf.set("nginx 502 error on prod-web-1 10.0.0.11 password=topsecret");
+    main.update(&model, .exa_run_lookup, &fx);
+    try testing.expect(model.exa_leak_warning_visible());
+    try testing.expect(model.exa_leak_rows().len >= 2);
+    try testing.expectEqual(@as(usize, 0), mock_exa.calls);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "LEAK SCANNER GUARD");
+    _ = try expectByText(tree.root, .button, "Redact & Search");
+    _ = try expectByText(tree.root, .button, "Send anyway");
+
+    main.update(&model, .exa_redact_and_run, &fx);
+    app_module.waitForExaWorkerForTest(&model);
+    try testing.expect(!model.exa_leak_warning_visible());
+    try testing.expect(std.mem.indexOf(u8, model.exa_query_text(), "[REDACTED]") != null);
+    try testing.expectEqual(@as(usize, 1), mock_exa.calls);
+    try testing.expectEqual(@as(usize, 1), model.exa_result_rows().len);
+    try testing.expectEqualStrings("Nginx HTTP/2 Module", model.exa_result_rows()[0].title);
+
+    // 4. Attach Exa result to reviewed context, verify disclosure resets, then clear.
+    main.update(&model, .ai_toggle_disclosure, &fx);
+    try testing.expect(model.ai_disclosure_accepted());
+    main.update(&model, .{ .exa_attach_result = 0 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.ai_attached_excerpt_rows().len);
+    try testing.expect(!model.ai_disclosure_accepted());
+    try testing.expect(std.mem.indexOf(u8, model.ai_web_budget_text(), "1/5 excerpts") != null);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "Nginx HTTP/2 Module");
+    main.update(&model, .ai_clear_excerpts, &fx);
+    try testing.expect(model.ai_attached_excerpts_empty());
+
+    // 5. Reviewed Command Proposal (19): destructive flagging, SHA-256 verification, OpsCmd execution + audit journal.
+    try app_module.attachMockConnectionForTest(&model, 0);
+    defer app_module.detachMockConnectionForTest(&model, 0);
+
+    app_module.setAiCommandProposalForTest(
+        &model,
+        "prop-rm-1",
+        "rm -rf /tmp/nginx-cache/*",
+        "Clear stale proxy cache files.",
+        false,
+        false,
+    );
+    try testing.expect(model.ai_cmd_proposal_visible());
+    try testing.expect(model.ai_cmd_proposal_is_destructive());
+    try testing.expect(model.ai_cmd_proposal_hash_valid());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "REVIEWED COMMAND PROPOSAL");
+    _ = try expectByText(tree.root, .text, "Destructive command — review carefully before approving");
+
+    // Refuses without explicit destructive acknowledgement.
+    main.update(&model, .ai_cmd_proposal_approve, &fx);
+    try testing.expect(model.ai_has_error());
+    try testing.expect(!model.ai_cmd_proposal_is_running());
+
+    // Acknowledge destructive warning and approve -> dispatches over .ai_command OpsCmd.
+    main.update(&model, .ai_toggle_destructive_ack, &fx);
+    main.update(&model, .ai_cmd_proposal_approve, &fx);
+    try testing.expect(model.ai_cmd_proposal_is_running());
+    var cmd_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer cmd_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.ai_command, cmd_req.tag);
+    try testing.expectEqualStrings("prop-rm-1", cmd_req.item_id);
+    try testing.expectEqualStrings("rm -rf /tmp/nginx-cache/*", cmd_req.command);
+
+    // Complete remote command and drain -> feeds transcript, history journal, and audit trail!
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, cmd_req.key, .ai_command, "prop-rm-1", true, 0, "removed 4 cached files\n", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expect(!model.ai_cmd_proposal_visible());
+    try testing.expect(!model.ai_cmd_proposal_is_running());
+    try testing.expect(model.ai_transcript_rows().len >= 2);
+    main.update(&model, .history_refresh, &fx);
+    try testing.expect(model.history_rows().len >= 1);
+    try testing.expectEqualStrings("ai", model.history_rows()[0].kind);
+    try testing.expect(model.audit_rows().len >= 2);
+
+    // 6. Phase 2 Reviewed Exa Tool Proposal: leak detect -> redact -> approve -> attach; plus reject flow.
+    const args_json = "{\"query\":\"nginx 1.26 http2 on 10.0.0.11\",\"objective\":\"Verify nginx HTTP/2 directive syntax\",\"include_domains\":[\"nginx.org\"],\"max_age_hours\":null}";
+    try app_module.proposeAiWebToolForTest(&model, "turn-1", "call_exa_1", "search_web_docs", args_json);
+    try testing.expect(model.ai_web_proposal_visible());
+    try testing.expect(model.ai_web_proposal_leaks_detected());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "REVIEWED EXA TOOL PROPOSAL · search_web_docs");
+
+    main.update(&model, .ai_web_proposal_redact, &fx);
+    try testing.expect(!model.ai_web_proposal_leaks_detected());
+    main.update(&model, .ai_web_proposal_approve, &fx);
+    app_module.waitForExaWorkerForTest(&model);
+    try testing.expect(!model.ai_web_proposal_visible());
+    try testing.expectEqual(@as(usize, 2), mock_exa.calls);
+    try testing.expectEqual(@as(usize, 1), model.ai_attached_excerpt_rows().len);
+
+    // Reject lifecycle for Phase 2 fetch_web_page proposal.
+    const fetch_args = "{\"urls\":[\"https://nginx.org/en/docs/http/ngx_http_v2_module.html\"],\"objective\":\"Read official nginx docs\",\"max_age_hours\":null}";
+    try app_module.proposeAiWebToolForTest(&model, "turn-2", "call_exa_2", "fetch_web_page", fetch_args);
+    try testing.expect(model.ai_web_proposal_visible());
+    main.update(&model, .ai_web_proposal_reject, &fx);
+    try testing.expect(!model.ai_web_proposal_visible());
+
+    app_module.detachMockConnectionForTest(&model, 0);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
 }
