@@ -2369,4 +2369,16 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     const server_tree = try buildTree(arena, &model);
     _ = try expectByText(server_tree.root, .button, "VNC");
     _ = try expectByText(server_tree.root, .button, "AI");
+
+    // 6. Conditional disclosure: Key inputs only appear for Key auth; Jump Host hides with 0 candidates; Exa & AI provider forms hide until toggled/opened.
+    var empty_model = main.initialModel();
+    main.update(&empty_model, .open_add_profile, &fx);
+    try testing.expect(!empty_model.editor_has_jump_candidates());
+    try testing.expect(!empty_model.editor_is_key());
+    try testing.expect(!empty_model.ai_provider_form_visible());
+    try testing.expect(!empty_model.exa_enabled());
+    main.update(&empty_model, .ai_provider_new, &fx);
+    try testing.expect(empty_model.ai_provider_form_visible());
+    main.update(&empty_model, .ai_provider_cancel, &fx);
+    try testing.expect(!empty_model.ai_provider_form_visible());
 }

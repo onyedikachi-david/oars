@@ -3153,7 +3153,7 @@
                                 <button size="sm" variant="secondary" icon="plus" on-press="ai_provider_new">New provider</button>
                               </row>
                               <if test="{ai_providers_empty}">
-                                <text foreground="text_muted" wrap="true">No AI providers saved yet. Add an OpenAI-compatible provider below.</text>
+                                <text foreground="text_muted" wrap="true">No AI providers saved yet. Click New provider to add an OpenAI-compatible endpoint.</text>
                               </if>
                               <else>
                                 <for each="ai_provider_rows" key="index" as="pr">
@@ -3190,43 +3190,52 @@
                                     <button size="sm" variant="ghost" on-press="ai_provider_edit_row:{pr.index}">Edit</button>
                                   </row>
                                 </for>
-                              </else>
-                              <input text="{ai_provider_name_text}" label="Provider display name" placeholder="OpenAI Production" on-input="ai_provider_name_edit" size="sm" />
-                              <row gap="8" cross="center">
-                                <text foreground="text_muted">Protocol</text>
-                                <button size="sm" selected="{ai_provider_is_responses}" on-press="ai_provider_adapter_responses">OpenAI Responses</button>
-                                <button size="sm" selected="{ai_provider_is_chat}" on-press="ai_provider_adapter_chat">Chat Completions</button>
-                              </row>
-                              <row gap="8" cross="center">
-                                <text foreground="text_muted">Tool mode</text>
-                                <button size="sm" selected="{ai_provider_is_tool_native}" on-press="ai_provider_tool_native">Native function</button>
-                                <button size="sm" selected="{ai_provider_is_tool_structured}" on-press="ai_provider_tool_structured">Structured result</button>
-                              </row>
-                              <input text="{ai_provider_base_url_text}" label="Base URL" placeholder="https://api.openai.com/v1" on-input="ai_provider_base_url_edit" size="sm" />
-                              <input text="{ai_provider_model_text}" label="Model" placeholder="gpt-5" on-input="ai_provider_model_edit" size="sm" />
-                              <row gap="8" cross="center">
-                                <input text="{ai_provider_apikey_text}" label="Provider API key" placeholder="sk-... (stored in OS keychain, never ai.json)" on-input="ai_provider_apikey_edit" size="sm" grow="1" />
-                                <button size="sm" variant="secondary" on-press="ai_provider_save_key">Save key</button>
-                                <button size="sm" variant="ghost" on-press="ai_provider_forget_key">Forget key</button>
-                              </row>
-                              <if test="{ai_provider_has_error}">
-                                <text foreground="destructive">{ai_provider_error_text}</text>
-                              </if>
-                              <text foreground="text_muted">{ai_provider_status_text}</text>
-                              <row gap="8" cross="center">
-                                <button size="sm" variant="primary" on-press="ai_provider_save">Save provider</button>
                                 <if test="{ai_has_selected_provider}">
-                                  <button size="sm" variant="secondary" on-press="ai_provider_test">Test provider</button>
+                                  <row gap="8" cross="center">
+                                    <button size="sm" variant="secondary" on-press="ai_provider_test">Test active provider</button>
+                                    <if test="{ai_provider_is_testing}">
+                                      <text foreground="warning">Testing...</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">{ai_provider_test_status_text}</text>
+                                    </else>
+                                  </row>
                                 </if>
-                                <if test="{ai_provider_editing}">
-                                  <button size="sm" variant="destructive" on-press="ai_provider_delete">Delete provider</button>
-                                </if>
-                                <spacer grow="1" />
-                                <if test="{ai_provider_is_testing}">
-                                  <text foreground="warning">Testing...</text>
-                                </if>
-                              </row>
-                              <text foreground="text_muted">{ai_provider_test_status_text}</text>
+                              </else>
+                              <if test="{ai_provider_form_visible}">
+                                <column gap="8" background="surface" border-color="border" radius="lg" padding="12">
+                                  <input text="{ai_provider_name_text}" label="Provider display name" placeholder="OpenAI Production" on-input="ai_provider_name_edit" size="sm" />
+                                  <row gap="8" cross="center">
+                                    <text foreground="text_muted">Protocol</text>
+                                    <button size="sm" selected="{ai_provider_is_responses}" on-press="ai_provider_adapter_responses">OpenAI Responses</button>
+                                    <button size="sm" selected="{ai_provider_is_chat}" on-press="ai_provider_adapter_chat">Chat Completions</button>
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <text foreground="text_muted">Tool mode</text>
+                                    <button size="sm" selected="{ai_provider_is_tool_native}" on-press="ai_provider_tool_native">Native function</button>
+                                    <button size="sm" selected="{ai_provider_is_tool_structured}" on-press="ai_provider_tool_structured">Structured result</button>
+                                  </row>
+                                  <input text="{ai_provider_base_url_text}" label="Base URL" placeholder="https://api.openai.com/v1" on-input="ai_provider_base_url_edit" size="sm" />
+                                  <input text="{ai_provider_model_text}" label="Model" placeholder="gpt-5" on-input="ai_provider_model_edit" size="sm" />
+                                  <row gap="8" cross="center">
+                                    <input text="{ai_provider_apikey_text}" label="Provider API key" placeholder="sk-... (stored in OS keychain, never ai.json)" on-input="ai_provider_apikey_edit" size="sm" grow="1" />
+                                    <button size="sm" variant="secondary" on-press="ai_provider_save_key">Save key</button>
+                                    <button size="sm" variant="ghost" on-press="ai_provider_forget_key">Forget key</button>
+                                  </row>
+                                  <if test="{ai_provider_has_error}">
+                                    <text foreground="destructive">{ai_provider_error_text}</text>
+                                  </if>
+                                  <text foreground="text_muted">{ai_provider_status_text}</text>
+                                  <row gap="8" cross="center">
+                                    <button size="sm" variant="primary" on-press="ai_provider_save">Save provider</button>
+                                    <button size="sm" variant="ghost" on-press="ai_provider_cancel">Cancel</button>
+                                    <if test="{ai_provider_editing}">
+                                      <spacer grow="1" />
+                                      <button size="sm" variant="destructive" on-press="ai_provider_delete">Delete provider</button>
+                                    </if>
+                                  </row>
+                                </column>
+                              </if>
                             </column>
                             <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
                               <row gap="8" cross="center">
@@ -3235,37 +3244,41 @@
                               </row>
                               <switch checked="{exa_enabled}" on-toggle="exa_toggle_enabled">Enable Exa web & docs lookup</switch>
                               <text foreground="text_muted" wrap="true">Exa offers free $10/month Starter credits — create a key at dashboard.exa.ai/api-keys.</text>
-                              <text foreground="text_muted">DATA RESIDENCY REGION</text>
-                              <row gap="8" cross="center">
-                                <button size="sm" selected="{exa_is_us}" on-press="exa_region_us">Global — api.exa.ai</button>
-                                <button size="sm" selected="{exa_is_eu}" on-press="exa_region_eu">EU Residency — api.eu.exa.ai</button>
-                              </row>
-                              <text foreground="text_muted" wrap="true">Keys are region-locked. EU Residency enforces Zero Data Retention and verifies x-exa-processing-region: eu fail-closed.</text>
-                              <text foreground="text_muted">DEFAULT SEARCH MODE</text>
-                              <row gap="8" cross="center">
-                                <button size="sm" selected="{exa_is_auto}" on-press="exa_mode_auto">Auto — $7/1k</button>
-                                <button size="sm" selected="{exa_is_lite}" on-press="exa_mode_lite">Lite — $4/1k</button>
-                              </row>
-                              <row gap="8" cross="center">
-                                <input text="{exa_default_domains_text}" label="Default Exa domains" placeholder="Optional default domains (e.g. nginx.org, ubuntu.com)" on-input="exa_default_domains_edit" size="sm" grow="1" />
-                                <button size="sm" variant="secondary" on-press="exa_save_config">Save Exa config</button>
-                              </row>
-                              <row gap="8" cross="center">
-                                <input text="{exa_apikey_text}" label="Exa API key" placeholder="Exa API key (stored in OS keychain as exa:api_key)" on-input="exa_apikey_edit" size="sm" grow="1" />
-                                <button size="sm" variant="primary" on-press="exa_save_key">Save Exa key</button>
-                                <button size="sm" variant="ghost" on-press="exa_forget_key">Forget key</button>
-                              </row>
-                              <text foreground="text_muted">{exa_key_status_text}</text>
-                              <text foreground="text_muted">{exa_config_status_text}</text>
-                              <row gap="8" cross="center">
-                                <button size="sm" variant="secondary" on-press="exa_test_connection">Test Exa</button>
-                                <if test="{exa_is_testing}">
-                                  <text foreground="warning">Testing Exa...</text>
-                                </if>
-                                <else>
-                                  <text foreground="text_muted">{exa_test_status_text}</text>
-                                </else>
-                              </row>
+                              <if test="{exa_enabled}">
+                                <column gap="8">
+                                  <text foreground="text_muted">DATA RESIDENCY REGION</text>
+                                  <row gap="8" cross="center">
+                                    <button size="sm" selected="{exa_is_us}" on-press="exa_region_us">Global — api.exa.ai</button>
+                                    <button size="sm" selected="{exa_is_eu}" on-press="exa_region_eu">EU Residency — api.eu.exa.ai</button>
+                                  </row>
+                                  <text foreground="text_muted" wrap="true">Keys are region-locked. EU Residency enforces Zero Data Retention and verifies x-exa-processing-region: eu fail-closed.</text>
+                                  <text foreground="text_muted">DEFAULT SEARCH MODE</text>
+                                  <row gap="8" cross="center">
+                                    <button size="sm" selected="{exa_is_auto}" on-press="exa_mode_auto">Auto — $7/1k</button>
+                                    <button size="sm" selected="{exa_is_lite}" on-press="exa_mode_lite">Lite — $4/1k</button>
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <input text="{exa_default_domains_text}" label="Default Exa domains" placeholder="Optional default domains (e.g. nginx.org, ubuntu.com)" on-input="exa_default_domains_edit" size="sm" grow="1" />
+                                    <button size="sm" variant="secondary" on-press="exa_save_config">Save Exa config</button>
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <input text="{exa_apikey_text}" label="Exa API key" placeholder="Exa API key (stored in OS keychain as exa:api_key)" on-input="exa_apikey_edit" size="sm" grow="1" />
+                                    <button size="sm" variant="primary" on-press="exa_save_key">Save Exa key</button>
+                                    <button size="sm" variant="ghost" on-press="exa_forget_key">Forget key</button>
+                                  </row>
+                                  <text foreground="text_muted">{exa_key_status_text}</text>
+                                  <text foreground="text_muted">{exa_config_status_text}</text>
+                                  <row gap="8" cross="center">
+                                    <button size="sm" variant="secondary" on-press="exa_test_connection">Test Exa</button>
+                                    <if test="{exa_is_testing}">
+                                      <text foreground="warning">Testing Exa...</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">{exa_test_status_text}</text>
+                                    </else>
+                                  </row>
+                                </column>
+                              </if>
                             </column>
                           </column>
                         </if>
@@ -3319,38 +3332,28 @@
             <button size="sm" selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
             <button size="sm" selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
           </row>
-          <column height="72" gap="8">
-            <if test="{editor_is_key}">
+          <if test="{editor_is_key}">
+            <column gap="8">
               <input size="sm" text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
               <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
-            </if>
-            <else>
-              <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
-                <if test="{editor_is_agent}">
-                  <text>SSH agent forwarding</text>
-                  <text size="sm" foreground="text_muted" wrap="true">Authenticates using identities loaded in your active SSH_AUTH_SOCK agent.</text>
-                </if>
-                <else>
-                  <text>Password authentication</text>
-                  <text size="sm" foreground="text_muted" wrap="true">Prompted on first connect and stored securely in your OS keychain.</text>
-                </else>
-              </column>
-            </else>
-          </column>
-        </column>
-        <column gap="4">
-          <text size="sm" foreground="text_muted">JUMP HOST (BASTION)</text>
-          <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8">
-            <column grow="1" gap="0">
-              <text>{editor_via_label}</text>
-              <text size="sm" foreground="text_muted">Route SSH through a bastion profile (ProxyJump)</text>
             </column>
-            <button size="sm" variant="secondary" icon="git-branch" on-press="editor_cycle_via">Cycle jump host</button>
-            <if test="{editor_has_via}">
-              <button size="sm" variant="ghost" on-press="editor_clear_via">Clear</button>
-            </if>
-          </row>
+          </if>
         </column>
+        <if test="{editor_has_jump_candidates}">
+          <column gap="4">
+            <text size="sm" foreground="text_muted">JUMP HOST (BASTION)</text>
+            <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8">
+              <column grow="1" gap="0">
+                <text>{editor_via_label}</text>
+                <text size="sm" foreground="text_muted">Route SSH through a bastion profile (ProxyJump)</text>
+              </column>
+              <button size="sm" variant="secondary" icon="git-branch" on-press="editor_cycle_via">Cycle jump host</button>
+              <if test="{editor_has_via}">
+                <button size="sm" variant="ghost" on-press="editor_clear_via">Clear</button>
+              </if>
+            </row>
+          </column>
+        </if>
         <column gap="4">
           <text size="sm" foreground="text_muted">GROUP AND TAGS</text>
           <row gap="8">
@@ -3496,7 +3499,9 @@
         <text foreground="text_muted">NETWORK &amp; COMMANDS</text>
         <row gap="8">
           <input text="{deploy_editor_domain_text}" label="Domain" placeholder="app.example.com (optional)" on-input="deploy_editor_domain_edit" grow="1" />
-          <input text="{deploy_editor_port_text}" label="Port" placeholder="3000" width="110" on-input="deploy_editor_port_edit" />
+          <if test="{deploy_editor_needs_port}">
+            <input text="{deploy_editor_port_text}" label="Port" placeholder="3000" width="110" on-input="deploy_editor_port_edit" />
+          </if>
         </row>
         <input text="{deploy_editor_build_text}" label="Build command" placeholder="npm run build (optional)" on-input="deploy_editor_build_edit" />
         <input text="{deploy_editor_start_text}" label="{deploy_editor_start_label}" placeholder="{deploy_editor_start_label}" on-input="deploy_editor_start_edit" />

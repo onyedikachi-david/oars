@@ -1311,6 +1311,7 @@ pub const Msg = union(enum) {
     open_ai_settings,
     open_server_ai: []const u8,
     ai_provider_new,
+    ai_provider_cancel,
     ai_provider_select: usize,
     ai_provider_edit_row: usize,
     ai_provider_name_edit: canvas.TextInputEvent,
@@ -1772,6 +1773,7 @@ pub const Model = struct {
     ai_provider_editing_id_buf: [96]u8 = [_]u8{0} ** 96,
     ai_provider_editing_id_len: usize = 0,
     ai_provider_editing_rev: u64 = 0,
+    ai_provider_form_open: bool = false,
     ai_provider_adapter_is_chat: bool = false,
     ai_provider_tool_is_native: bool = true,
     ai_provider_name_buf: canvas.TextBuffer(96) = .{},
@@ -1927,6 +1929,7 @@ pub const Model = struct {
         "ai_provider_editing_id_buf",
         "ai_provider_editing_id_len",
         "ai_provider_editing_rev",
+        "ai_provider_form_open",
         "ai_provider_adapter_is_chat",
         "ai_provider_tool_is_native",
         "ai_provider_name_buf",
@@ -2774,6 +2777,15 @@ pub const Model = struct {
         return model.editor_via_id_len > 0;
     }
 
+    pub fn editor_has_jump_candidates(model: *const Model) bool {
+        if (model.editor_via_id_len > 0) return true;
+        const orig = model.editor_original_buf[0..model.editor_original_len];
+        for (model.servers) |srv| {
+            if (orig.len == 0 or !std.mem.eql(u8, srv.id, orig)) return true;
+        }
+        return false;
+    }
+
     pub fn editor_via_label(model: *const Model) []const u8 {
         if (model.editor_via_id_len == 0) return "None (Direct)";
         const via_id = model.editor_via_id_buf[0..model.editor_via_id_len];
@@ -3550,6 +3562,10 @@ pub const Model = struct {
         return model.deploy_editor_type == 2;
     }
 
+    pub fn deploy_editor_needs_port(model: *const Model) bool {
+        return model.deploy_editor_type != 1;
+    }
+
     pub fn deploy_editor_repo_text(model: *const Model) []const u8 {
         return model.deploy_editor_repo.text();
     }
@@ -4032,6 +4048,10 @@ pub const Model = struct {
 
     pub fn ai_provider_editing(model: *const Model) bool {
         return model.ai_provider_editing_id_len > 0;
+    }
+
+    pub fn ai_provider_form_visible(model: *const Model) bool {
+        return model.ai_provider_form_open;
     }
 
     pub fn ai_provider_is_responses(model: *const Model) bool {
@@ -12625,6 +12645,7 @@ fn requestStoredAiCredentials(model: *Model, fx: *Effects) void {
 fn resetAiProviderForm(model: *Model) void {
     model.ai_provider_editing_id_len = 0;
     model.ai_provider_editing_rev = 0;
+    model.ai_provider_form_open = false;
     model.ai_provider_adapter_is_chat = false;
     model.ai_provider_tool_is_native = true;
     model.ai_provider_name_buf.clear();
@@ -12721,6 +12742,7 @@ fn saveAiProvider(model: *Model, fx: *Effects) void {
     }
 
     reloadAiProviders(model);
+    model.ai_provider_form_open = false;
     copyIntoBuf(&model.ai_provider_status_buf, &model.ai_provider_status_len, "Provider saved to ai.json (metadata only).");
     showToast(model, "AI provider saved");
 }
@@ -15068,9 +15090,18 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             reloadAiWorkspaceState(model);
             syncAiContextSummary(model);
         },
-        .ai_provider_new => resetAiProviderForm(model),
+        .ai_provider_new => {
+            resetAiProviderForm(model);
+            model.ai_provider_form_open = true;
+        },
+        .ai_provider_cancel => {
+            resetAiProviderForm(model);
+        },
         .ai_provider_select => |idx| selectAiProviderByIndex(model, idx),
-        .ai_provider_edit_row => |idx| loadAiProviderIntoForm(model, idx),
+        .ai_provider_edit_row => |idx| {
+            loadAiProviderIntoForm(model, idx);
+            model.ai_provider_form_open = true;
+        },
         .ai_provider_name_edit => |edit| model.ai_provider_name_buf.apply(edit),
         .ai_provider_base_url_edit => |edit| model.ai_provider_base_url_buf.apply(edit),
         .ai_provider_model_edit => |edit| model.ai_provider_model_buf.apply(edit),
