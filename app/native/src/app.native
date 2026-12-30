@@ -1481,13 +1481,217 @@
                             </column>
                           </if>
                           <else>
-                            <scroll grow="1">
-                              <column gap="12" padding="20">
-                                <text foreground="accent">{p.route_title}</text>
-                                <text size="heading">{p.route_title}</text>
-                                <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, deploy, keys, backups, and AI assistant are live.</text>
+                            <if test="{p.is_vnc}">
+                              <column grow="1" gap="8" padding="10">
+                                <row padding="10" gap="6" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                                  <column gap="0">
+                                    <text foreground="accent">REMOTE DESKTOP VNC</text>
+                                    <text foreground="text_muted">127.0.0.1:{p.vnc_host_port} (:{p.vnc_display})</text>
+                                  </column>
+                                  <input text="{vnc_port_text}" label="VNC display or port" placeholder="5900 or :1" on-input="vnc_port_edit" size="sm" width="110" />
+                                  <input text="{vnc_password_text}" label="VNC password" placeholder="VNC password (optional)" on-input="vnc_password_edit" size="sm" width="160" />
+                                  <button size="sm" variant="secondary" icon="search" on-press="vnc_probe_pane:{p.pane_id}">Probe VNC</button>
+                                  <button size="sm" variant="secondary" icon="wrench" on-press="vnc_start_pane:{p.pane_id}">Start VNC</button>
+                                  <if test="{p.vnc_connected}">
+                                    <button size="sm" variant="destructive" icon="x" on-press="vnc_disconnect_pane:{p.pane_id}">Disconnect VNC</button>
+                                  </if>
+                                  <else>
+                                    <button size="sm" variant="primary" icon="play" on-press="vnc_connect_pane:{p.pane_id}">Connect VNC</button>
+                                  </else>
+                                  <spacer grow="1" />
+                                  <button size="sm" variant="ghost" selected="{p.vnc_scale_fit}" on-press="vnc_toggle_scale_pane:{p.pane_id}">{p.vnc_scale_label}</button>
+                                  <button size="sm" variant="ghost" selected="{p.vnc_fullscreen}" icon="panel-right" on-press="vnc_toggle_fullscreen_pane:{p.pane_id}">{p.vnc_fullscreen_label}</button>
+                                  <button size="sm" variant="secondary" on-press="vnc_send_ctrl_alt_del_pane:{p.pane_id}">Ctrl+Alt+Del</button>
+                                </row>
+                                <row padding="8" gap="6" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                                  <text foreground="text_muted">Clipboard</text>
+                                  <input text="{vnc_clipboard_text}" label="VNC clipboard sync" placeholder="Sync clipboard text with remote desktop..." on-input="vnc_clipboard_edit" size="sm" grow="1" />
+                                  <button size="sm" variant="secondary" icon="send" on-press="vnc_send_clipboard_pane:{p.pane_id}">Send clipboard</button>
+                                  <button size="sm" variant="ghost" icon="copy" on-press="vnc_copy_clipboard_pane:{p.pane_id}">Copy remote</button>
+                                </row>
+                                <if test="{p.vnc_has_error}">
+                                  <row padding="8" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                                    <text foreground="destructive">{p.vnc_error_text}</text>
+                                  </row>
+                                </if>
+                                <if test="{p.vnc_connected}">
+                                  <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
+                                    <row padding="8" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+                                      <text foreground="success">●</text>
+                                      <text>{p.vnc_desktop_name}</text>
+                                      <text foreground="text_muted">{p.vnc_width}x{p.vnc_height}</text>
+                                      <text foreground="accent">{p.vnc_scale_label}</text>
+                                      <spacer grow="1" />
+                                      <if test="{p.vnc_has_remote_clipboard}">
+                                        <text foreground="text_muted">Remote clipboard ready</text>
+                                      </if>
+                                      <text foreground="text_muted">{p.vnc_frames} frames</text>
+                                    </row>
+                                    <separator />
+                                    <media-surface surface="{p.vnc_surface_key}" grow="1" label="{p.vnc_label}" />
+                                  </column>
+                                </if>
+                                <else>
+                                  <scroll grow="1">
+                                    <column gap="12" padding="12">
+                                      <column background="surface" border-color="border" radius="xl" padding="18" gap="10" backdrop-blur="md">
+                                        <row gap="8" cross="center">
+                                          <column grow="1" gap="2">
+                                            <text foreground="accent">ENCRYPTED VNC TUNNEL</text>
+                                            <text size="lg">{p.name} · Display :{p.vnc_display} (port {p.vnc_host_port})</text>
+                                            <text foreground="text_muted">RFB 3.8 frames stream over an SSH direct-tcpip tunnel to remote loopback 127.0.0.1:{p.vnc_host_port}.</text>
+                                          </column>
+                                          <if test="{p.vnc_connecting}">
+                                            <text foreground="warning">Connecting tunnel...</text>
+                                          </if>
+                                          <else>
+                                            <if test="{p.vnc_probing}">
+                                              <text foreground="warning">Probing host...</text>
+                                            </if>
+                                            <else>
+                                              <if test="{p.vnc_starting}">
+                                                <text foreground="warning">Starting x11vnc...</text>
+                                              </if>
+                                              <else>
+                                                <text foreground="text_muted">Disconnected</text>
+                                              </else>
+                                            </else>
+                                          </else>
+                                        </row>
+                                        <separator />
+                                        <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                                          <text foreground="accent">PROBE STATUS</text>
+                                          <text>{p.vnc_probe_summary}</text>
+                                        </column>
+                                        <if test="{p.vnc_has_setup_plan}">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                                            <text foreground="accent">SETUP PLAN</text>
+                                            <text foreground="text_muted">{p.vnc_setup_plan}</text>
+                                          </column>
+                                        </if>
+                                        <if test="{p.vnc_has_remote_clipboard}">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4" backdrop-blur="sm">
+                                            <text foreground="accent">LAST CLIPBOARD</text>
+                                            <text foreground="text_muted">{p.vnc_remote_clipboard}</text>
+                                          </column>
+                                        </if>
+                                      </column>
+                                    </column>
+                                  </scroll>
+                                </else>
                               </column>
-                            </scroll>
+                            </if>
+                            <else>
+                              <column grow="1" gap="8" padding="10">
+                                <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                                  <column grow="1" gap="0">
+                                    <text foreground="accent">SSH AGENT &amp; JUMP HOSTS · {p.name}</text>
+                                    <text foreground="text_muted">Auth: {p.server_auth_label} · Jump host: {p.jump_via_name}</text>
+                                  </column>
+                                  <button size="sm" variant="secondary" icon="refresh-cw" on-press="agent_refresh">Refresh agent</button>
+                                  <button size="sm" variant="ghost" icon="edit" on-press="edit_pane_profile:{p.pane_id}">Edit profile</button>
+                                </row>
+                                <row grow="1" gap="10">
+                                  <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                                    <row gap="8" cross="center">
+                                      <column grow="1" gap="2">
+                                        <text foreground="accent">LOCAL SSH AGENT</text>
+                                        <text foreground="text_muted">{agent_socket_path_text}</text>
+                                      </column>
+                                      <if test="{agent_is_available}">
+                                        <text foreground="success">● {agent_status_label}</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="warning">● {agent_status_label}</text>
+                                      </else>
+                                    </row>
+                                    <row gap="6" cross="center">
+                                      <input text="{agent_custom_socket_text}" label="Custom SSH agent socket" placeholder="Optional socket path (defaults to SSH_AUTH_SOCK)" on-input="agent_custom_socket_edit" size="sm" grow="1" />
+                                      <button size="sm" variant="secondary" icon="refresh-cw" on-press="agent_refresh">Refresh</button>
+                                    </row>
+                                    <if test="{agent_has_error}">
+                                      <text foreground="destructive">{agent_error_text}</text>
+                                    </if>
+                                    <separator />
+                                    <row gap="6" cross="center">
+                                      <text grow="1" foreground="accent">LOADED IDENTITIES</text>
+                                      <text foreground="text_muted">{agent_identities_count} keys</text>
+                                    </row>
+                                    <scroll grow="1">
+                                      <column gap="6">
+                                        <if test="{agent_identities_empty}">
+                                          <column padding="12" gap="4" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm">
+                                            <text foreground="text_muted">No SSH agent identities listed.</text>
+                                            <text foreground="text_muted">Run ssh-add locally and click Refresh agent to inspect available keys.</text>
+                                          </column>
+                                        </if>
+                                        <else>
+                                          <for each="agent_identity_rows" key="index" as="aid">
+                                            <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="2" backdrop-blur="sm">
+                                              <row gap="8" cross="center">
+                                                <text foreground="accent">{aid.key_type}</text>
+                                                <text grow="1">{aid.comment}</text>
+                                              </row>
+                                              <text foreground="text_muted">{aid.fingerprint}</text>
+                                            </column>
+                                          </for>
+                                        </else>
+                                      </column>
+                                    </scroll>
+                                  </column>
+                                  <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                                    <row gap="8" cross="center">
+                                      <column grow="1" gap="2">
+                                        <text foreground="accent">JUMP HOST (PROXYJUMP) CHAIN</text>
+                                        <text>{jump_route_summary}</text>
+                                      </column>
+                                      <if test="{p.jump_has_via}">
+                                        <text foreground="accent">{p.jump_via_name}</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">Direct</text>
+                                      </else>
+                                    </row>
+                                    <row gap="8" cross="center">
+                                      <button size="sm" variant="primary" icon="git-branch" on-press="jump_cycle_pane:{p.pane_id}">Cycle jump host</button>
+                                      <if test="{p.jump_has_via}">
+                                        <button size="sm" variant="secondary" on-press="jump_clear_pane:{p.pane_id}">Clear (Direct)</button>
+                                      </if>
+                                      <spacer grow="1" />
+                                    </row>
+                                    <if test="{jump_has_error}">
+                                      <text foreground="destructive">{jump_error_text}</text>
+                                    </if>
+                                    <separator />
+                                    <text foreground="accent">HOP-BY-HOP ROUTE</text>
+                                    <scroll grow="1">
+                                      <column gap="6">
+                                        <for each="jump_hop_rows" key="index" as="hop">
+                                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                            <if test="{hop.is_local}">
+                                              <text foreground="info">{hop.step_text}</text>
+                                            </if>
+                                            <else>
+                                              <if test="{hop.is_target}">
+                                                <text foreground="success">{hop.step_text}</text>
+                                              </if>
+                                              <else>
+                                                <text foreground="accent">{hop.step_text}</text>
+                                              </else>
+                                            </else>
+                                            <column grow="1" gap="0">
+                                              <text>{hop.name}</text>
+                                              <text foreground="text_muted">{hop.endpoint}</text>
+                                            </column>
+                                            <text foreground="text_muted">{hop.auth_label}</text>
+                                          </row>
+                                        </for>
+                                      </column>
+                                    </scroll>
+                                  </column>
+                                </row>
+                              </column>
+                            </else>
                           </else>
                         </else>
                       </else>
@@ -2741,7 +2945,9 @@
             <list-item height="30" padding="6" on-press="show_keys">Keys</list-item>
             <list-item height="30" padding="6" on-press="show_backups_view">Backups</list-item>
             <list-item height="30" padding="6" on-press="show_ai">AI</list-item>
+            <list-item height="30" padding="6" on-press="show_vnc">VNC</list-item>
             <list-item height="30" padding="6" on-press="show_history">History</list-item>
+            <list-item height="30" padding="6" on-press="show_agent">Agent</list-item>
           </if>
           <if test="{fleet_empty}">
             <text foreground="text_muted">No servers yet.</text>
@@ -2785,9 +2991,45 @@
               </if>
               <else>
                 <if test="{settings_is_terminal}">
-                  <text size="lg">Terminal</text>
-                  <text foreground="text_muted">Terminal appearance follows the app theme.</text>
-                  <text foreground="text_muted">Color scheme, font, and font size options arrive with the terminal settings port.</text>
+                  <column gap="12">
+                    <text size="lg">Terminal</text>
+                    <text foreground="text_muted">Typography, cursor, scrollback, and interaction preferences.</text>
+                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                      <row gap="8" cross="center">
+                        <text foreground="accent">FONT SIZE</text>
+                        <spacer grow="1" />
+                        <text foreground="text_muted">{terminal_font_size_value} px</text>
+                      </row>
+                      <row gap="6" cross="center">
+                        <button size="sm" selected="{terminal_font_is_12}" on-press="terminal_font_12">12 px</button>
+                        <button size="sm" selected="{terminal_font_is_13}" on-press="terminal_font_13">13 px</button>
+                        <button size="sm" selected="{terminal_font_is_14}" on-press="terminal_font_14">14 px</button>
+                        <button size="sm" selected="{terminal_font_is_15}" on-press="terminal_font_15">15 px</button>
+                        <button size="sm" selected="{terminal_font_is_16}" on-press="terminal_font_16">16 px</button>
+                      </row>
+                    </column>
+                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                      <text foreground="accent">CURSOR STYLE</text>
+                      <row gap="6" cross="center">
+                        <button size="sm" selected="{terminal_cursor_is_block}" on-press="terminal_cursor_block">Block</button>
+                        <button size="sm" selected="{terminal_cursor_is_bar}" on-press="terminal_cursor_bar">Bar</button>
+                        <button size="sm" selected="{terminal_cursor_is_underline}" on-press="terminal_cursor_underline">Underline</button>
+                      </row>
+                    </column>
+                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                      <text foreground="accent">SCROLLBACK LIMIT</text>
+                      <row gap="6" cross="center">
+                        <button size="sm" selected="{terminal_scrollback_is_2000}" on-press="terminal_scrollback_2000">2,000 lines</button>
+                        <button size="sm" selected="{terminal_scrollback_is_10000}" on-press="terminal_scrollback_10000">10,000 lines</button>
+                        <button size="sm" selected="{terminal_scrollback_is_50000}" on-press="terminal_scrollback_50000">50,000 lines</button>
+                      </row>
+                    </column>
+                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                      <text foreground="accent">BEHAVIOR</text>
+                      <switch checked="{terminal_copy_on_select_enabled}" on-toggle="terminal_toggle_copy_on_select">Copy on select</switch>
+                      <switch checked="{terminal_visual_bell_enabled}" on-toggle="terminal_toggle_visual_bell">Visual bell flash</switch>
+                    </column>
+                  </column>
                 </if>
                 <else>
                   <if test="{settings_is_updates}">
@@ -3037,6 +3279,17 @@
           <button selected="{editor_is_password}" on-press="editor_auth_password">Password</button>
           <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
           <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
+        </row>
+        <text foreground="text_muted">JUMP HOST (BASTION)</text>
+        <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+          <column grow="1" gap="0">
+            <text>{editor_via_label}</text>
+            <text foreground="text_muted">Route SSH through a bastion profile (ProxyJump)</text>
+          </column>
+          <button size="sm" variant="secondary" icon="git-branch" on-press="editor_cycle_via">Cycle jump host</button>
+          <if test="{editor_has_via}">
+            <button size="sm" variant="ghost" on-press="editor_clear_via">Clear</button>
+          </if>
         </row>
         <text foreground="text_muted">GROUP AND TAGS</text>
         <row gap="8">

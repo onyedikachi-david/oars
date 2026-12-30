@@ -1850,3 +1850,317 @@ test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach
     app_module.detachMockConnectionForTest(&model, 0);
     main.update(&model, .{ .close_tab = 0 }, &fx);
 }
+
+fn containsSubstringInTree(widget: canvas.Widget, needle: []const u8) bool {
+    if (std.mem.indexOf(u8, widget.text, needle) != null) return true;
+    for (widget.children) |child| {
+        if (containsSubstringInTree(child, needle)) return true;
+    }
+    return false;
+}
+
+test "Slice 3.5: Remote Desktop VNC (12) probe, start, media-surface connected view, scaling, fullscreen, clipboard, and journal" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    try app_module.attachMockConnectionForTest(&model, 0);
+    defer app_module.detachMockConnectionForTest(&model, 0);
+
+    // 1. Switch pane to VNC and verify disconnected Liquid Glass view renders cleanly.
+    main.update(&model, .{ .set_pane_vnc = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].is_vnc);
+    try testing.expect(model.slot_a0()[0].vnc_disconnected);
+    try testing.expect(model.slot_a0()[0].vnc_surface_key != 0);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "REMOTE DESKTOP VNC");
+    _ = try expectByText(tree.root, .text, "ENCRYPTED VNC TUNNEL");
+    _ = try expectByText(tree.root, .button, "Probe VNC");
+    _ = try expectByText(tree.root, .button, "Start VNC");
+    _ = try expectByText(tree.root, .button, "Connect VNC");
+
+    // 2. Display/port parsing (`:2` -> port 5902, display 2).
+    model.vnc_port_input.clear();
+    main.update(&model, .{ .vnc_port_edit = .{ .insert_text = ":2" } }, &fx);
+    try testing.expectEqual(@as(u16, 5902), model.slot_a0()[0].vnc_host_port);
+    try testing.expectEqual(@as(u16, 2), model.slot_a0()[0].vnc_display);
+
+    // 3. Probe VNC dispatches core.vnc.probeCommand over .vnc_op and parses probe output + setupPlan.
+    main.update(&model, .{ .vnc_probe_pane = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].vnc_probing);
+    var probe_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer probe_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.vnc_op, probe_req.tag);
+    try testing.expectEqualStrings("probe", probe_req.item_id);
+    try testing.expect(std.mem.indexOf(u8, probe_req.command, "BEGIN_VNC_PROBE") != null);
+
+    const probe_out =
+        "%BEGIN_VNC_PROBE%\n" ++
+        "x11vnc=0\n" ++
+        "tigervnc=1\n" ++
+        "xvnc=1\n" ++
+        "xfce=0\nxfce_ready=0\n" ++
+        "gnome=1\nplasma=1\nmate=1\nlxqt=1\n" ++
+        "display_present=0\ndisplay_accessible=0\ndisplay_managed=0\n" ++
+        "window_manager_running=0\ndesktop_surface_running=0\ndesktop_panel_running=0\ndesktop_running=0\n" ++
+        "setup_state=ready\n" ++
+        "LISTEN 0 128 127.0.0.1:5901 0.0.0.0:* users:((\"x11vnc\",pid=42,fd=5))\n" ++
+        "listeners_checked=0\n" ++
+        "%END_VNC_PROBE%\n";
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, probe_req.key, .vnc_op, "probe", true, 0, probe_out, "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expect(!model.slot_a0()[0].vnc_probing);
+    try testing.expect(model.slot_a0()[0].vnc_probe_done);
+    try testing.expectEqual(@as(u16, 5901), model.slot_a0()[0].vnc_host_port);
+    try testing.expect(std.mem.indexOf(u8, model.slot_a0()[0].vnc_probe_summary, "x11vnc: installed") != null);
+    try testing.expect(std.mem.indexOf(u8, model.slot_a0()[0].vnc_probe_summary, "5901") != null);
+    try testing.expect(model.slot_a0()[0].vnc_has_setup_plan);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "SETUP PLAN");
+
+    // 4. Start VNC requires password, then sends secureStartCommand with password only on stdin (never in command).
+    main.update(&model, .{ .vnc_start_pane = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].vnc_has_error);
+
+    main.update(&model, .{ .vnc_password_edit = .{ .insert_text = "s3cretVnc" } }, &fx);
+    main.update(&model, .{ .vnc_start_pane = 1 }, &fx);
+    var start_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer start_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.vnc_op, start_req.tag);
+    try testing.expectEqualStrings("start", start_req.item_id);
+    try testing.expect(std.mem.indexOf(u8, start_req.command, "s3cretVnc") == null);
+    try testing.expect(std.mem.indexOf(u8, start_req.stdin_data, "s3cretVnc\ns3cretVnc\ny\n") != null);
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, start_req.key, .vnc_op, "start", true, 0, "", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expect(!model.slot_a0()[0].vnc_starting);
+
+    // 5. Connect VNC clears ephemeral password, transitions to connected <media-surface> viewport!
+    main.update(&model, .{ .vnc_connect_pane = 1 }, &fx);
+    try testing.expectEqualStrings("", model.vnc_password_text());
+    app_module.setVncConnectedForTest(&model, 0, "prod-web-1:1 (XFCE)", 1280, 800);
+    try testing.expect(model.slot_a0()[0].vnc_connected);
+    tree = try buildTree(arena, &model);
+    try testing.expectEqual(@as(usize, 1), countKind(tree.root, .media_surface));
+    _ = try expectByText(tree.root, .text, "prod-web-1:1 (XFCE)");
+    _ = try expectByText(tree.root, .button, "Disconnect VNC");
+
+    // 6. Scale Fit / 1:1, Fullscreen toggle, Ctrl+Alt+Del, Clipboard sync, and Disconnect VNC.
+    main.update(&model, .{ .vnc_toggle_scale_pane = 1 }, &fx);
+    try testing.expect(!model.slot_a0()[0].vnc_scale_fit);
+    try testing.expectEqualStrings("1:1", model.slot_a0()[0].vnc_scale_label);
+    main.update(&model, .{ .vnc_toggle_fullscreen_pane = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].vnc_fullscreen);
+    try testing.expect(model.is_focused());
+    main.update(&model, .{ .vnc_send_ctrl_alt_del_pane = 1 }, &fx);
+
+    main.update(&model, .{ .vnc_clipboard_edit = .{ .insert_text = "copied-from-oars" } }, &fx);
+    main.update(&model, .{ .vnc_send_clipboard_pane = 1 }, &fx);
+    try testing.expectEqualStrings("copied-from-oars", model.slot_a0()[0].vnc_remote_clipboard);
+    model.vnc_clipboard_input.clear();
+    main.update(&model, .{ .vnc_copy_clipboard_pane = 1 }, &fx);
+    try testing.expectEqualStrings("copied-from-oars", model.vnc_clipboard_text());
+
+    main.update(&model, .{ .vnc_disconnect_pane = 1 }, &fx);
+    try testing.expect(!model.slot_a0()[0].vnc_connected);
+    try testing.expect(!model.slot_a0()[0].vnc_fullscreen);
+
+    // 7. History journal recorded VNC probe, start, connect, ctrl_alt_del, and disconnect events.
+    main.update(&model, .history_refresh, &fx);
+    try testing.expect(model.history_rows().len >= 2);
+    try testing.expect(model.audit_rows().len >= 4);
+}
+
+test "Slice 3.5: SSH Agent & Jump Hosts (18) pane, Profile Editor jump-host persistence, and AuthKind.agent dispatch" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initProfilesForDir(io, dir_path);
+    defer app_module.releaseArena();
+
+    // Seed bastion + target profiles on disk.
+    const servers_json = try std.fs.path.join(testing.allocator, &.{ dir_path, "servers.json" });
+    defer testing.allocator.free(servers_json);
+    try std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = servers_json,
+        .data =
+            \\[{"id":"bastion-1","name":"bastion-edge","host":"10.0.0.1","port":22,"user":"ops","auth_method":"agent"},
+            \\ {"id":"target-1","name":"prod-private","host":"10.0.9.5","port":22,"user":"deploy","auth_method":"agent"}]
+        ,
+    });
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    app_module.loadInitialProfiles(&model);
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    try testing.expectEqual(@as(usize, 2), model.servers.len);
+
+    // 1. Open target-1 in Agent pane and verify local agent discovery & direct route render cleanly.
+    main.update(&model, .{ .open_server = "target-1" }, &fx);
+    main.update(&model, .{ .set_pane_agent = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].is_agent);
+    try testing.expectEqualStrings("SSH Agent", model.slot_a0()[0].server_auth_label);
+    try testing.expect(std.mem.indexOf(u8, model.jump_route_summary(), "Direct SSH connection") != null);
+
+    // Inject mock agent identities and verify UI renders key type, fingerprint, and comment.
+    try app_module.injectAgentIdentitiesForTest(
+        &model,
+        "/tmp/test-ssh-agent.sock",
+        "ssh-ed25519",
+        "SHA256:oarsAgentKeyFingerprintTest1234567890",
+        "ops@workstation",
+    );
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "LOCAL SSH AGENT");
+    _ = try expectByText(tree.root, .text, "JUMP HOST (PROXYJUMP) CHAIN");
+    _ = try expectByText(tree.root, .text, "SHA256:oarsAgentKeyFingerprintTest1234567890");
+    _ = try expectByText(tree.root, .text, "ops@workstation");
+
+    // 2. Edit target-1 in Server Profile Editor, cycle jump host to bastion-edge, save & verify persistence!
+    main.update(&model, .{ .edit_pane_profile = 1 }, &fx);
+    try testing.expect(model.editor_open);
+    try testing.expectEqualStrings("None (Direct)", model.editor_via_label());
+    main.update(&model, .editor_cycle_via, &fx);
+    try testing.expectEqualStrings("bastion-edge", model.editor_via_label());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "JUMP HOST (BASTION)");
+    _ = try expectByText(tree.root, .text, "bastion-edge");
+    main.update(&model, .save_profile, &fx);
+    try testing.expect(!model.editor_open);
+
+    // Verify servers.json persisted via_server_id = "bastion-1" and Agent pane displays multi-hop chain!
+    const persisted = try std.Io.Dir.cwd().readFileAlloc(io, servers_json, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(persisted);
+    try testing.expect(std.mem.indexOf(u8, persisted, "\"via_server_id\"") != null);
+    try testing.expect(std.mem.indexOf(u8, persisted, "\"bastion-1\"") != null);
+    try testing.expect(model.slot_a0()[0].jump_has_via);
+    try testing.expectEqualStrings("bastion-edge", model.slot_a0()[0].jump_via_name);
+    try testing.expect(std.mem.indexOf(u8, model.jump_route_summary(), "Local -> bastion-edge -> prod-private") != null);
+    try testing.expectEqual(@as(usize, 3), model.jump_hop_rows().len);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "Local -> bastion-edge -> prod-private");
+
+    // 3. Clear jump host right from Agent pane -> back to Direct SSH!
+    main.update(&model, .{ .jump_clear_pane = 1 }, &fx);
+    try testing.expect(!model.slot_a0()[0].jump_has_via);
+    try testing.expect(std.mem.indexOf(u8, model.jump_route_summary(), "Direct SSH connection") != null);
+
+    // 4. Verify AuthKind.agent dispatches immediately on connect_ssh without requesting a password credential!
+    main.update(&model, .connect_ssh, &fx);
+    try testing.expect(app_module.isAgentAuthDispatchedForTest(&model, 0));
+    main.update(&model, .disconnect_ssh, &fx);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+}
+
+test "Slice 3.5: Terminal Settings controls update Model and appTokens, and all 12 routes + Command Palette render with zero placeholders" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Settings -> Terminal live controls update state and appTokens().typography.label_size.
+    main.update(&model, .open_settings, &fx);
+    main.update(&model, .settings_terminal, &fx);
+    try testing.expect(model.settings_is_terminal());
+    try testing.expectEqual(@as(u8, 14), model.terminal_font_size_value());
+    try testing.expectApproxEqAbs(@as(f32, 14.0), app_module.appTokens(&model).typography.label_size, 0.01);
+
+    main.update(&model, .terminal_font_16, &fx);
+    try testing.expect(model.terminal_font_is_16());
+    try testing.expectApproxEqAbs(@as(f32, 16.0), app_module.appTokens(&model).typography.label_size, 0.01);
+
+    main.update(&model, .terminal_font_12, &fx);
+    try testing.expect(model.terminal_font_is_12());
+    try testing.expectApproxEqAbs(@as(f32, 12.0), app_module.appTokens(&model).typography.label_size, 0.01);
+
+    main.update(&model, .terminal_cursor_bar, &fx);
+    try testing.expect(model.terminal_cursor_is_bar());
+    main.update(&model, .terminal_cursor_underline, &fx);
+    try testing.expect(model.terminal_cursor_is_underline());
+
+    main.update(&model, .terminal_scrollback_50000, &fx);
+    try testing.expect(model.terminal_scrollback_is_50000());
+    main.update(&model, .terminal_scrollback_2000, &fx);
+    try testing.expect(model.terminal_scrollback_is_2000());
+
+    main.update(&model, .terminal_toggle_copy_on_select, &fx);
+    try testing.expect(model.terminal_copy_on_select_enabled());
+    main.update(&model, .terminal_toggle_visual_bell, &fx);
+    try testing.expect(!model.terminal_visual_bell_enabled());
+
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "FONT SIZE");
+    _ = try expectByText(tree.root, .text, "CURSOR STYLE");
+    _ = try expectByText(tree.root, .text, "SCROLLBACK LIMIT");
+    _ = try expectByText(tree.root, .switch_control, "Copy on select");
+    _ = try expectByText(tree.root, .switch_control, "Visual bell flash");
+    try testing.expect(!containsSubstringInTree(tree.root, "arrives with"));
+    main.update(&model, .close_settings, &fx);
+
+    // 2. Command Palette includes VNC and Agent (and all 12 server views).
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .open_palette, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "VNC");
+    _ = try expectByText(tree.root, .list_item, "Agent");
+    _ = try expectByText(tree.root, .list_item, "Terminal");
+    _ = try expectByText(tree.root, .list_item, "AI");
+    main.update(&model, .close_palette, &fx);
+
+    // 3. Every single one of the 12 server views renders & lays out cleanly with ZERO placeholder text!
+    const all_view_msgs = [_]Msg{
+        .show_terminal,
+        .show_monitor,
+        .show_files,
+        .show_logs,
+        .show_scripts,
+        .show_deploy,
+        .show_keys,
+        .show_backups_view,
+        .show_ai,
+        .show_vnc,
+        .show_history,
+        .show_agent,
+    };
+    const layout_nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
+    for (all_view_msgs) |view_msg| {
+        main.update(&model, view_msg, &fx);
+        const view_tree = try buildTree(arena, &model);
+        try testing.expect(!containsSubstringInTree(view_tree.root, "next migration slice"));
+        const layout = try canvas.layoutWidgetTree(view_tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), layout_nodes);
+        try testing.expect(layout.nodes.len > 0);
+    }
+
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+}

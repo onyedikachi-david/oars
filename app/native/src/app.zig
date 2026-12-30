@@ -19,9 +19,12 @@ pub const logs_ops = @import("logs_ops.zig");
 pub const ops_automation = @import("ops_automation.zig");
 pub const ops_security = @import("ops_security.zig");
 pub const ai_ops = @import("ai_ops.zig");
+pub const vnc_ops = @import("vnc_ops.zig");
 const backupmod = core.backup;
 const accessmod = core.access;
 const vaultmod = core.vault;
+const vncmod = core.vnc;
+const agentmod = core.agent;
 
 pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
 
@@ -80,6 +83,7 @@ pub const OpsCmdRequest = struct {
     tag: OpsCmdTag = .script_run,
     item_id: []u8 = &.{},
     command: []u8 = &.{},
+    stdin_data: []u8 = &.{},
     max_bytes: usize = 256 * 1024,
 
     pub fn deinit(self: *OpsCmdRequest, allocator: std.mem.Allocator) void {
@@ -87,6 +91,10 @@ pub const OpsCmdRequest = struct {
         if (self.command.len > 0) {
             std.crypto.secureZero(u8, self.command);
             allocator.free(self.command);
+        }
+        if (self.stdin_data.len > 0) {
+            std.crypto.secureZero(u8, self.stdin_data);
+            allocator.free(self.stdin_data);
         }
         self.* = .{};
     }
@@ -128,6 +136,7 @@ pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, 
 
 pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
 pub const SettingsSection = enum { appearance, terminal, updates, data, credentials, ai_exa };
+pub const TerminalCursorStyle = enum { block, bar, underline };
 
 pub const max_tabs: usize = 16;
 pub const max_terminal_keys: usize = max_tabs;
@@ -186,6 +195,83 @@ const Session = struct {
     logs_pending_op: logs_ops.OpKind = .scan,
     logs_search_query_buf: [128]u8 = [_]u8{0} ** 128,
     logs_search_query_len: usize = 0,
+    vnc_surface_key: u64 = 0,
+    vnc_connected: bool = false,
+    vnc_connecting: bool = false,
+    vnc_host_port: u16 = 5900,
+    vnc_display: u16 = 1,
+    vnc_desktop_name_buf: [256]u8 = [_]u8{0} ** 256,
+    vnc_desktop_name_len: usize = 0,
+    vnc_width: u16 = 0,
+    vnc_height: u16 = 0,
+    vnc_scale_fit: bool = true,
+    vnc_fullscreen: bool = false,
+    vnc_probe_summary_buf: [512]u8 = [_]u8{0} ** 512,
+    vnc_probe_summary_len: usize = 0,
+    vnc_setup_plan_buf: [512]u8 = [_]u8{0} ** 512,
+    vnc_setup_plan_len: usize = 0,
+    vnc_error_buf: [256]u8 = [_]u8{0} ** 256,
+    vnc_error_len: usize = 0,
+    vnc_clipboard_buf: [1024]u8 = [_]u8{0} ** 1024,
+    vnc_clipboard_len: usize = 0,
+    vnc_probing: bool = false,
+    vnc_starting: bool = false,
+    vnc_probe_done: bool = false,
+    vnc_pending_key: u64 = 0,
+    vnc_frames: u64 = 0,
+    vnc_media_sink: native_sdk.platform.VideoFrameSink = .{},
+    vnc_media_sink_acquired: bool = false,
+
+    fn vncDesktopName(self: *const Session) []const u8 {
+        return self.vnc_desktop_name_buf[0..self.vnc_desktop_name_len];
+    }
+
+    fn setVncDesktopName(self: *Session, name: []const u8) void {
+        const len = @min(name.len, self.vnc_desktop_name_buf.len);
+        @memcpy(self.vnc_desktop_name_buf[0..len], name[0..len]);
+        self.vnc_desktop_name_len = len;
+    }
+
+    fn vncProbeSummary(self: *const Session) []const u8 {
+        if (self.vnc_probe_summary_len == 0) return "Click Probe VNC to inspect remote VNC servers, displays, and desktop readiness.";
+        return self.vnc_probe_summary_buf[0..self.vnc_probe_summary_len];
+    }
+
+    fn setVncProbeSummary(self: *Session, text: []const u8) void {
+        const len = @min(text.len, self.vnc_probe_summary_buf.len);
+        @memcpy(self.vnc_probe_summary_buf[0..len], text[0..len]);
+        self.vnc_probe_summary_len = len;
+    }
+
+    fn vncSetupPlan(self: *const Session) []const u8 {
+        return self.vnc_setup_plan_buf[0..self.vnc_setup_plan_len];
+    }
+
+    fn setVncSetupPlan(self: *Session, text: []const u8) void {
+        const len = @min(text.len, self.vnc_setup_plan_buf.len);
+        @memcpy(self.vnc_setup_plan_buf[0..len], text[0..len]);
+        self.vnc_setup_plan_len = len;
+    }
+
+    fn vncError(self: *const Session) []const u8 {
+        return self.vnc_error_buf[0..self.vnc_error_len];
+    }
+
+    fn setVncError(self: *Session, text: []const u8) void {
+        const len = @min(text.len, self.vnc_error_buf.len);
+        @memcpy(self.vnc_error_buf[0..len], text[0..len]);
+        self.vnc_error_len = len;
+    }
+
+    fn vncClipboard(self: *const Session) []const u8 {
+        return self.vnc_clipboard_buf[0..self.vnc_clipboard_len];
+    }
+
+    fn setVncClipboard(self: *Session, text: []const u8) void {
+        const len = @min(text.len, self.vnc_clipboard_buf.len);
+        @memcpy(self.vnc_clipboard_buf[0..len], text[0..len]);
+        self.vnc_clipboard_len = len;
+    }
 
     fn setFilesLastPath(self: *Session, path: []const u8) void {
         const len = @min(path.len, self.files_last_path_buf.len);
@@ -384,6 +470,22 @@ const Session = struct {
         self.logs_follow_ticks = 0;
         self.logs_pending_key = 0;
         self.logs_search_query_len = 0;
+        self.vnc_connected = false;
+        self.vnc_connecting = false;
+        self.vnc_probing = false;
+        self.vnc_starting = false;
+        self.vnc_probe_done = false;
+        self.vnc_pending_key = 0;
+        self.vnc_desktop_name_len = 0;
+        self.vnc_probe_summary_len = 0;
+        self.vnc_setup_plan_len = 0;
+        self.vnc_error_len = 0;
+        self.vnc_clipboard_len = 0;
+        self.vnc_width = 0;
+        self.vnc_height = 0;
+        self.vnc_frames = 0;
+        self.vnc_media_sink = .{};
+        self.vnc_media_sink_acquired = false;
     }
 };
 
@@ -466,7 +568,38 @@ pub const PaneView = struct {
     is_keys: bool = false,
     is_backups: bool = false,
     is_ai: bool = false,
+    is_vnc: bool = false,
     is_history: bool = false,
+    is_agent: bool = false,
+    vnc_surface_key: u64 = 0,
+    vnc_label: []const u8 = "Remote Desktop VNC",
+    vnc_connected: bool = false,
+    vnc_connecting: bool = false,
+    vnc_disconnected: bool = true,
+    vnc_probing: bool = false,
+    vnc_starting: bool = false,
+    vnc_scale_fit: bool = true,
+    vnc_scale_label: []const u8 = "Fit",
+    vnc_fullscreen: bool = false,
+    vnc_fullscreen_label: []const u8 = "Fullscreen",
+    vnc_host_port: u16 = 5900,
+    vnc_display: u16 = 1,
+    vnc_width: u16 = 0,
+    vnc_height: u16 = 0,
+    vnc_desktop_name: []const u8 = "",
+    vnc_has_desktop_name: bool = false,
+    vnc_probe_done: bool = false,
+    vnc_probe_summary: []const u8 = "Click Probe VNC to inspect remote VNC servers, displays, and desktop readiness.",
+    vnc_setup_plan: []const u8 = "",
+    vnc_has_setup_plan: bool = false,
+    vnc_has_error: bool = false,
+    vnc_error_text: []const u8 = "",
+    vnc_remote_clipboard: []const u8 = "",
+    vnc_has_remote_clipboard: bool = false,
+    vnc_frames: u64 = 0,
+    server_auth_label: []const u8 = "Password",
+    jump_has_via: bool = false,
+    jump_via_name: []const u8 = "None (Direct)",
     views_menu_shown: bool = false,
     pane_menu_shown: bool = false,
     has_group_tabs: bool = false,
@@ -797,6 +930,23 @@ pub const AiAttachedExcerptRow = struct {
     url: []u8 = &.{},
     source_kind: []u8 = &.{},
     size_text: []u8 = &.{},
+};
+
+pub const AgentIdentityViewRow = struct {
+    index: usize = 0,
+    key_type: []u8 = &.{},
+    fingerprint: []u8 = &.{},
+    comment: []u8 = &.{},
+};
+
+pub const JumpHopViewRow = struct {
+    index: usize = 0,
+    step_text: []u8 = &.{},
+    name: []u8 = &.{},
+    endpoint: []u8 = &.{},
+    auth_label: []u8 = &.{},
+    is_target: bool = false,
+    is_local: bool = false,
 };
 
 pub const ExaLeakViewRow = struct {
@@ -1131,6 +1281,8 @@ pub const Msg = union(enum) {
     editor_auth_key,
     editor_auth_agent,
     editor_toggle_passphrase,
+    editor_cycle_via,
+    editor_clear_via,
     save_profile,
     delete_profile,
     confirm_delete_profile,
@@ -1235,6 +1387,35 @@ pub const Msg = union(enum) {
     show_vnc,
     show_history,
     show_agent,
+    vnc_port_edit: canvas.TextInputEvent,
+    vnc_password_edit: canvas.TextInputEvent,
+    vnc_clipboard_edit: canvas.TextInputEvent,
+    vnc_probe_pane: u64,
+    vnc_start_pane: u64,
+    vnc_connect_pane: u64,
+    vnc_disconnect_pane: u64,
+    vnc_toggle_scale_pane: u64,
+    vnc_toggle_fullscreen_pane: u64,
+    vnc_send_ctrl_alt_del_pane: u64,
+    vnc_send_clipboard_pane: u64,
+    vnc_copy_clipboard_pane: u64,
+    agent_custom_socket_edit: canvas.TextInputEvent,
+    agent_refresh,
+    jump_cycle_pane: u64,
+    jump_clear_pane: u64,
+    terminal_font_12,
+    terminal_font_13,
+    terminal_font_14,
+    terminal_font_15,
+    terminal_font_16,
+    terminal_cursor_block,
+    terminal_cursor_bar,
+    terminal_cursor_underline,
+    terminal_scrollback_2000,
+    terminal_scrollback_10000,
+    terminal_scrollback_50000,
+    terminal_toggle_copy_on_select,
+    terminal_toggle_visual_bell,
     open_server: []const u8,
     edit_server: []const u8,
     activate_tab: usize,
@@ -1259,8 +1440,6 @@ pub const Msg = union(enum) {
         "shell_notice",
         "toggle_pane_menu",
         "toggle_views_menu",
-        "show_vnc",
-        "show_agent",
     };
 };
 
@@ -1326,6 +1505,8 @@ pub const Model = struct {
     editor_key_buffer: canvas.TextBuffer(256) = .{},
     editor_group_buffer: canvas.TextBuffer(96) = .{},
     editor_tags_buffer: canvas.TextBuffer(192) = .{},
+    editor_via_id_buf: [64]u8 = [_]u8{0} ** 64,
+    editor_via_id_len: usize = 0,
     editor_error_buf: [256]u8 = undefined,
     editor_error_len: usize = 0,
     ping_buffer: [256]u8 = undefined,
@@ -1677,9 +1858,53 @@ pub const Model = struct {
     ai_web_proposal_leak_summary_buf: [384]u8 = [_]u8{0} ** 384,
     ai_web_proposal_leak_summary_len: usize = 0,
     ai_web_proposal_running: bool = false,
+    vnc_port_input: canvas.TextBuffer(32) = .{},
+    vnc_password_input: canvas.TextBuffer(128) = .{},
+    vnc_clipboard_input: canvas.TextBuffer(1024) = .{},
+    agent_available: bool = false,
+    agent_probed: bool = false,
+    agent_socket_path_buf: [512]u8 = [_]u8{0} ** 512,
+    agent_socket_path_len: usize = 0,
+    agent_error_buf: [256]u8 = [_]u8{0} ** 256,
+    agent_error_len: usize = 0,
+    agent_custom_socket_buf: canvas.TextBuffer(256) = .{},
+    agent_identity_rows_data: []AgentIdentityViewRow = &.{},
+    jump_hop_rows_data: []JumpHopViewRow = &.{},
+    jump_route_summary_buf: [512]u8 = [_]u8{0} ** 512,
+    jump_route_summary_len: usize = 0,
+    jump_chain_error_buf: [256]u8 = [_]u8{0} ** 256,
+    jump_chain_error_len: usize = 0,
+    terminal_font_size: u8 = 14,
+    terminal_cursor_style: TerminalCursorStyle = .block,
+    terminal_scrollback_limit: u32 = 10_000,
+    terminal_copy_on_select: bool = false,
+    terminal_visual_bell: bool = true,
 
     pub const view_unbound = .{
         "route",
+        "editor_via_id_buf",
+        "editor_via_id_len",
+        "vnc_port_input",
+        "vnc_password_input",
+        "vnc_clipboard_input",
+        "agent_available",
+        "agent_probed",
+        "agent_socket_path_buf",
+        "agent_socket_path_len",
+        "agent_error_buf",
+        "agent_error_len",
+        "agent_custom_socket_buf",
+        "agent_identity_rows_data",
+        "jump_hop_rows_data",
+        "jump_route_summary_buf",
+        "jump_route_summary_len",
+        "jump_chain_error_buf",
+        "jump_chain_error_len",
+        "terminal_font_size",
+        "terminal_cursor_style",
+        "terminal_scrollback_limit",
+        "terminal_copy_on_select",
+        "terminal_visual_bell",
         "ai_cred_pending",
         "ai_providers_list",
         "ai_provider_rows_data",
@@ -2518,6 +2743,17 @@ pub const Model = struct {
 
     pub fn editor_is_agent(model: *const Model) bool {
         return model.editor_auth == .agent;
+    }
+
+    pub fn editor_has_via(model: *const Model) bool {
+        return model.editor_via_id_len > 0;
+    }
+
+    pub fn editor_via_label(model: *const Model) []const u8 {
+        if (model.editor_via_id_len == 0) return "None (Direct)";
+        const via_id = model.editor_via_id_buf[0..model.editor_via_id_len];
+        const found = findServer(model, via_id);
+        return if (found.id.len > 0) found.name else via_id;
     }
 
     pub fn editor_editing(model: *const Model) bool {
@@ -4082,6 +4318,131 @@ pub const Model = struct {
     pub fn ai_web_proposal_is_running(model: *const Model) bool {
         return model.ai_web_proposal_running;
     }
+
+    // --- Slice 3.5: VNC (12), SSH Agent & Jump Hosts (18), Terminal Settings ---
+
+    pub fn vnc_port_text(model: *const Model) []const u8 {
+        return model.vnc_port_input.text();
+    }
+
+    pub fn vnc_password_text(model: *const Model) []const u8 {
+        return model.vnc_password_input.text();
+    }
+
+    pub fn vnc_clipboard_text(model: *const Model) []const u8 {
+        return model.vnc_clipboard_input.text();
+    }
+
+    pub fn agent_is_available(model: *const Model) bool {
+        return model.agent_available;
+    }
+
+    pub fn agent_status_label(model: *const Model) []const u8 {
+        if (!model.agent_probed) return "Not checked";
+        return if (model.agent_available) "Reachable" else "Unavailable";
+    }
+
+    pub fn agent_socket_path_text(model: *const Model) []const u8 {
+        if (model.agent_socket_path_len > 0) return model.agent_socket_path_buf[0..model.agent_socket_path_len];
+        return "SSH_AUTH_SOCK not detected";
+    }
+
+    pub fn agent_custom_socket_text(model: *const Model) []const u8 {
+        return model.agent_custom_socket_buf.text();
+    }
+
+    pub fn agent_has_error(model: *const Model) bool {
+        return model.agent_error_len > 0;
+    }
+
+    pub fn agent_error_text(model: *const Model) []const u8 {
+        return model.agent_error_buf[0..model.agent_error_len];
+    }
+
+    pub fn agent_identities_count(model: *const Model) u32 {
+        return @intCast(model.agent_identity_rows_data.len);
+    }
+
+    pub fn agent_identities_empty(model: *const Model) bool {
+        return model.agent_identity_rows_data.len == 0;
+    }
+
+    pub fn agent_identity_rows(model: *const Model) []const AgentIdentityViewRow {
+        return model.agent_identity_rows_data;
+    }
+
+    pub fn jump_hop_rows(model: *const Model) []const JumpHopViewRow {
+        return model.jump_hop_rows_data;
+    }
+
+    pub fn jump_route_summary(model: *const Model) []const u8 {
+        if (model.jump_route_summary_len > 0) return model.jump_route_summary_buf[0..model.jump_route_summary_len];
+        return "Direct SSH connection";
+    }
+
+    pub fn jump_has_error(model: *const Model) bool {
+        return model.jump_chain_error_len > 0;
+    }
+
+    pub fn jump_error_text(model: *const Model) []const u8 {
+        return model.jump_chain_error_buf[0..model.jump_chain_error_len];
+    }
+
+    pub fn terminal_font_is_12(model: *const Model) bool {
+        return model.terminal_font_size == 12;
+    }
+
+    pub fn terminal_font_is_13(model: *const Model) bool {
+        return model.terminal_font_size == 13;
+    }
+
+    pub fn terminal_font_is_14(model: *const Model) bool {
+        return model.terminal_font_size == 14;
+    }
+
+    pub fn terminal_font_is_15(model: *const Model) bool {
+        return model.terminal_font_size == 15;
+    }
+
+    pub fn terminal_font_is_16(model: *const Model) bool {
+        return model.terminal_font_size == 16;
+    }
+
+    pub fn terminal_font_size_value(model: *const Model) u8 {
+        return model.terminal_font_size;
+    }
+
+    pub fn terminal_cursor_is_block(model: *const Model) bool {
+        return model.terminal_cursor_style == .block;
+    }
+
+    pub fn terminal_cursor_is_bar(model: *const Model) bool {
+        return model.terminal_cursor_style == .bar;
+    }
+
+    pub fn terminal_cursor_is_underline(model: *const Model) bool {
+        return model.terminal_cursor_style == .underline;
+    }
+
+    pub fn terminal_scrollback_is_2000(model: *const Model) bool {
+        return model.terminal_scrollback_limit == 2_000;
+    }
+
+    pub fn terminal_scrollback_is_10000(model: *const Model) bool {
+        return model.terminal_scrollback_limit == 10_000;
+    }
+
+    pub fn terminal_scrollback_is_50000(model: *const Model) bool {
+        return model.terminal_scrollback_limit == 50_000;
+    }
+
+    pub fn terminal_copy_on_select_enabled(model: *const Model) bool {
+        return model.terminal_copy_on_select;
+    }
+
+    pub fn terminal_visual_bell_enabled(model: *const Model) bool {
+        return model.terminal_visual_bell;
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -4224,7 +4585,50 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .is_keys = slot.view == .keys,
         .is_backups = slot.view == .backups,
         .is_ai = slot.view == .ai,
+        .is_vnc = slot.view == .vnc,
         .is_history = slot.view == .history,
+        .is_agent = slot.view == .agent,
+        .vnc_surface_key = if (session.vnc_surface_key != 0) session.vnc_surface_key else 1000 + pane_id,
+        .vnc_label = if (session.vnc_desktop_name_len > 0) session.vncDesktopName() else server.name,
+        .vnc_connected = session.vnc_connected,
+        .vnc_connecting = session.vnc_connecting,
+        .vnc_disconnected = !session.vnc_connected and !session.vnc_connecting,
+        .vnc_probing = session.vnc_probing,
+        .vnc_starting = session.vnc_starting,
+        .vnc_scale_fit = session.vnc_scale_fit,
+        .vnc_scale_label = if (session.vnc_scale_fit) "Fit" else "1:1",
+        .vnc_fullscreen = session.vnc_fullscreen,
+        .vnc_fullscreen_label = if (session.vnc_fullscreen) "Exit Fullscreen" else "Fullscreen",
+        .vnc_host_port = session.vnc_host_port,
+        .vnc_display = session.vnc_display,
+        .vnc_width = session.vnc_width,
+        .vnc_height = session.vnc_height,
+        .vnc_desktop_name = if (session.vnc_desktop_name_len > 0) session.vncDesktopName() else server.name,
+        .vnc_has_desktop_name = session.vnc_desktop_name_len > 0,
+        .vnc_probe_done = session.vnc_probe_done,
+        .vnc_probe_summary = session.vncProbeSummary(),
+        .vnc_setup_plan = session.vncSetupPlan(),
+        .vnc_has_setup_plan = session.vnc_setup_plan_len > 0,
+        .vnc_has_error = session.vnc_error_len > 0,
+        .vnc_error_text = session.vncError(),
+        .vnc_remote_clipboard = session.vncClipboard(),
+        .vnc_has_remote_clipboard = session.vnc_clipboard_len > 0,
+        .vnc_frames = session.vnc_frames,
+        .server_auth_label = switch (server.auth_method) {
+            .password => "Password",
+            .key => "Private Key",
+            .agent => "SSH Agent",
+        },
+        .jump_has_via = if (server.via_server_id) |vid| vid.len > 0 else false,
+        .jump_via_name = blk: {
+            if (server.via_server_id) |vid| {
+                if (vid.len > 0) {
+                    const via_srv = findServer(model, vid);
+                    break :blk if (via_srv.id.len > 0) via_srv.name else vid;
+                }
+            }
+            break :blk "None (Direct)";
+        },
         .views_menu_shown = model.views_menu_pane_id == pane_id,
         .pane_menu_shown = model.pane_menu_pane_id == pane_id,
         .has_group_tabs = group.len > 1 and !focused,
@@ -4615,7 +5019,7 @@ fn openTab(model: *Model, id: []const u8, view: Route) void {
     model.tabs[model.tabs_len] = .{
         .server_id = server.id,
         .view = view,
-        .session = .{ .terminal_key = key },
+        .session = .{ .terminal_key = key, .vnc_surface_key = 1000 + key },
     };
     model.active_tab = model.tabs_len;
     model.tabs_len += 1;
@@ -4643,7 +5047,7 @@ fn duplicatePane(model: *Model, source_pane_id: u64) void {
     model.tabs[model.tabs_len] = .{
         .server_id = server.id,
         .view = .terminal,
-        .session = .{ .terminal_key = key },
+        .session = .{ .terminal_key = key, .vnc_surface_key = 1000 + key },
     };
     model.active_tab = model.tabs_len;
     model.tabs_len += 1;
@@ -4682,6 +5086,13 @@ fn activateTab(model: *Model, index: usize) void {
     if (model.tabs[index].view == .backups) {
         ensureBackupRestoreDir(model);
         reloadBackupJobs(model);
+    }
+    if (model.tabs[index].view == .vnc) {
+        syncVncPortInputFromSession(model, &model.tabs[index].session);
+    }
+    if (model.tabs[index].view == .agent) {
+        if (!model.agent_probed) refreshLocalAgent(model, false);
+        rebuildJumpChainView(model);
     }
     refreshShell(model);
 }
@@ -4768,6 +5179,13 @@ fn setViewForTab(model: *Model, index: usize, view: Route) void {
     if (view == .ai) {
         reloadAiWorkspaceState(model);
         syncAiContextSummary(model);
+    }
+    if (view == .vnc) {
+        syncVncPortInputFromSession(model, &model.tabs[index].session);
+    }
+    if (view == .agent) {
+        if (!model.agent_probed) refreshLocalAgent(model, false);
+        rebuildJumpChainView(model);
     }
     refreshShell(model);
 }
@@ -5000,9 +5418,67 @@ const Auth = union(enum) {
         path: []u8,
         passphrase: []u8,
     },
+    agent: struct {
+        socket_path: ?[]u8 = null,
+        fingerprint: ?[]u8 = null,
+    },
 };
 
-const AuthKind = enum { password, key };
+pub const AuthKind = enum { password, key, agent };
+
+const VncMediaSinkAdapter = struct {
+    sink: native_sdk.platform.VideoFrameSink,
+
+    pub fn pushFrame(self: VncMediaSinkAdapter, width: usize, height: usize, rgba8: []const u8) anyerror!void {
+        return self.sink.push(width, height, rgba8);
+    }
+};
+
+const VncSnapshot = struct {
+    state: vnc_ops.VncState = .offline,
+    width: u16 = 0,
+    height: u16 = 0,
+    frames: u64 = 0,
+    desktop_name_len: usize = 0,
+    error_len: usize = 0,
+    server_clip_dirty: bool = false,
+    server_clip_len: usize = 0,
+};
+
+const JumpHopResolveCtx = struct {
+    allocator: std.mem.Allocator,
+    home: ?[]const u8,
+    explicit_agent_socket: ?[]const u8,
+    allocated_paths: std.ArrayList([]u8) = .empty,
+
+    fn deinit(self: *JumpHopResolveCtx) void {
+        for (self.allocated_paths.items) |p| self.allocator.free(p);
+        self.allocated_paths.deinit(self.allocator);
+    }
+
+    fn resolve(ctx_ptr: ?*anyopaque, server: *const servers.Server) ?vnc_ops.HopAuth {
+        const self: *JumpHopResolveCtx = @ptrCast(@alignCast(ctx_ptr orelse return null));
+        return switch (server.auth_method) {
+            .agent => .{ .agent = .{ .socket_path = self.explicit_agent_socket } },
+            .key => blk: {
+                if (server.key_path.len == 0) break :blk null;
+                const expanded = servers.expandHome(self.allocator, server.key_path, self.home) catch break :blk null;
+                self.allocated_paths.append(self.allocator, @constCast(expanded)) catch {
+                    self.allocator.free(expanded);
+                    break :blk null;
+                };
+                break :blk .{ .key = .{
+                    .path = expanded,
+                    .passphrase = devEnv("OARS_TEST_SSH_PASSPHRASE") orelse "",
+                } };
+            },
+            .password => blk: {
+                const pw = devEnv("OARS_TEST_SSH_PASSWORD") orelse break :blk null;
+                break :blk .{ .password = pw };
+            },
+        };
+    }
+};
 
 const Connection = struct {
     allocator: std.mem.Allocator,
@@ -5061,10 +5537,33 @@ const Connection = struct {
     ops_request: ?OpsCmdRequest = null,
     ops_response: ?OpsCmdResponse = null,
     ops_next_key: u64 = 1,
+    vnc_mutex: std.atomic.Mutex = .unlocked,
+    vnc_want_connect: bool = false,
+    vnc_want_disconnect: bool = false,
+    vnc_target_port: u16 = 5900,
+    vnc_password_buf: [128]u8 = [_]u8{0} ** 128,
+    vnc_password_len: usize = 0,
+    vnc_sink: native_sdk.platform.VideoFrameSink = .{},
+    vnc_has_sink: bool = false,
+    vnc_state: vnc_ops.VncState = .offline,
+    vnc_width: u16 = 0,
+    vnc_height: u16 = 0,
+    vnc_frames: u64 = 0,
+    vnc_desktop_name_buf: [256]u8 = [_]u8{0} ** 256,
+    vnc_desktop_name_len: usize = 0,
+    vnc_error_buf: [256]u8 = [_]u8{0} ** 256,
+    vnc_error_len: usize = 0,
+    vnc_server_clip_buf: [1024]u8 = [_]u8{0} ** 1024,
+    vnc_server_clip_len: usize = 0,
+    vnc_server_clip_dirty: bool = false,
+    vnc_input_queue: vnc_ops.InputQueue = undefined,
+    vnc_input_queue_ready: bool = false,
 
     fn create(allocator: std.mem.Allocator) !*Connection {
         const self = try allocator.create(Connection);
         self.* = .{ .allocator = allocator };
+        self.vnc_input_queue = vnc_ops.InputQueue.init(allocator);
+        self.vnc_input_queue_ready = true;
         return self;
     }
 
@@ -5075,7 +5574,240 @@ const Connection = struct {
         if (self.logs_response) |*resp| resp.deinit(self.allocator);
         if (self.ops_request) |*req| req.deinit(self.allocator);
         if (self.ops_response) |*resp| resp.deinit(self.allocator);
+        std.crypto.secureZero(u8, &self.vnc_password_buf);
+        if (self.vnc_input_queue_ready) {
+            self.vnc_input_queue.deinit();
+            self.vnc_input_queue_ready = false;
+        }
         self.allocator.destroy(self);
+    }
+
+    pub fn requestVncConnect(self: *Connection, port: u16, password: []const u8, sink: ?native_sdk.platform.VideoFrameSink) void {
+        lockSpin(&self.vnc_mutex);
+        defer self.vnc_mutex.unlock();
+        self.vnc_target_port = port;
+        std.crypto.secureZero(u8, &self.vnc_password_buf);
+        const plen = @min(password.len, self.vnc_password_buf.len);
+        if (plen > 0) @memcpy(self.vnc_password_buf[0..plen], password[0..plen]);
+        self.vnc_password_len = plen;
+        if (sink) |s| {
+            self.vnc_sink = s;
+            self.vnc_has_sink = true;
+        } else {
+            self.vnc_sink = .{};
+            self.vnc_has_sink = false;
+        }
+        self.vnc_error_len = 0;
+        self.vnc_want_disconnect = false;
+        self.vnc_want_connect = true;
+        self.vnc_state = .connecting;
+    }
+
+    pub fn requestVncDisconnect(self: *Connection) void {
+        lockSpin(&self.vnc_mutex);
+        defer self.vnc_mutex.unlock();
+        self.vnc_want_connect = false;
+        self.vnc_want_disconnect = true;
+        self.vnc_has_sink = false;
+        self.vnc_sink = .{};
+        std.crypto.secureZero(u8, &self.vnc_password_buf);
+        self.vnc_password_len = 0;
+        self.vnc_state = .offline;
+    }
+
+    pub fn pushVncCtrlAltDel(self: *Connection) void {
+        if (!self.vnc_input_queue_ready) return;
+        _ = self.vnc_input_queue.pushKey(true, vnc_ops.Keysym.control_l);
+        _ = self.vnc_input_queue.pushKey(true, vnc_ops.Keysym.alt_l);
+        _ = self.vnc_input_queue.pushKey(true, vnc_ops.Keysym.delete);
+        _ = self.vnc_input_queue.pushKey(false, vnc_ops.Keysym.delete);
+        _ = self.vnc_input_queue.pushKey(false, vnc_ops.Keysym.alt_l);
+        _ = self.vnc_input_queue.pushKey(false, vnc_ops.Keysym.control_l);
+    }
+
+    pub fn pushVncClipboard(self: *Connection, text: []const u8) bool {
+        if (!self.vnc_input_queue_ready) return false;
+        return self.vnc_input_queue.pushCutText(text);
+    }
+
+    pub fn pushVncPointer(self: *Connection, button_mask: u8, x: u16, y: u16) bool {
+        if (!self.vnc_input_queue_ready) return false;
+        return self.vnc_input_queue.pushPointer(button_mask, x, y);
+    }
+
+    pub fn pushVncKey(self: *Connection, down: bool, keysym: u32) bool {
+        if (!self.vnc_input_queue_ready) return false;
+        return self.vnc_input_queue.pushKey(down, keysym);
+    }
+
+    fn pollVncSnapshot(
+        self: *Connection,
+        desktop_out: []u8,
+        error_out: []u8,
+        clip_out: []u8,
+    ) VncSnapshot {
+        lockSpin(&self.vnc_mutex);
+        defer self.vnc_mutex.unlock();
+        var snap = VncSnapshot{
+            .state = self.vnc_state,
+            .width = self.vnc_width,
+            .height = self.vnc_height,
+            .frames = self.vnc_frames,
+        };
+        const dlen = @min(self.vnc_desktop_name_len, desktop_out.len);
+        if (dlen > 0) @memcpy(desktop_out[0..dlen], self.vnc_desktop_name_buf[0..dlen]);
+        snap.desktop_name_len = dlen;
+        const elen = @min(self.vnc_error_len, error_out.len);
+        if (elen > 0) @memcpy(error_out[0..elen], self.vnc_error_buf[0..elen]);
+        snap.error_len = elen;
+        if (self.vnc_server_clip_dirty) {
+            const clen = @min(self.vnc_server_clip_len, clip_out.len);
+            if (clen > 0) @memcpy(clip_out[0..clen], self.vnc_server_clip_buf[0..clen]);
+            snap.server_clip_dirty = true;
+            snap.server_clip_len = clen;
+            self.vnc_server_clip_dirty = false;
+        }
+        return snap;
+    }
+
+    fn setVncWorkerError(self: *Connection, msg: []const u8) void {
+        lockSpin(&self.vnc_mutex);
+        defer self.vnc_mutex.unlock();
+        const len = @min(msg.len, self.vnc_error_buf.len);
+        if (len > 0) @memcpy(self.vnc_error_buf[0..len], msg[0..len]);
+        self.vnc_error_len = len;
+        self.vnc_state = .failed;
+    }
+
+    fn processVnc(self: *Connection, io: std.Io, session: *ssh.Session, client_slot: *?vnc_ops.VncClient) bool {
+        var want_disconnect = false;
+        var want_connect = false;
+        var port: u16 = 5900;
+        var pass_buf: [128]u8 = [_]u8{0} ** 128;
+        var pass_len: usize = 0;
+        var has_sink = false;
+        var sink: native_sdk.platform.VideoFrameSink = .{};
+
+        {
+            lockSpin(&self.vnc_mutex);
+            defer self.vnc_mutex.unlock();
+            if (self.vnc_want_disconnect) {
+                want_disconnect = true;
+                self.vnc_want_disconnect = false;
+            }
+            if (self.vnc_want_connect) {
+                want_connect = true;
+                self.vnc_want_connect = false;
+                port = self.vnc_target_port;
+                pass_len = self.vnc_password_len;
+                if (pass_len > 0) @memcpy(pass_buf[0..pass_len], self.vnc_password_buf[0..pass_len]);
+                std.crypto.secureZero(u8, &self.vnc_password_buf);
+                self.vnc_password_len = 0;
+            }
+            has_sink = self.vnc_has_sink;
+            sink = self.vnc_sink;
+        }
+        defer std.crypto.secureZero(u8, &pass_buf);
+
+        if (want_disconnect) {
+            if (client_slot.*) |*vc| {
+                vc.deinit(io);
+                client_slot.* = null;
+            }
+            lockSpin(&self.vnc_mutex);
+            self.vnc_state = .offline;
+            self.vnc_width = 0;
+            self.vnc_height = 0;
+            self.vnc_desktop_name_len = 0;
+            self.vnc_mutex.unlock();
+            return true;
+        }
+
+        if (want_connect) {
+            if (client_slot.*) |*vc| {
+                vc.deinit(io);
+                client_slot.* = null;
+            }
+            const transport = vnc_ops.Transport.openSshTunnel(session, io, "127.0.0.1", port) catch |err| {
+                var ebuf: [128]u8 = undefined;
+                const emsg = std.fmt.bufPrint(&ebuf, "VNC tunnel to 127.0.0.1:{d} failed ({s})", .{ port, @errorName(err) }) catch "VNC tunnel failed";
+                self.setVncWorkerError(emsg);
+                return true;
+            };
+            const pwd_opt: ?[]const u8 = if (pass_len > 0) pass_buf[0..pass_len] else null;
+            const vc = vnc_ops.VncClient.connect(self.allocator, io, transport, .{
+                .remote_host = "127.0.0.1",
+                .remote_port = port,
+                .password = pwd_opt,
+                .shared = true,
+                .pixel_order = .rgba8,
+            }, &self.stop) catch |err| {
+                var ebuf: [128]u8 = undefined;
+                const emsg = std.fmt.bufPrint(&ebuf, "VNC handshake failed ({s})", .{@errorName(err)}) catch "VNC handshake failed";
+                self.setVncWorkerError(emsg);
+                return true;
+            };
+            client_slot.* = vc;
+            const live = &(client_slot.*.?);
+            lockSpin(&self.vnc_mutex);
+            self.vnc_state = .connected;
+            self.vnc_width = live.framebuffer.width;
+            self.vnc_height = live.framebuffer.height;
+            self.vnc_frames = live.frames_received;
+            const dname = live.desktopName();
+            const dlen = @min(dname.len, self.vnc_desktop_name_buf.len);
+            if (dlen > 0) @memcpy(self.vnc_desktop_name_buf[0..dlen], dname[0..dlen]);
+            self.vnc_desktop_name_len = dlen;
+            self.vnc_error_len = 0;
+            self.vnc_mutex.unlock();
+            return true;
+        }
+
+        const vc = if (client_slot.*) |*live| live else return false;
+        const ev = if (has_sink)
+            vnc_ops.pumpVncClient(vc, &self.vnc_input_queue, io, VncMediaSinkAdapter{ .sink = sink })
+        else
+            vnc_ops.pumpVncClient(vc, &self.vnc_input_queue, io, null);
+
+        const event = ev catch |err| {
+            vc.deinit(io);
+            client_slot.* = null;
+            var ebuf: [128]u8 = undefined;
+            const emsg = std.fmt.bufPrint(&ebuf, "VNC stream error ({s})", .{@errorName(err)}) catch "VNC stream closed";
+            self.setVncWorkerError(emsg);
+            return true;
+        };
+
+        switch (event) {
+            .none => return false,
+            .eof => {
+                vc.deinit(io);
+                client_slot.* = null;
+                self.setVncWorkerError("Remote VNC server closed the connection");
+                return true;
+            },
+            .framebuffer_update, .desktop_resized => {
+                lockSpin(&self.vnc_mutex);
+                self.vnc_width = vc.framebuffer.width;
+                self.vnc_height = vc.framebuffer.height;
+                self.vnc_frames = vc.frames_received;
+                self.vnc_mutex.unlock();
+                return true;
+            },
+            .server_cut_text => {
+                if (vc.takeServerClipboard(self.allocator) catch null) |clip| {
+                    defer self.allocator.free(clip);
+                    lockSpin(&self.vnc_mutex);
+                    const clen = @min(clip.len, self.vnc_server_clip_buf.len);
+                    if (clen > 0) @memcpy(self.vnc_server_clip_buf[0..clen], clip[0..clen]);
+                    self.vnc_server_clip_len = clen;
+                    self.vnc_server_clip_dirty = true;
+                    self.vnc_mutex.unlock();
+                }
+                return true;
+            },
+            .bell, .colour_map => return true,
+        }
     }
 
     pub fn sendOpsCmd(
@@ -5083,6 +5815,17 @@ const Connection = struct {
         tag: OpsCmdTag,
         item_id: []const u8,
         command: []const u8,
+        max_bytes: usize,
+    ) !u64 {
+        return self.sendOpsCmdWithStdin(tag, item_id, command, "", max_bytes);
+    }
+
+    pub fn sendOpsCmdWithStdin(
+        self: *Connection,
+        tag: OpsCmdTag,
+        item_id: []const u8,
+        command: []const u8,
+        stdin_data: []const u8,
         max_bytes: usize,
     ) !u64 {
         lockSpin(&self.ops_mutex);
@@ -5095,6 +5838,11 @@ const Connection = struct {
             std.crypto.secureZero(u8, owned_cmd);
             self.allocator.free(owned_cmd);
         };
+        const owned_stdin: []u8 = if (stdin_data.len > 0) try self.allocator.dupe(u8, stdin_data) else &.{};
+        errdefer if (owned_stdin.len > 0) {
+            std.crypto.secureZero(u8, owned_stdin);
+            self.allocator.free(owned_stdin);
+        };
         const key = self.ops_next_key;
         self.ops_next_key +%= 1;
         self.ops_request = .{
@@ -5102,6 +5850,7 @@ const Connection = struct {
             .tag = tag,
             .item_id = owned_item,
             .command = owned_cmd,
+            .stdin_data = owned_stdin,
             .max_bytes = if (max_bytes == 0) 256 * 1024 else max_bytes,
         };
         return key;
@@ -5181,6 +5930,21 @@ const Connection = struct {
             self.setOpsCmdResponse(resp);
             return true;
         };
+
+        if (req.stdin_data.len > 0) {
+            var written_total: usize = 0;
+            const stdin_deadline = std.Io.Timestamp.now(io, .real).nanoseconds + 10 * std.time.ns_per_s;
+            while (written_total < req.stdin_data.len and !self.stop.load(.acquire)) {
+                const n = channel.write(req.stdin_data[written_total..]);
+                if (n > 0) {
+                    written_total += n;
+                } else {
+                    if (std.Io.Timestamp.now(io, .real).nanoseconds >= stdin_deadline) break;
+                    std.Io.sleep(io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+                }
+            }
+            channel.sendEof();
+        }
 
         const max_bytes = if (req.max_bytes == 0) 256 * 1024 else req.max_bytes;
         var out: std.ArrayList(u8) = .empty;
@@ -5702,19 +6466,28 @@ const Connection = struct {
         }
     }
 
-    fn run(self: *Connection, host: []const u8, port: u16, user: []const u8, auth: Auth, profile_fingerprint: ?[]const u8) void {
+    fn run(
+        self: *Connection,
+        host: []const u8,
+        port: u16,
+        user: []const u8,
+        auth: Auth,
+        profile_fingerprint: ?[]const u8,
+        jump_chain_in: vnc_ops.JumpChain,
+        jump_agent_socket: ?[]u8,
+    ) void {
         defer self.finished.store(true, .release);
-        defer switch (auth) {
-            .password => |secret| self.allocator.free(secret),
-            .key => |key| {
-                self.allocator.free(key.path);
-                self.allocator.free(key.passphrase);
-            },
-        };
+        defer freeAuth(auth);
+        var jump_chain = jump_chain_in;
+        defer jump_chain.deinit(self.allocator);
+        defer if (jump_agent_socket) |s| self.allocator.free(s);
 
         var threaded = std.Io.Threaded.init(self.allocator, .{});
         defer threaded.deinit();
         const io = threaded.io();
+
+        var jump_stack: ?vnc_ops.JumpTunnelStack = null;
+        defer if (jump_stack) |*stack| stack.deinit(io);
 
         var session = ssh.Session.init(self.allocator) catch {
             self.setError("ssh init failed");
@@ -5724,10 +6497,37 @@ const Connection = struct {
         defer session.sftpShutdown();
         session.setStop(Connection.stopRequested, self);
 
-        session.connect(io, host, port) catch |err| {
-            self.setError(@errorName(err));
-            return;
-        };
+        if (jump_chain.hops.len > 0) {
+            var hop_ctx = JumpHopResolveCtx{
+                .allocator = self.allocator,
+                .home = devEnv("HOME"),
+                .explicit_agent_socket = jump_agent_socket,
+            };
+            defer hop_ctx.deinit();
+            const jump_res = vnc_ops.connectThroughChain(
+                self.allocator,
+                io,
+                &jump_chain,
+                host,
+                port,
+                JumpHopResolveCtx.resolve,
+                &hop_ctx,
+                &self.stop,
+            ) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            };
+            jump_stack = jump_res.stack;
+            session.connectFd(io, jump_res.target_fd) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            };
+        } else {
+            session.connect(io, host, port) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            };
+        }
         if (self.stop.load(.acquire)) return;
 
         if (known_hosts_path.len == 0) {
@@ -5791,6 +6591,10 @@ const Connection = struct {
                 self.setError(@errorName(err));
                 return;
             },
+            .agent => |a| vnc_ops.authenticateWithAgent(self.allocator, io, &session, user, a.socket_path, a.fingerprint, &self.stop) catch |err| {
+                self.setError(@errorName(err));
+                return;
+            },
         }
 
         const channel = session.openChannel(io) catch |err| {
@@ -5810,6 +6614,9 @@ const Connection = struct {
 
         self.connected.store(true, .release);
 
+        var vnc_client: ?vnc_ops.VncClient = null;
+        defer if (vnc_client) |*vc| vc.deinit(io);
+
         var read_buffer: [4096]u8 = undefined;
         while (!self.stop.load(.acquire)) {
             var worked = false;
@@ -5818,6 +6625,7 @@ const Connection = struct {
             if (self.processSftp(io, &session)) worked = true;
             if (self.processLogs(io, &session)) worked = true;
             if (self.processOpsCmd(io, &session)) worked = true;
+            if (self.processVnc(io, &session, &vnc_client)) worked = true;
 
             if (self.takeResize()) |size| {
                 channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
@@ -5925,6 +6733,12 @@ fn retireSessionConnection(model: *Model, session: *Session, status: []const u8)
     session.logs_pending_key = 0;
     session.logs_loading = false;
     session.logs_following = false;
+    releaseSessionVncMediaSink(session, null);
+    session.vnc_connected = false;
+    session.vnc_connecting = false;
+    session.vnc_probing = false;
+    session.vnc_starting = false;
+    session.vnc_pending_key = 0;
     session.clearPendingCredential();
     if (status.len > 0) {
         session.setState(.offline, status);
@@ -5968,10 +6782,18 @@ fn credentialAccount(buffer: []u8, profile_id: []const u8) []const u8 {
 
 fn freeAuth(auth: Auth) void {
     switch (auth) {
-        .password => |secret| std.heap.page_allocator.free(secret),
+        .password => |secret| {
+            std.crypto.secureZero(u8, secret);
+            std.heap.page_allocator.free(secret);
+        },
         .key => |key| {
             std.heap.page_allocator.free(key.path);
+            std.crypto.secureZero(u8, key.passphrase);
             std.heap.page_allocator.free(key.passphrase);
+        },
+        .agent => |a| {
+            if (a.socket_path) |s| std.heap.page_allocator.free(s);
+            if (a.fingerprint) |fp| std.heap.page_allocator.free(fp);
         },
     }
 }
@@ -6037,9 +6859,35 @@ fn startConnection(model: *Model, tab_index: usize, profile: *const servers.Serv
             };
             break :blk .{ .key = .{ .path = @constCast(path), .passphrase = passphrase } };
         },
+        .agent => blk: {
+            const sock_copy: ?[]u8 = if (secret.len > 0) allocator.dupe(u8, secret) catch {
+                noticeSession(model, session, "Cannot allocate agent socket path");
+                return;
+            } else null;
+            break :blk .{ .agent = .{ .socket_path = sock_copy, .fingerprint = null } };
+        },
     };
 
+    var jump_chain = vnc_ops.resolveJumpChain(allocator, profile.*, model.servers) catch |err| {
+        freeAuth(auth);
+        const msg = switch (err) {
+            error.SelfLink => "Server cannot jump through itself",
+            error.Cycle => "Jump host cycle detected",
+            error.ChainTooDeep => "Jump host chain exceeds 3 hops",
+            error.MissingVia => "Configured jump host was not found",
+            else => "Cannot resolve jump host chain",
+        };
+        failSession(model, session, msg);
+        refreshShell(model);
+        return;
+    };
+
+    const custom_sock_trim = std.mem.trim(u8, model.agent_custom_socket_buf.text(), " \t\r\n");
+    const jump_agent_socket: ?[]u8 = if (custom_sock_trim.len > 0) allocator.dupe(u8, custom_sock_trim) catch null else null;
+
     const connection = Connection.create(allocator) catch {
+        jump_chain.deinit(allocator);
+        if (jump_agent_socket) |s| allocator.free(s);
         freeAuth(auth);
         noticeSession(model, session, "Cannot allocate connection");
         return;
@@ -6050,16 +6898,18 @@ fn startConnection(model: *Model, tab_index: usize, profile: *const servers.Serv
     session.monitor_pending = false;
     session.monitor_key = 0;
     session.clearPendingCredential();
-    session.setState(.connecting, "Connecting...");
-    if (isActiveSession(model, session)) model.status_line = "Connecting...";
+    session.setState(.connecting, if (jump_chain.hops.len > 0) "Connecting via jump host..." else "Connecting...");
+    if (isActiveSession(model, session)) model.status_line = if (jump_chain.hops.len > 0) "Connecting via jump host..." else "Connecting...";
     refreshShell(model);
 
     const profile_fingerprint = if (profile.host_fingerprint) |value| if (value.len > 0) value else null else null;
-    connection.thread = std.Thread.spawn(.{}, Connection.run, .{ connection, profile.host, profile.port, profile.user, auth, profile_fingerprint }) catch {
+    connection.thread = std.Thread.spawn(.{}, Connection.run, .{ connection, profile.host, profile.port, profile.user, auth, profile_fingerprint, jump_chain, jump_agent_socket }) catch {
         unregisterTransport(session.terminal_key, connection);
         session.connection = null;
+        jump_chain.deinit(allocator);
+        if (jump_agent_socket) |s| allocator.free(s);
         freeAuth(auth);
-        std.heap.page_allocator.destroy(connection);
+        connection.destroy();
         failSession(model, session, "Cannot start SSH worker");
         refreshShell(model);
         return;
@@ -6097,7 +6947,10 @@ fn connectSsh(model: *Model, fx: *Effects) void {
                 startConnection(model, tab_index, profile, .key, "");
             }
         },
-        .agent => model.status_line = "SSH agent auth is not wired yet",
+        .agent => {
+            const custom_sock = std.mem.trim(u8, model.agent_custom_socket_buf.text(), " \t\r\n");
+            startConnection(model, tab_index, profile, .agent, custom_sock);
+        },
     }
 }
 
@@ -6768,6 +7621,7 @@ pub fn deinitModelViews(model: *Model) void {
     deinitAutomationModelViews(model);
     deinitSecurityModelViews(model);
     deinitAiModelViews(model);
+    deinitVncAndAgentViews(model);
 }
 
 // --- Slice 3.2: Scripts, Broadcast & Deployment wiring ---------------------
@@ -8332,7 +9186,7 @@ fn handleOpsCmdResponse(model: *Model, tab_index: usize, resp_value: OpsCmdRespo
         .access_op => handleAccessOpResponse(model, tab_index, &resp),
         .backup_op => handleBackupOpResponse(model, tab_index, &resp),
         .ai_command => handleAiCommandResponse(model, tab_index, &resp),
-        .vnc_op => {},
+        .vnc_op => handleVncOpResponse(model, tab_index, &resp),
     }
 }
 
@@ -10396,6 +11250,7 @@ fn resetEditor(model: *Model) void {
     model.editor_key_buffer.clear();
     model.editor_group_buffer.clear();
     model.editor_tags_buffer.clear();
+    model.editor_via_id_len = 0;
     model.editor_error_len = 0;
 }
 
@@ -10433,6 +11288,11 @@ fn openEditProfile(model: *Model) void {
     }
     model.editor_auth = profile.auth_method;
     model.editor_key_has_passphrase = profile.key_has_passphrase;
+    if (profile.via_server_id) |via_id| {
+        copyIntoBuf(&model.editor_via_id_buf, &model.editor_via_id_len, via_id);
+    } else {
+        model.editor_via_id_len = 0;
+    }
     model.editor_open = true;
     model.status_line = "Edit profile";
 }
@@ -10505,6 +11365,11 @@ fn saveProfile(model: *Model) void {
         return;
     };
 
+    const via_slice: ?[]const u8 = if (model.editor_via_id_len > 0)
+        model.editor_via_id_buf[0..model.editor_via_id_len]
+    else
+        null;
+
     const server = servers.Server{
         .id = id,
         .name = name,
@@ -10518,9 +11383,20 @@ fn saveProfile(model: *Model) void {
         .history_shell = if (existing) |value| value.history_shell else .off,
         .group = group,
         .tags = tag_slice,
-        .via_server_id = if (existing) |value| value.via_server_id else null,
+        .via_server_id = via_slice,
         .created_at = if (existing) |value| value.created_at else now_s,
         .updated_at = now_s,
+    };
+
+    servers.validateViaChain(server, model.servers) catch |err| {
+        const msg = switch (err) {
+            error.SelfLink => "A server cannot use itself as a jump host",
+            error.MissingVia => "Selected jump host no longer exists",
+            error.ChainTooDeep => "Jump host chain cannot exceed 3 hops",
+            error.Cycle => "Jump host chain would create a cycle",
+        };
+        setEditorError(model, msg);
+        return;
     };
 
     profile_store.upsert(app_io, server) catch {
@@ -10534,10 +11410,744 @@ fn saveProfile(model: *Model) void {
     } else {
         model.selected = id;
     }
+    rebuildJumpChainView(model);
     recordAuditEvent(model, "profile.save", id, "", "ok", name);
     resetEditor(model);
     model.status_line = "Profile saved";
     showToast(model, "Profile saved");
+}
+
+fn editorCycleVia(model: *Model) void {
+    const self_id = model.editor_original_buf[0..model.editor_original_len];
+    const current = model.editor_via_id_buf[0..model.editor_via_id_len];
+    var found_current = current.len == 0;
+    for (model.servers) |srv| {
+        if (self_id.len > 0 and std.mem.eql(u8, srv.id, self_id)) continue;
+        if (found_current) {
+            copyIntoBuf(&model.editor_via_id_buf, &model.editor_via_id_len, srv.id);
+            model.editor_error_len = 0;
+            return;
+        }
+        if (std.mem.eql(u8, srv.id, current)) found_current = true;
+    }
+    // Wrap back around to Direct (None)
+    model.editor_via_id_len = 0;
+    model.editor_error_len = 0;
+}
+
+// --- Slice 3.5: VNC (12), SSH Agent & Jump Hosts (18), Terminal Settings ---
+
+pub fn initProfilesForDir(io: std.Io, dir: []const u8) !void {
+    if (profile_arena_ready) {
+        profile_arena.deinit();
+        profile_arena_ready = false;
+    }
+    app_io = io;
+    std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+    servers_path = std.fmt.bufPrint(&servers_path_buf, "{s}/servers.json", .{dir}) catch return error.NoSpaceLeft;
+    profile_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    profile_arena_ready = true;
+    profile_store = .{ .allocator = profile_arena.allocator(), .path = servers_path };
+}
+
+fn clearAgentIdentityRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.agent_identity_rows_data) |row| {
+        if (row.key_type.len > 0) alloc.free(row.key_type);
+        if (row.fingerprint.len > 0) alloc.free(row.fingerprint);
+        if (row.comment.len > 0) alloc.free(row.comment);
+    }
+    if (model.agent_identity_rows_data.len > 0) alloc.free(model.agent_identity_rows_data);
+    model.agent_identity_rows_data = &.{};
+}
+
+fn clearJumpHopRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.jump_hop_rows_data) |row| {
+        if (row.step_text.len > 0) alloc.free(row.step_text);
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.endpoint.len > 0) alloc.free(row.endpoint);
+        if (row.auth_label.len > 0) alloc.free(row.auth_label);
+    }
+    if (model.jump_hop_rows_data.len > 0) alloc.free(model.jump_hop_rows_data);
+    model.jump_hop_rows_data = &.{};
+}
+
+fn deinitVncAndAgentViews(model: *Model) void {
+    clearAgentIdentityRows(model);
+    clearJumpHopRows(model);
+}
+
+fn parseVncPortOrDisplay(raw: []const u8, fallback_port: u16, fallback_display: u16) struct { port: u16, display: u16 } {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0) return .{ .port = fallback_port, .display = fallback_display };
+    if (trimmed[0] == ':') {
+        const disp = std.fmt.parseInt(u16, trimmed[1..], 10) catch return .{ .port = fallback_port, .display = fallback_display };
+        if (disp <= vncmod.max_setup_display) {
+            return .{ .port = 5900 + disp, .display = disp };
+        }
+        return .{ .port = fallback_port, .display = fallback_display };
+    }
+    const val = std.fmt.parseInt(u16, trimmed, 10) catch return .{ .port = fallback_port, .display = fallback_display };
+    if (val >= 5900 and val <= 5999) {
+        return .{ .port = val, .display = val - 5900 };
+    }
+    if (val <= vncmod.max_setup_display) {
+        return .{ .port = 5900 + val, .display = val };
+    }
+    if (val > 0) {
+        return .{ .port = val, .display = fallback_display };
+    }
+    return .{ .port = fallback_port, .display = fallback_display };
+}
+
+fn syncVncPortInputFromSession(model: *Model, session: *const Session) void {
+    var buf: [16]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{d}", .{session.vnc_host_port}) catch "5900";
+    model.vnc_port_input.set(text);
+}
+
+fn applyVncPortInputToSession(model: *Model, session: *Session) void {
+    const parsed = parseVncPortOrDisplay(model.vnc_port_input.text(), session.vnc_host_port, session.vnc_display);
+    session.vnc_host_port = parsed.port;
+    session.vnc_display = parsed.display;
+}
+
+fn releaseSessionVncMediaSink(session: *Session, fx_opt: ?*Effects) void {
+    if (!session.vnc_media_sink_acquired) return;
+    if (fx_opt) |fx| {
+        if (fx.media_surfaces) |ms| {
+            ms.release_fn(ms.context, session.vnc_media_sink);
+        }
+    } else if (app_handle) |app| {
+        if (app.effects.media_surfaces) |ms| {
+            ms.release_fn(ms.context, session.vnc_media_sink);
+        }
+    }
+    session.vnc_media_sink = .{};
+    session.vnc_media_sink_acquired = false;
+}
+
+fn acquireSessionVncMediaSink(session: *Session, fx: *Effects) ?native_sdk.platform.VideoFrameSink {
+    if (session.vnc_media_sink_acquired) return session.vnc_media_sink;
+    const surface_id = if (session.vnc_surface_key != 0) session.vnc_surface_key else 1000 + session.terminal_key;
+    session.vnc_surface_key = surface_id;
+    const ms = fx.media_surfaces orelse (if (app_handle) |app| app.effects.media_surfaces else null) orelse return null;
+    const sink = ms.acquire_fn(ms.context, surface_id) catch return null;
+    session.vnc_media_sink = sink;
+    session.vnc_media_sink_acquired = true;
+    return sink;
+}
+
+fn vncProbeForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    activateTab(model, tab_index);
+    const session = &model.tabs[tab_index].session;
+    applyVncPortInputToSession(model, session);
+    const conn = session.connection orelse {
+        session.setVncError("Connect to SSH first before probing VNC.");
+        showToast(model, "Connect to SSH first");
+        refreshShell(model);
+        return;
+    };
+    const alloc = std.heap.page_allocator;
+    const cmd = vncmod.probeCommand(alloc, session.vnc_display) catch {
+        session.setVncError("Invalid VNC display (must be :0 to :99).");
+        refreshShell(model);
+        return;
+    };
+    defer alloc.free(cmd);
+
+    const key = conn.sendOpsCmd(.vnc_op, "probe", cmd, 128 * 1024) catch {
+        session.setVncError("Another remote operation is currently running.");
+        refreshShell(model);
+        return;
+    };
+    session.vnc_pending_key = key;
+    session.vnc_probing = true;
+    session.vnc_error_len = 0;
+    model.status_line = "Probing remote VNC...";
+    recordAuditEvent(model, "vnc.probe", model.tabs[tab_index].server_id, "probe", "started", "Inspecting remote VNC server and displays");
+    refreshShell(model);
+}
+
+fn vncStartForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    activateTab(model, tab_index);
+    const session = &model.tabs[tab_index].session;
+    applyVncPortInputToSession(model, session);
+    const conn = session.connection orelse {
+        session.setVncError("Connect to SSH first before starting VNC.");
+        showToast(model, "Connect to SSH first");
+        refreshShell(model);
+        return;
+    };
+    const password = model.vnc_password_input.text();
+    if (password.len == 0) {
+        session.setVncError("Enter a VNC password above before starting x11vnc (password is piped via stdin, never on the command line).");
+        refreshShell(model);
+        return;
+    }
+
+    const alloc = std.heap.page_allocator;
+    const cmd = vncmod.secureStartCommand(alloc, session.vnc_display, false) catch {
+        session.setVncError("Invalid VNC display (must be :0 to :99).");
+        refreshShell(model);
+        return;
+    };
+    defer alloc.free(cmd);
+
+    const stdin_buf = alloc.alloc(u8, password.len * 2 + 4) catch {
+        session.setVncError("Out of memory preparing VNC password stdin.");
+        refreshShell(model);
+        return;
+    };
+    defer {
+        std.crypto.secureZero(u8, stdin_buf);
+        alloc.free(stdin_buf);
+    }
+    @memcpy(stdin_buf[0..password.len], password);
+    stdin_buf[password.len] = '\n';
+    @memcpy(stdin_buf[password.len + 1 ..][0..password.len], password);
+    stdin_buf[password.len * 2 + 1] = '\n';
+    stdin_buf[password.len * 2 + 2] = 'y';
+    stdin_buf[password.len * 2 + 3] = '\n';
+
+    const key = conn.sendOpsCmdWithStdin(.vnc_op, "start", cmd, stdin_buf, 128 * 1024) catch {
+        session.setVncError("Another remote operation is currently running.");
+        refreshShell(model);
+        return;
+    };
+    session.vnc_pending_key = key;
+    session.vnc_starting = true;
+    session.vnc_error_len = 0;
+    model.status_line = "Starting remote VNC server...";
+    var detail_buf: [64]u8 = undefined;
+    const detail = std.fmt.bufPrint(&detail_buf, "display :{d} (port {d})", .{ session.vnc_display, session.vnc_host_port }) catch "start";
+    recordAuditEvent(model, "vnc.start", model.tabs[tab_index].server_id, "secureStartCommand", "started", detail);
+    refreshShell(model);
+}
+
+fn handleVncOpResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    if (tab_index >= model.tabs_len) return;
+    const session = &model.tabs[tab_index].session;
+    const server_id = model.tabs[tab_index].server_id;
+    const alloc = std.heap.page_allocator;
+
+    if (std.mem.eql(u8, resp.item_id, "probe")) {
+        session.vnc_probing = false;
+        session.vnc_pending_key = 0;
+        if (!resp.ok) {
+            const msg = if (resp.error_text.len > 0) resp.error_text else "VNC probe command failed";
+            session.setVncError(msg);
+            recordAuditEvent(model, "vnc.probe", server_id, "probe", "error", msg);
+            return;
+        }
+        var parsed = vncmod.parseProbeOutput(alloc, resp.output) catch {
+            session.setVncError("Could not parse VNC probe output from remote host.");
+            recordAuditEvent(model, "vnc.probe", server_id, "probe", "error", "invalid probe output");
+            return;
+        };
+        defer parsed.deinit(alloc);
+
+        session.vnc_probe_done = true;
+        session.vnc_error_len = 0;
+
+        var summary_buf: [512]u8 = undefined;
+        var summary_len: usize = 0;
+        const header = std.fmt.bufPrint(
+            &summary_buf,
+            "x11vnc: {s} · TigerVNC/Xvnc: {s} · Desktop: {s} ({s}) · Display :{d} {s}",
+            .{
+                if (parsed.x11vnc) "installed" else "missing",
+                if (parsed.tigervnc) "installed" else "missing",
+                if (parsed.desktop_name.len > 0) parsed.desktop_name else "none",
+                if (parsed.desktop_running) "running" else "stopped",
+                session.vnc_display,
+                if (parsed.display_present) "active" else "inactive",
+            },
+        ) catch "VNC probe complete";
+        summary_len = header.len;
+        if (parsed.listening.len > 0) {
+            appendIntoBuf(&summary_buf, &summary_len, " · Listening: ");
+            for (parsed.listening, 0..) |lp, idx| {
+                var pbuf: [40]u8 = undefined;
+                const pstr = if (lp.process.len > 0)
+                    std.fmt.bufPrint(&pbuf, "{s}{d}({s})", .{ if (idx > 0) ", " else "", lp.port, lp.process }) catch ""
+                else
+                    std.fmt.bufPrint(&pbuf, "{s}{d}", .{ if (idx > 0) ", " else "", lp.port }) catch "";
+                appendIntoBuf(&summary_buf, &summary_len, pstr);
+            }
+            // Auto-select first discovered VNC port if current port isn't listening
+            session.vnc_host_port = parsed.listening[0].port;
+            if (parsed.listening[0].port >= 5900 and parsed.listening[0].port <= 5999) {
+                session.vnc_display = parsed.listening[0].port - 5900;
+            }
+            syncVncPortInputFromSession(model, session);
+        } else {
+            appendIntoBuf(&summary_buf, &summary_len, " · No active VNC listeners on 5900-5999");
+        }
+        session.setVncProbeSummary(summary_buf[0..summary_len]);
+
+        // Compute setup plan guidance via core.vnc.setupPlan
+        var plan = vncmod.setupPlan(
+            alloc,
+            "ID=ubuntu\n",
+            session.vnc_display,
+            parsed.x11vnc,
+            parsed.xfce_ready,
+            parsed.desktop_running,
+            !parsed.desktop_installed,
+        );
+        defer plan.deinit(alloc);
+        var plan_buf: [512]u8 = undefined;
+        const plan_str = if (plan.plan.len > 0)
+            std.fmt.bufPrint(&plan_buf, "Plan ({s}): {s} | Start: {s}", .{ plan.action, plan.plan, plan.hint }) catch plan.hint
+        else
+            std.fmt.bufPrint(&plan_buf, "Ready ({s}): {s}", .{ plan.action, plan.hint }) catch plan.hint;
+        session.setVncSetupPlan(plan_str);
+
+        recordHistoryCommand(model, .{
+            .server_id = server_id,
+            .kind = "vnc",
+            .command = "vnc probe",
+            .output_snippet = session.vncProbeSummary(),
+            .exit = resp.exit_code,
+            .duration_ms = 0,
+        });
+        recordAuditEvent(model, "vnc.probe", server_id, "probe", "ok", session.vncProbeSummary());
+        model.status_line = "VNC probe complete";
+        showToast(model, "VNC probe complete");
+        return;
+    }
+
+    if (std.mem.eql(u8, resp.item_id, "start")) {
+        session.vnc_starting = false;
+        session.vnc_pending_key = 0;
+        if (!resp.ok or resp.exit_code != 0) {
+            const detail = if (resp.error_text.len > 0) resp.error_text else if (resp.output.len > 0) singleLinePreview(resp.output, 200) else "Failed to start VNC server";
+            session.setVncError(detail);
+            recordAuditEvent(model, "vnc.start", server_id, "secureStartCommand", "error", detail);
+            return;
+        }
+        session.vnc_error_len = 0;
+        var msg_buf: [160]u8 = undefined;
+        const msg = std.fmt.bufPrint(&msg_buf, "VNC started on :{d} (127.0.0.1:{d}). Click Connect VNC.", .{ session.vnc_display, session.vnc_host_port }) catch "VNC started";
+        session.setVncProbeSummary(msg);
+        recordHistoryCommand(model, .{
+            .server_id = server_id,
+            .kind = "vnc",
+            .command = "vnc start (loopback)",
+            .output_snippet = msg,
+            .exit = resp.exit_code,
+            .duration_ms = 0,
+        });
+        recordAuditEvent(model, "vnc.start", server_id, "secureStartCommand", "ok", msg);
+        model.status_line = "Remote VNC started";
+        showToast(model, "Remote VNC started");
+    }
+}
+
+fn vncConnectForPane(model: *Model, fx: *Effects, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    activateTab(model, tab_index);
+    const session = &model.tabs[tab_index].session;
+    applyVncPortInputToSession(model, session);
+    const conn = session.connection orelse {
+        session.setVncError("Connect to SSH first to open the encrypted VNC tunnel.");
+        showToast(model, "Connect to SSH first");
+        refreshShell(model);
+        return;
+    };
+    const sink = acquireSessionVncMediaSink(session, fx);
+    const password = model.vnc_password_input.text();
+    conn.requestVncConnect(session.vnc_host_port, password, sink);
+    // Ephemeral password: clear UI buffer immediately after handing off to tunnel
+    model.vnc_password_input.clear();
+    session.vnc_connecting = true;
+    session.vnc_connected = false;
+    session.vnc_error_len = 0;
+    model.status_line = "Connecting VNC tunnel...";
+    var detail_buf: [64]u8 = undefined;
+    const detail = std.fmt.bufPrint(&detail_buf, "127.0.0.1:{d}", .{session.vnc_host_port}) catch "vnc";
+    recordAuditEvent(model, "vnc.connect", model.tabs[tab_index].server_id, "direct-tcpip", "started", detail);
+    refreshShell(model);
+}
+
+fn vncDisconnectForPane(model: *Model, fx: *Effects, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    if (session.connection) |conn| {
+        conn.requestVncDisconnect();
+    }
+    releaseSessionVncMediaSink(session, fx);
+    session.vnc_connected = false;
+    session.vnc_connecting = false;
+    session.vnc_fullscreen = false;
+    session.vnc_error_len = 0;
+    model.status_line = "VNC disconnected";
+    recordAuditEvent(model, "vnc.disconnect", model.tabs[tab_index].server_id, "direct-tcpip", "ok", "User disconnected VNC");
+    showToast(model, "VNC disconnected");
+    refreshShell(model);
+}
+
+fn vncToggleScaleForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    session.vnc_scale_fit = !session.vnc_scale_fit;
+    showToast(model, if (session.vnc_scale_fit) "VNC scaling: Fit to pane" else "VNC scaling: 1:1 native");
+    refreshShell(model);
+}
+
+fn vncToggleFullscreenForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    session.vnc_fullscreen = !session.vnc_fullscreen;
+    if (session.vnc_fullscreen) {
+        model.focused_pane_id = pane_id;
+    } else if (model.focused_pane_id == pane_id) {
+        model.focused_pane_id = 0;
+    }
+    refreshShell(model);
+}
+
+fn vncSendCtrlAltDelForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    if (!session.vnc_connected) {
+        showToast(model, "Connect VNC first");
+        return;
+    }
+    if (session.connection) |conn| {
+        conn.pushVncCtrlAltDel();
+        recordAuditEvent(model, "vnc.ctrl_alt_del", model.tabs[tab_index].server_id, "key_event", "ok", "Sent Ctrl+Alt+Del");
+        showToast(model, "Sent Ctrl+Alt+Del");
+    }
+}
+
+fn vncSendClipboardForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    const text = model.vnc_clipboard_input.text();
+    if (text.len == 0) {
+        showToast(model, "Enter clipboard text first");
+        return;
+    }
+    session.setVncClipboard(text);
+    if (session.connection) |conn| {
+        _ = conn.pushVncClipboard(text);
+    }
+    showToast(model, "Sent clipboard to remote desktop");
+    refreshShell(model);
+}
+
+fn vncCopyClipboardForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const session = &model.tabs[tab_index].session;
+    if (session.vnc_clipboard_len == 0) {
+        showToast(model, "No remote clipboard text received yet");
+        return;
+    }
+    model.vnc_clipboard_input.set(session.vncClipboard());
+    showToast(model, "Copied remote clipboard into input");
+    refreshShell(model);
+}
+
+fn drainVncSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
+    const session = &model.tabs[tab_index].session;
+    const conn = session.connection orelse return;
+    var dname_buf: [256]u8 = undefined;
+    var err_buf: [256]u8 = undefined;
+    var clip_buf: [1024]u8 = undefined;
+    const snap = conn.pollVncSnapshot(&dname_buf, &err_buf, &clip_buf);
+
+    const was_connected = session.vnc_connected;
+    const was_connecting = session.vnc_connecting;
+    const now_connected = snap.state == .connected;
+    const now_connecting = snap.state == .connecting;
+
+    if (now_connected != was_connected or now_connecting != was_connecting or snap.width != session.vnc_width or snap.height != session.vnc_height or snap.frames != session.vnc_frames) {
+        session.vnc_connected = now_connected;
+        session.vnc_connecting = now_connecting;
+        session.vnc_width = snap.width;
+        session.vnc_height = snap.height;
+        session.vnc_frames = snap.frames;
+        if (snap.desktop_name_len > 0) session.setVncDesktopName(dname_buf[0..snap.desktop_name_len]);
+        refresh_needed.* = true;
+
+        if (now_connected and !was_connected) {
+            session.vnc_error_len = 0;
+            recordAuditEvent(model, "vnc.connect", model.tabs[tab_index].server_id, "rfb", "ok", session.vncDesktopName());
+            showToast(model, "VNC connected");
+        }
+    }
+
+    if (snap.state == .failed and snap.error_len > 0) {
+        const err_msg = err_buf[0..snap.error_len];
+        if (!std.mem.eql(u8, session.vncError(), err_msg)) {
+            session.setVncError(err_msg);
+            session.vnc_connected = false;
+            session.vnc_connecting = false;
+            releaseSessionVncMediaSink(session, null);
+            recordAuditEvent(model, "vnc.connect", model.tabs[tab_index].server_id, "rfb", "error", err_msg);
+            refresh_needed.* = true;
+        }
+    }
+
+    if (snap.server_clip_dirty) {
+        session.setVncClipboard(clip_buf[0..snap.server_clip_len]);
+        refresh_needed.* = true;
+    }
+}
+
+fn refreshLocalAgent(model: *Model, show_toast: bool) void {
+    const alloc = std.heap.page_allocator;
+    clearAgentIdentityRows(model);
+    const custom = std.mem.trim(u8, model.agent_custom_socket_buf.text(), " \t\r\n");
+    const explicit: ?[]const u8 = if (custom.len > 0) custom else null;
+
+    var status = vnc_ops.discoverAgent(alloc, explicit);
+    defer status.deinit(alloc);
+
+    model.agent_probed = true;
+    model.agent_available = status.available;
+    copyIntoBuf(&model.agent_socket_path_buf, &model.agent_socket_path_len, status.socket_path);
+    copyIntoBuf(&model.agent_error_buf, &model.agent_error_len, status.error_text);
+
+    if (status.identities.len > 0) {
+        var rows: std.ArrayList(AgentIdentityViewRow) = .empty;
+        for (status.identities, 0..) |id, idx| {
+            const kt = alloc.dupe(u8, if (id.kind.len > 0) id.kind else "ssh-key") catch continue;
+            const fp = alloc.dupe(u8, id.fingerprint_sha256) catch {
+                alloc.free(kt);
+                continue;
+            };
+            const cmt = alloc.dupe(u8, if (id.comment.len > 0) id.comment else "(no comment)") catch {
+                alloc.free(kt);
+                alloc.free(fp);
+                continue;
+            };
+            rows.append(alloc, .{
+                .index = idx,
+                .key_type = kt,
+                .fingerprint = fp,
+                .comment = cmt,
+            }) catch {
+                alloc.free(kt);
+                alloc.free(fp);
+                alloc.free(cmt);
+            };
+        }
+        model.agent_identity_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    }
+
+    if (show_toast) {
+        if (model.agent_available) {
+            var buf: [64]u8 = undefined;
+            const msg = std.fmt.bufPrint(&buf, "SSH agent ready ({d} keys)", .{model.agent_identity_rows_data.len}) catch "SSH agent ready";
+            showToast(model, msg);
+        } else {
+            showToast(model, "SSH agent unavailable");
+        }
+    }
+    refreshShell(model);
+}
+
+fn authMethodLabel(method: servers.AuthMethod) []const u8 {
+    return switch (method) {
+        .password => "Password",
+        .key => "Key",
+        .agent => "Agent",
+    };
+}
+
+fn rebuildJumpChainView(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearJumpHopRows(model);
+    model.jump_chain_error_len = 0;
+
+    const slot = model.activeSlot() orelse {
+        copyIntoBuf(&model.jump_route_summary_buf, &model.jump_route_summary_len, "Open a server tab to view its jump-host route.");
+        return;
+    };
+    const target = findServer(model, slot.server_id);
+    if (target.id.len == 0) {
+        copyIntoBuf(&model.jump_route_summary_buf, &model.jump_route_summary_len, "Direct SSH connection");
+        return;
+    }
+
+    var chain = vnc_ops.resolveJumpChain(alloc, target.*, model.servers) catch |err| {
+        const msg = switch (err) {
+            error.SelfLink => "Invalid jump chain: server references itself.",
+            error.MissingVia => "Invalid jump chain: configured jump host was not found.",
+            error.ChainTooDeep => "Invalid jump chain: maximum depth is 3 jump hops.",
+            error.Cycle => "Invalid jump chain: cycle detected between jump hosts.",
+            else => "Could not resolve jump host chain.",
+        };
+        copyIntoBuf(&model.jump_chain_error_buf, &model.jump_chain_error_len, msg);
+        copyIntoBuf(&model.jump_route_summary_buf, &model.jump_route_summary_len, "Invalid jump chain");
+        return;
+    };
+    defer chain.deinit(alloc);
+
+    var rows: std.ArrayList(JumpHopViewRow) = .empty;
+    var route_buf: [512]u8 = undefined;
+    var route_len: usize = 0;
+
+    if (chain.hops.len == 0) {
+        copyIntoBuf(&model.jump_route_summary_buf, &model.jump_route_summary_len, "Direct SSH connection (no jump host)");
+    } else {
+        appendIntoBuf(&route_buf, &route_len, "Local");
+        for (chain.hops) |hop| {
+            appendIntoBuf(&route_buf, &route_len, " -> ");
+            appendIntoBuf(&route_buf, &route_len, hop.name);
+        }
+        appendIntoBuf(&route_buf, &route_len, " -> ");
+        appendIntoBuf(&route_buf, &route_len, target.name);
+        copyIntoBuf(&model.jump_route_summary_buf, &model.jump_route_summary_len, route_buf[0..route_len]);
+    }
+
+    // Step 0: Local workstation
+    {
+        const st = alloc.dupe(u8, "Local") catch "";
+        const nm = alloc.dupe(u8, "This workstation") catch "";
+        const ep = alloc.dupe(u8, if (model.agent_available) "Local SSH Agent ready" else "Local SSH client") catch "";
+        const al = alloc.dupe(u8, "Origin") catch "";
+        rows.append(alloc, .{
+            .index = 0,
+            .step_text = @constCast(st),
+            .name = @constCast(nm),
+            .endpoint = @constCast(ep),
+            .auth_label = @constCast(al),
+            .is_local = true,
+        }) catch {};
+    }
+
+    // Bastion hops in connect order (outermost -> innermost)
+    for (chain.hops, 0..) |hop, i| {
+        var sbuf: [24]u8 = undefined;
+        const step_str = std.fmt.bufPrint(&sbuf, "Hop {d}", .{i + 1}) catch "Hop";
+        var ebuf: [256]u8 = undefined;
+        const ep_str = std.fmt.bufPrint(&ebuf, "{s}@{s}:{d}", .{ hop.user, hop.host, hop.port }) catch hop.host;
+        rows.append(alloc, .{
+            .index = i + 1,
+            .step_text = alloc.dupe(u8, step_str) catch &.{},
+            .name = alloc.dupe(u8, hop.name) catch &.{},
+            .endpoint = alloc.dupe(u8, ep_str) catch &.{},
+            .auth_label = alloc.dupe(u8, authMethodLabel(hop.auth_method)) catch &.{},
+        }) catch {};
+    }
+
+    // Final target
+    {
+        var ebuf: [256]u8 = undefined;
+        const ep_str = std.fmt.bufPrint(&ebuf, "{s}@{s}:{d}", .{ target.user, target.host, target.port }) catch target.host;
+        rows.append(alloc, .{
+            .index = chain.hops.len + 1,
+            .step_text = alloc.dupe(u8, "Target") catch &.{},
+            .name = alloc.dupe(u8, target.name) catch &.{},
+            .endpoint = alloc.dupe(u8, ep_str) catch &.{},
+            .auth_label = alloc.dupe(u8, authMethodLabel(target.auth_method)) catch &.{},
+            .is_target = true,
+        }) catch {};
+    }
+
+    model.jump_hop_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn updateJumpHostForPane(model: *Model, pane_id: u64, next_via_id: ?[]const u8) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const target_id = model.tabs[tab_index].server_id;
+    const existing = findServer(model, target_id);
+    if (existing.id.len == 0) return;
+
+    var updated = existing.*;
+    updated.via_server_id = next_via_id;
+
+    servers.validateViaChain(updated, model.servers) catch |err| {
+        const msg = switch (err) {
+            error.SelfLink => "Server cannot jump through itself",
+            error.MissingVia => "Jump host not found",
+            error.ChainTooDeep => "Jump host chain cannot exceed 3 hops",
+            error.Cycle => "Jump host chain would create a cycle",
+        };
+        copyIntoBuf(&model.jump_chain_error_buf, &model.jump_chain_error_len, msg);
+        showToast(model, msg);
+        refreshShell(model);
+        return;
+    };
+
+    if (profile_arena_ready) {
+        const now_ns = std.Io.Timestamp.now(app_io, .real).nanoseconds;
+        updated.updated_at = @intCast(@divTrunc(now_ns, std.time.ns_per_s));
+        profile_store.upsert(app_io, updated) catch {
+            showToast(model, "Cannot persist jump host setting");
+            return;
+        };
+        reloadProfiles(model);
+    }
+    rebuildJumpChainView(model);
+    recordAuditEvent(model, "jump_host.update", target_id, "", "ok", next_via_id orelse "direct");
+    showToast(model, if (next_via_id != null) "Jump host updated" else "Switched to direct SSH");
+    refreshShell(model);
+}
+
+fn cycleJumpHostForPane(model: *Model, pane_id: u64) void {
+    const tab_index = findTabByPaneId(model, pane_id) orelse return;
+    const target = findServer(model, model.tabs[tab_index].server_id);
+    if (target.id.len == 0) return;
+
+    const current = target.via_server_id orelse "";
+    var found_current = current.len == 0;
+    for (model.servers) |srv| {
+        if (std.mem.eql(u8, srv.id, target.id)) continue;
+        if (found_current) {
+            var candidate = target.*;
+            candidate.via_server_id = srv.id;
+            if (servers.validateViaChain(candidate, model.servers)) |_| {
+                updateJumpHostForPane(model, pane_id, srv.id);
+                return;
+            } else |_| continue;
+        }
+        if (std.mem.eql(u8, srv.id, current)) found_current = true;
+    }
+    updateJumpHostForPane(model, pane_id, null);
+}
+
+pub fn setVncConnectedForTest(model: *Model, tab_index: usize, desktop_name: []const u8, width: u16, height: u16) void {
+    if (tab_index >= model.tabs_len) return;
+    const session = &model.tabs[tab_index].session;
+    session.vnc_connected = true;
+    session.vnc_connecting = false;
+    session.vnc_width = width;
+    session.vnc_height = height;
+    session.setVncDesktopName(desktop_name);
+    session.vnc_frames += 1;
+    refreshShell(model);
+}
+
+pub fn injectAgentIdentitiesForTest(model: *Model, socket_path: []const u8, key_type: []const u8, fingerprint: []const u8, comment: []const u8) !void {
+    const alloc = std.heap.page_allocator;
+    clearAgentIdentityRows(model);
+    model.agent_probed = true;
+    model.agent_available = true;
+    copyIntoBuf(&model.agent_socket_path_buf, &model.agent_socket_path_len, socket_path);
+    model.agent_error_len = 0;
+    var rows = try alloc.alloc(AgentIdentityViewRow, 1);
+    rows[0] = .{
+        .index = 0,
+        .key_type = try alloc.dupe(u8, key_type),
+        .fingerprint = try alloc.dupe(u8, fingerprint),
+        .comment = try alloc.dupe(u8, comment),
+    };
+    model.agent_identity_rows_data = rows;
+    refreshShell(model);
+}
+
+pub fn isAgentAuthDispatchedForTest(model: *const Model, tab_index: usize) bool {
+    if (tab_index >= model.tabs_len) return false;
+    const session = &model.tabs[tab_index].session;
+    return session.connection != null and session.pending_auth == .none;
 }
 
 fn deleteProfile(model: *Model, confirm: bool) void {
@@ -12524,6 +14134,8 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         refresh_needed.* = true;
     }
 
+    drainVncSession(model, tab_index, refresh_needed);
+
     if (model.tabs[tab_index].view == .monitor and session.state == .ready and !session.monitor_pending) {
         session.monitor_ticks +%= 1;
         if (session.monitor_ticks % 125 == 0) requestMonitorForSession(model, session);
@@ -13327,6 +14939,11 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             model.editor_key_has_passphrase = false;
         },
         .editor_toggle_passphrase => model.editor_key_has_passphrase = !model.editor_key_has_passphrase,
+        .editor_cycle_via => editorCycleVia(model),
+        .editor_clear_via => {
+            model.editor_via_id_len = 0;
+            model.editor_error_len = 0;
+        },
         .save_profile => saveProfile(model),
         .delete_profile => deleteProfile(model, false),
         .confirm_delete_profile => deleteProfile(model, true),
@@ -13549,6 +15166,78 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .show_vnc => setView(model, .vnc),
         .show_history => setView(model, .history),
         .show_agent => setView(model, .agent),
+        .vnc_port_edit => |edit| {
+            model.vnc_port_input.apply(edit);
+            if (model.activeSessionMut()) |session| {
+                applyVncPortInputToSession(model, session);
+                refreshShell(model);
+            }
+        },
+        .vnc_password_edit => |edit| model.vnc_password_input.apply(edit),
+        .vnc_clipboard_edit => |edit| model.vnc_clipboard_input.apply(edit),
+        .vnc_probe_pane => |pane_id| vncProbeForPane(model, pane_id),
+        .vnc_start_pane => |pane_id| vncStartForPane(model, pane_id),
+        .vnc_connect_pane => |pane_id| vncConnectForPane(model, fx, pane_id),
+        .vnc_disconnect_pane => |pane_id| vncDisconnectForPane(model, fx, pane_id),
+        .vnc_toggle_scale_pane => |pane_id| vncToggleScaleForPane(model, pane_id),
+        .vnc_toggle_fullscreen_pane => |pane_id| vncToggleFullscreenForPane(model, pane_id),
+        .vnc_send_ctrl_alt_del_pane => |pane_id| vncSendCtrlAltDelForPane(model, pane_id),
+        .vnc_send_clipboard_pane => |pane_id| vncSendClipboardForPane(model, pane_id),
+        .vnc_copy_clipboard_pane => |pane_id| vncCopyClipboardForPane(model, pane_id),
+        .agent_custom_socket_edit => |edit| model.agent_custom_socket_buf.apply(edit),
+        .agent_refresh => refreshLocalAgent(model, true),
+        .jump_cycle_pane => |pane_id| cycleJumpHostForPane(model, pane_id),
+        .jump_clear_pane => |pane_id| updateJumpHostForPane(model, pane_id, null),
+        .terminal_font_12 => {
+            model.terminal_font_size = 12;
+            showToast(model, "Terminal font size: 12 px");
+        },
+        .terminal_font_13 => {
+            model.terminal_font_size = 13;
+            showToast(model, "Terminal font size: 13 px");
+        },
+        .terminal_font_14 => {
+            model.terminal_font_size = 14;
+            showToast(model, "Terminal font size: 14 px");
+        },
+        .terminal_font_15 => {
+            model.terminal_font_size = 15;
+            showToast(model, "Terminal font size: 15 px");
+        },
+        .terminal_font_16 => {
+            model.terminal_font_size = 16;
+            showToast(model, "Terminal font size: 16 px");
+        },
+        .terminal_cursor_block => {
+            model.terminal_cursor_style = .block;
+            showToast(model, "Terminal cursor: Block");
+        },
+        .terminal_cursor_bar => {
+            model.terminal_cursor_style = .bar;
+            showToast(model, "Terminal cursor: Bar");
+        },
+        .terminal_cursor_underline => {
+            model.terminal_cursor_style = .underline;
+            showToast(model, "Terminal cursor: Underline");
+        },
+        .terminal_scrollback_2000 => {
+            model.terminal_scrollback_limit = 2_000;
+            showToast(model, "Scrollback limit: 2,000 lines");
+        },
+        .terminal_scrollback_10000 => {
+            model.terminal_scrollback_limit = 10_000;
+            showToast(model, "Scrollback limit: 10,000 lines");
+        },
+        .terminal_scrollback_50000 => {
+            model.terminal_scrollback_limit = 50_000;
+            showToast(model, "Scrollback limit: 50,000 lines");
+        },
+        .terminal_toggle_copy_on_select => {
+            model.terminal_copy_on_select = !model.terminal_copy_on_select;
+        },
+        .terminal_toggle_visual_bell => {
+            model.terminal_visual_bell = !model.terminal_visual_bell;
+        },
         .open_server => |id| openTab(model, id, .terminal),
         .edit_server => |id| {
             openTab(model, id, .terminal);
@@ -13710,6 +15399,7 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     };
     tokens.metrics.spinner_style = .segmented;
     tokens.scroll.overscroll = .rubber_band;
+    tokens.typography.label_size = @floatFromInt(model.terminal_font_size);
     tokens.typography.heading_size = 34;
     tokens.typography.display_size = 42;
     tokens.density = .regular;
