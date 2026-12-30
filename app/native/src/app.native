@@ -11,11 +11,11 @@
           </if>
         </else>
         <if test="{p.has_group_tabs}">
-          <row gap="6" padding="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+          <row gap="8" padding="8" cross="center" background="surface_subtle" backdrop-blur="sm">
             <for each="group_tabs" key="pane_id" as="gt">
-              <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2" backdrop-blur="sm">
-                <list-item selected="{gt.active}" label="{gt.name}" height="26" on-press="activate_pane:{gt.pane_id}" on-drag="pane_drag:{gt.pane_id}">
-                  <row gap="6" cross="center">
+              <row gap="4" cross="center" background="surface" border-color="border" radius="lg" padding="4" backdrop-blur="sm">
+                <list-item selected="{gt.active}" label="{gt.name}" height="28" on-press="activate_pane:{gt.pane_id}" on-drag="pane_drag:{gt.pane_id}">
+                  <row gap="8" cross="center">
                     <if test="{gt.ready}"><text foreground="success">●</text></if>
                     <else>
                       <if test="{gt.attention}"><text foreground="warning">●</text></if>
@@ -83,7 +83,7 @@
           </stack>
           <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_pane:{p.pane_id}" />
         </row>
-        <row gap="4" padding="6" cross="center">
+        <row gap="4" padding="8" cross="center">
           <button size="sm" variant="ghost" selected="{p.is_monitor}" on-press="set_pane_monitor:{p.pane_id}">Monitor</button>
           <button size="sm" variant="ghost" selected="{p.is_terminal}" on-press="set_pane_terminal:{p.pane_id}">Terminal</button>
           <button size="sm" variant="ghost" selected="{p.is_files}" on-press="set_pane_files:{p.pane_id}">Files</button>
@@ -106,12 +106,12 @@
         </row>
         <separator />
         <if test="{p.is_terminal}">
-          <column grow="1" padding="10" gap="0">
+          <column grow="1" padding="12" gap="0">
             <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
               <row padding="8" gap="8" cross="center">
-                <icon name="terminal" width="15" height="15" foreground="accent" />
+                <icon name="terminal" width="16" height="16" foreground="accent" />
                 <text grow="1">Terminal</text>
-                <text foreground="text_muted">{p.status_text}</text>
+                <text size="sm" foreground="text_muted">{p.status_text}</text>
               </row>
               <separator />
               <terminal pty="{p.terminal_key}" grow="1" label="{p.terminal_label}" />
@@ -123,10 +123,10 @@
             <scroll grow="1">
               <column gap="12" padding="16">
                 <row gap="8" cross="center">
-                  <column grow="1" gap="2">
+                  <column grow="1" gap="4">
                     <text foreground="accent">SYSTEM MONITOR</text>
                     <text size="lg">{p.name}</text>
-                    <text foreground="text_muted">CPU, memory, disk, load, and the busiest processes.</text>
+                    <text foreground="text_muted" wrap="true">CPU, memory, disk, load, and the busiest processes.</text>
                   </column>
                   <button size="sm" variant="secondary" icon="refresh-cw" on-press="monitor_refresh_pane:{p.pane_id}">Refresh</button>
                 </row>
@@ -134,24 +134,24 @@
                   <text foreground="destructive">{p.monitor_error_text}</text>
                 </if>
                 <row gap="12">
-                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
+                  <column grow="1" gap="4" background="surface" border-color="border" radius="lg" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">CPU</text>
                     <text size="heading">{p.monitor_cpu_percent}%</text>
                     <text foreground="text_muted">{p.monitor_cores} cores</text>
                   </column>
-                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
+                  <column grow="1" gap="4" background="surface" border-color="border" radius="lg" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">Memory</text>
                     <text size="heading">{p.monitor_mem_percent}%</text>
                     <text foreground="text_muted">used</text>
                   </column>
-                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
+                  <column grow="1" gap="4" background="surface" border-color="border" radius="lg" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">Disk</text>
                     <text size="heading">{p.monitor_disk_percent}%</text>
                     <text foreground="text_muted">used</text>
                   </column>
                 </row>
                 <text foreground="text_muted">Load {p.monitor_load_1} · uptime {p.monitor_uptime_seconds}s</text>
-                <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                   <text size="lg">Top processes</text>
                   <for each="processes" key="pid" as="proc">
                     <row gap="8" cross="center">
@@ -165,8 +165,8 @@
           </if>
           <else>
             <if test="{p.is_files}">
-              <column grow="1" gap="0" padding="10">
-                <row gap="6" padding="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+              <column grow="1" gap="0" padding="12">
+                <row gap="8" padding="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                   <button size="sm" variant="ghost" icon="chevron-left" label="Parent directory" on-press="files_up_pane:{p.pane_id}" />
                   <button size="sm" variant="ghost" icon="folder" label="Home directory" on-press="files_home_pane:{p.pane_id}" />
                   <button size="sm" variant="secondary" on-press="files_open_goto:{p.pane_id}">{p.files_path}</button>
@@ -177,14 +177,14 @@
                   <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh files" on-press="files_refresh_pane:{p.pane_id}" />
                 </row>
                 <if test="{p.files_has_error}">
-                  <row padding="6">
+                  <row padding="8">
                     <text foreground="destructive">{p.files_error_text}</text>
                   </row>
                 </if>
-                <row grow="1" gap="8" padding="6">
+                <row grow="1" gap="8" padding="8">
                   <if test="{local_files_shown}">
-                    <column width="280" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
-                      <row padding="10" gap="6" cross="center">
+                    <column width="280" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
+                      <row padding="12" gap="8" cross="center">
                         <column grow="1" gap="0">
                           <text foreground="accent">LOCAL</text>
                           <text foreground="text_muted">{local_dir_path}</text>
@@ -197,14 +197,14 @@
                         <row padding="8"><text foreground="destructive">{local_error_text}</text></row>
                       </if>
                       <scroll grow="1">
-                        <column gap="2" padding="6">
+                        <column gap="4" padding="8">
                           <if test="{local_files_empty}">
                             <text foreground="text_muted">Empty local folder.</text>
                           </if>
                           <else>
                             <for each="local_files_rows" key="index" as="lf">
-                              <list-item label="{lf.name}" height="34" on-press="local_open_entry:{lf.index}">
-                                <row grow="1" gap="6" cross="center">
+                              <list-item label="{lf.name}" height="32" on-press="local_open_entry:{lf.index}">
+                                <row grow="1" gap="8" cross="center">
                                   <if test="{lf.is_dir}">
                                     <icon name="folder" width="14" height="14" foreground="accent" />
                                   </if>
@@ -221,8 +221,8 @@
                       </scroll>
                     </column>
                   </if>
-                  <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
-                    <row padding="10" gap="8" cross="center">
+                  <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
+                    <row padding="12" gap="8" cross="center">
                       <text foreground="accent">REMOTE SFTP</text>
                       <text foreground="text_muted">{p.files_count} items</text>
                       <spacer grow="1" />
@@ -232,22 +232,22 @@
                     </row>
                     <separator />
                     <scroll grow="1">
-                      <column gap="2" padding="8">
+                      <column gap="4" padding="8">
                         <if test="{p.files_empty}">
-                          <column padding="16" gap="6">
+                          <column padding="16" gap="8">
                             <text foreground="text_muted">{p.files_empty_text}</text>
                           </column>
                         </if>
                         <else>
                           <for each="files" key="action_id" as="f">
-                            <row gap="6" cross="center" padding="2">
+                            <row gap="8" cross="center" padding="4">
                               <list-item grow="1" label="{f.name}" height="36" on-press="files_open_item:{f.action_id}">
                                 <row grow="1" gap="8" cross="center">
                                   <if test="{f.is_dir}">
-                                    <icon name="folder" width="15" height="15" foreground="accent" />
+                                    <icon name="folder" width="16" height="16" foreground="accent" />
                                   </if>
                                   <else>
-                                    <icon name="file-text" width="15" height="15" foreground="text_muted" />
+                                    <icon name="file-text" width="16" height="16" foreground="text_muted" />
                                   </else>
                                   <text grow="1">{f.name}</text>
                                   <text foreground="text_muted">{f.mode_text}</text>
@@ -278,29 +278,29 @@
             </if>
             <else>
               <if test="{p.is_logs}">
-                <column grow="1" gap="8" padding="10">
+                <column grow="1" gap="8" padding="12">
                   <if test="{p.logs_has_error}">
                     <row padding="8" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                       <text foreground="destructive">{p.logs_error_text}</text>
                     </row>
                   </if>
-                  <row grow="1" gap="10">
-                    <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
-                      <row padding="12" gap="6" cross="center">
+                  <row grow="1" gap="12">
+                    <column width="290" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="md" gap="0">
+                      <row padding="12" gap="8" cross="center">
                         <column grow="1" gap="0">
                           <text foreground="accent">LOG SOURCES</text>
                           <text foreground="text_muted">{p.logs_sources_count} sources</text>
                         </column>
                         <button size="sm" variant="secondary" icon="refresh-cw" on-press="logs_scan_pane:{p.pane_id}">Scan</button>
                       </row>
-                      <row gap="2" padding="6" cross="center">
+                      <row gap="4" padding="8" cross="center">
                         <button size="sm" variant="ghost" selected="{p.logs_group_all}" on-press="logs_group_all:{p.pane_id}">All</button>
                         <button size="sm" variant="ghost" selected="{p.logs_group_web}" on-press="logs_group_web:{p.pane_id}">Web</button>
                         <button size="sm" variant="ghost" selected="{p.logs_group_runtime}" on-press="logs_group_runtime:{p.pane_id}">Runtime</button>
                         <button size="sm" variant="ghost" selected="{p.logs_group_system}" on-press="logs_group_system:{p.pane_id}">System</button>
                         <button size="sm" variant="ghost" selected="{p.logs_group_custom}" on-press="logs_group_custom:{p.pane_id}">Custom</button>
                       </row>
-                      <row gap="6" padding="8" cross="center">
+                      <row gap="8" padding="8" cross="center">
                         <input text="{logs_custom_path_text}" label="Custom log path" placeholder="/var/log/app.log" on-input="logs_custom_path_edit" size="sm" grow="1" />
                         <button size="sm" variant="secondary" icon="plus" on-press="logs_add_custom_path:{p.pane_id}">Add</button>
                       </row>
@@ -333,8 +333,8 @@
                         </column>
                       </scroll>
                     </column>
-                    <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
-                      <row padding="10" gap="6" cross="center" background="surface_subtle" backdrop-blur="sm">
+                    <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
+                      <row padding="12" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
                         <column grow="1" gap="0">
                           <text foreground="accent">LOG STREAM</text>
                           <if test="{p.logs_has_selected}">
@@ -347,7 +347,7 @@
                         <if test="{p.logs_loading}">
                           <text foreground="text_muted">Loading...</text>
                         </if>
-                        <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2">
+                        <row gap="4" cross="center" background="surface" border-color="border" radius="lg" padding="4">
                           <button size="sm" variant="ghost" selected="{p.logs_lines_200}" on-press="logs_lines_200:{p.pane_id}">200</button>
                           <button size="sm" variant="ghost" selected="{p.logs_lines_500}" on-press="logs_lines_500:{p.pane_id}">500</button>
                           <button size="sm" variant="ghost" selected="{p.logs_lines_1000}" on-press="logs_lines_1000:{p.pane_id}">1000</button>
@@ -358,10 +358,10 @@
                           <button size="sm" variant="ghost" on-press="logs_clear_source:{p.pane_id}">Clear</button>
                         </if>
                       </row>
-                      <row padding="8" gap="6" cross="center">
+                      <row padding="8" gap="8" cross="center">
                         <input text="{logs_search_text}" label="Search logs" placeholder="Filter or grep log lines..." on-input="logs_search_edit" size="sm" grow="1" />
                         <button size="sm" variant="secondary" icon="search" on-press="logs_search_submit:{p.pane_id}">Search</button>
-                        <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                        <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                           <button size="sm" variant="ghost" selected="{p.logs_level_all}" on-press="logs_level_all:{p.pane_id}">All</button>
                           <button size="sm" variant="ghost" selected="{p.logs_level_err}" on-press="logs_level_err:{p.pane_id}">Error</button>
                           <button size="sm" variant="ghost" selected="{p.logs_level_warn}" on-press="logs_level_warn:{p.pane_id}">Warn</button>
@@ -372,11 +372,11 @@
                       </row>
                       <separator />
                       <scroll grow="1">
-                        <column gap="2" padding="10">
+                        <column gap="4" padding="12">
                           <if test="{p.logs_binary}">
                             <column padding="16" gap="4">
                               <text foreground="warning">Binary file detected</text>
-                              <text foreground="text_muted">This file contains binary data and cannot be displayed as text logs.</text>
+                              <text foreground="text_muted" wrap="true">This file contains binary data and cannot be displayed as text logs.</text>
                             </column>
                           </if>
                           <else>
@@ -392,7 +392,7 @@
                                 </row>
                               </if>
                               <for each="logs_line_rows" key="index" as="line">
-                                <row gap="8" padding="2" cross="center">
+                                <row gap="8" padding="4" cross="center">
                                   <column width="42">
                                     <text foreground="text_muted">{line.number}</text>
                                   </column>
@@ -429,9 +429,9 @@
               </if>
               <else>
                 <if test="{p.is_history}">
-                  <column grow="1" gap="8" padding="10">
-                    <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
-                      <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                  <column grow="1" gap="8" padding="12">
+                    <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                      <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                         <button size="sm" variant="ghost" selected="{history_showing_commands}" on-press="history_tab_commands">Commands ({history_count})</button>
                         <button size="sm" variant="ghost" selected="{history_showing_audit}" on-press="history_tab_audit">Audit ({audit_count})</button>
                       </row>
@@ -441,8 +441,8 @@
                       <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh history" on-press="history_refresh" />
                       <button size="sm" variant="ghost" on-press="history_clear">{history_clear_label}</button>
                     </row>
-                    <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
-                      <row padding="10" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+                    <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
+                      <row padding="12" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
                         <if test="{history_showing_commands}">
                           <text foreground="accent">COMMAND HISTORY</text>
                           <text foreground="text_muted">Scoped to {p.name}</text>
@@ -455,17 +455,17 @@
                       </row>
                       <separator />
                       <scroll grow="1">
-                        <column gap="6" padding="10">
+                        <column gap="8" padding="12">
                           <if test="{history_showing_commands}">
                             <if test="{history_rows_empty}">
                               <column padding="16" gap="4">
-                                <text foreground="text_muted">No recorded commands for this server yet.</text>
+                                <text foreground="text_muted" wrap="true">No recorded commands for this server yet.</text>
                               </column>
                             </if>
                             <else>
                               <for each="history_rows" key="index" as="h">
-                                <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                  <column grow="1" gap="2">
+                                <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                  <column grow="1" gap="4">
                                     <row gap="8" cross="center">
                                       <text grow="1">{h.command}</text>
                                       <if test="{h.redacted}">
@@ -496,13 +496,13 @@
                           <else>
                             <if test="{audit_rows_empty}">
                               <column padding="16" gap="4">
-                                <text foreground="text_muted">No audit events for this server yet.</text>
+                                <text foreground="text_muted" wrap="true">No audit events for this server yet.</text>
                               </column>
                             </if>
                             <else>
                               <for each="audit_rows" key="index" as="a">
-                                <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                  <column grow="1" gap="2">
+                                <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                  <column grow="1" gap="4">
                                     <row gap="8" cross="center">
                                       <text foreground="accent">{a.action_type}</text>
                                       <text foreground="text_muted">{a.target}</text>
@@ -537,8 +537,8 @@
                 </if>
                 <else>
                   <if test="{p.is_scripts}">
-                    <column grow="1" gap="8" padding="10">
-                      <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                    <column grow="1" gap="8" padding="12">
+                      <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                         <column grow="1" gap="0">
                           <text foreground="accent">SCRIPTS &amp; BROADCAST</text>
                           <text foreground="text_muted">{scripts_count} saved · Run on {p.name} or broadcast across connected servers</text>
@@ -550,9 +550,9 @@
                           <button size="sm" variant="destructive" on-press="scripts_broadcast_cancel">Cancel broadcast</button>
                         </if>
                       </row>
-                      <row grow="1" gap="10">
-                        <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
-                          <row padding="12" gap="6" cross="center">
+                      <row grow="1" gap="12">
+                        <column width="290" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="md" gap="0">
+                          <row padding="12" gap="8" cross="center">
                             <text grow="1" foreground="accent">SAVED SCRIPTS</text>
                             <text foreground="text_muted">{scripts_count}</text>
                           </row>
@@ -560,7 +560,7 @@
                           <scroll grow="1">
                             <column gap="4" padding="8">
                               <if test="{scripts_empty}">
-                                <column padding="12" gap="6">
+                                <column padding="12" gap="8">
                                   <text foreground="text_muted">No saved scripts yet.</text>
                                   <button size="sm" variant="primary" icon="plus" on-press="scripts_open_new">Create script</button>
                                 </column>
@@ -568,11 +568,10 @@
                               <else>
                                 <for each="scripts_rows" key="index" as="sc">
                                   <row gap="4" cross="center" background="surface" border-color="border" radius="lg" padding="4" backdrop-blur="sm">
-                                    <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="52" on-press="scripts_select:{sc.index}">
+                                    <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="48" on-press="scripts_select:{sc.index}">
                                       <column grow="1" gap="0">
-                                        <text>{sc.name}</text>
-                                        <text foreground="text_muted">{sc.description}</text>
-                                        <text foreground="text_muted">{sc.last_run_text}</text>
+                                        <text wrap="false">{sc.name}</text>
+                                        <text size="sm" foreground="text_muted" wrap="false">{sc.description} · {sc.last_run_text}</text>
                                       </column>
                                     </list-item>
                                     <button size="sm" variant="ghost" on-press="scripts_open_edit:{sc.index}">Edit</button>
@@ -583,10 +582,10 @@
                           </scroll>
                         </column>
                         <scroll grow="1">
-                          <column gap="10">
-                            <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                          <column gap="12">
+                            <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                               <row gap="8" cross="center">
-                                <column grow="1" gap="2">
+                                <column grow="1" gap="4">
                                   <text foreground="accent">SELECTED SCRIPT</text>
                                   <text size="lg">{selected_script_name}</text>
                                   <text foreground="text_muted">{selected_script_desc}</text>
@@ -596,13 +595,13 @@
                                 </if>
                               </row>
                               <if test="{selected_script_present}">
-                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                   <text foreground="text_muted">{selected_script_body}</text>
                                 </column>
                               </if>
                             </column>
                             <if test="{script_run_visible}">
-                              <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                              <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                 <row gap="8" cross="center">
                                   <text foreground="accent">LAST RUN</text>
                                   <text grow="1">{script_run_header}</text>
@@ -627,14 +626,14 @@
                                   <text foreground="destructive">{script_run_error}</text>
                                 </if>
                                 <if test="{script_run_has_output}">
-                                  <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                     <text>{script_run_output}</text>
                                   </column>
                                 </if>
                               </column>
                             </if>
                             <if test="{broadcast_visible}">
-                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                              <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                 <row gap="8" cross="center">
                                   <column grow="1" gap="0">
                                     <text foreground="accent">FLEET BROADCAST · {broadcast_script_name}</text>
@@ -645,8 +644,8 @@
                                   </if>
                                 </row>
                                 <for each="broadcast_rows" key="index" as="bt">
-                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                    <column grow="1" gap="2">
+                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                    <column grow="1" gap="4">
                                       <row gap="8" cross="center">
                                         <text>{bt.server_name}</text>
                                         <text foreground="text_muted">{bt.exit_text}</text>
@@ -687,8 +686,8 @@
                   </if>
                   <else>
                     <if test="{p.is_deploy}">
-                      <column grow="1" gap="8" padding="10">
-                        <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                      <column grow="1" gap="8" padding="12">
+                        <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                           <column grow="1" gap="0">
                             <text foreground="accent">DEPLOYMENT</text>
                             <text foreground="text_muted">{deploy_profiles_count} apps on {p.name} · Preflight, plan preview, and rollback</text>
@@ -703,9 +702,9 @@
                             <button size="sm" variant="destructive" on-press="deploy_rollback">Rollback</button>
                           </if>
                         </row>
-                        <row grow="1" gap="10">
-                          <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
-                            <row padding="12" gap="6" cross="center">
+                        <row grow="1" gap="12">
+                          <column width="290" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="md" gap="0">
+                            <row padding="12" gap="8" cross="center">
                               <text grow="1" foreground="accent">DEPLOY PROFILES</text>
                               <text foreground="text_muted">{deploy_profiles_count}</text>
                             </row>
@@ -713,21 +712,20 @@
                             <scroll grow="1">
                               <column gap="4" padding="8">
                                 <if test="{deploy_profiles_empty}">
-                                  <column padding="12" gap="6">
-                                    <text foreground="text_muted">No deployment profiles for {p.name} yet.</text>
+                                  <column padding="12" gap="8">
+                                    <text foreground="text_muted" wrap="true">No deployment profiles for {p.name} yet.</text>
                                     <button size="sm" variant="primary" icon="plus" on-press="deploy_open_new">Create app</button>
                                   </column>
                                 </if>
                                 <else>
                                   <for each="deploy_profile_rows" key="index" as="dp">
-                                    <list-item selected="{dp.selected}" label="{dp.name}" height="58" on-press="deploy_select:{dp.index}">
+                                    <list-item selected="{dp.selected}" label="{dp.name}" height="48" on-press="deploy_select:{dp.index}">
                                       <column grow="1" gap="0">
-                                        <row gap="6" cross="center">
-                                          <text grow="1">{dp.name}</text>
-                                          <text foreground="accent">{dp.app_type}</text>
+                                        <row gap="8" cross="center">
+                                          <text grow="1" wrap="false">{dp.name}</text>
+                                          <text size="sm" foreground="accent">{dp.app_type}</text>
                                         </row>
-                                        <text foreground="text_muted">{dp.folder}</text>
-                                        <text foreground="text_muted">{dp.domain_port}</text>
+                                        <text size="sm" foreground="text_muted" wrap="false">{dp.folder} · {dp.domain_port}</text>
                                       </column>
                                     </list-item>
                                   </for>
@@ -736,10 +734,10 @@
                             </scroll>
                           </column>
                           <scroll grow="1">
-                            <column gap="10">
-                              <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                            <column gap="12">
+                              <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                 <row gap="8" cross="center">
-                                  <column grow="1" gap="2">
+                                  <column grow="1" gap="4">
                                     <text foreground="accent">PREFLIGHT &amp; READINESS</text>
                                     <text size="lg">{selected_deploy_name}</text>
                                     <text foreground="text_muted">{selected_deploy_meta}</text>
@@ -781,7 +779,7 @@
                                   </column>
                                 </if>
                               </column>
-                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                              <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                 <row gap="8" cross="center">
                                   <text foreground="accent">DEPLOYMENT PLAN</text>
                                   <spacer grow="1" />
@@ -793,12 +791,12 @@
                                   </else>
                                 </row>
                                 <if test="{deploy_plan_empty}">
-                                  <text foreground="text_muted">Select a deployment profile to preview its ordered steps.</text>
+                                  <text foreground="text_muted" wrap="true">Select a deployment profile to preview its ordered steps.</text>
                                 </if>
                                 <else>
                                   <for each="deploy_plan_rows" key="index" as="st">
-                                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                      <column grow="1" gap="2">
+                                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                      <column grow="1" gap="4">
                                         <row gap="8" cross="center">
                                           <text>{st.label}</text>
                                           <text foreground="text_muted">{st.mutation_class}</text>
@@ -825,7 +823,7 @@
                                   </for>
                                 </else>
                                 <if test="{deploy_rollback_has_status}">
-                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                     <if test="{deploy_rollback_is_running}">
                                       <text foreground="warning">ROLLBACK</text>
                                     </if>
@@ -839,15 +837,15 @@
                                   </row>
                                 </if>
                                 <if test="{deploy_run_has_output}">
-                                  <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                     <text>{deploy_run_output}</text>
                                   </column>
                                 </if>
                               </column>
-                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                              <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                 <text foreground="accent">RECENT DEPLOY RUNS</text>
                                 <if test="{deploy_history_empty}">
-                                  <text foreground="text_muted">No recorded deployments for this app yet.</text>
+                                  <text foreground="text_muted" wrap="true">No recorded deployments for this app yet.</text>
                                 </if>
                                 <else>
                                   <for each="deploy_history_rows" key="index" as="dh">
@@ -876,9 +874,9 @@
                     </if>
                     <else>
                       <if test="{p.is_keys}">
-                        <column grow="1" gap="8" padding="10">
-                          <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
-                            <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                        <column grow="1" gap="8" padding="12">
+                          <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                            <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                               <button size="sm" variant="ghost" selected="{security_showing_keys}" on-press="security_tab_keys">SSH Keys ({keys_count})</button>
                               <button size="sm" variant="ghost" selected="{security_showing_access}" on-press="security_tab_access">Access &amp; SSHD ({access_users_count})</button>
                             </row>
@@ -895,8 +893,8 @@
                           </row>
                           <if test="{security_showing_keys}">
                             <scroll grow="1">
-                              <column gap="10">
-                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                              <column gap="12">
+                                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                   <row gap="8" cross="center">
                                     <text foreground="accent">AUTHORIZED KEYS</text>
                                     <spacer grow="1" />
@@ -929,7 +927,7 @@
                                   </if>
                                 </column>
                                 <if test="{keys_plan_visible}">
-                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                  <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                                     <row gap="8" cross="center">
                                       <text foreground="accent">REVIEWED KEY MUTATION PLAN</text>
                                       <spacer grow="1" />
@@ -938,20 +936,20 @@
                                     </row>
                                     <text size="lg">{keys_plan_summary}</text>
                                     <text foreground="text_muted">Fingerprint: {keys_plan_fingerprint}</text>
-                                    <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                       <text foreground="text_muted">{keys_plan_command}</text>
                                     </column>
                                   </column>
                                 </if>
-                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                   <text foreground="accent">KEY INVENTORY ({keys_count})</text>
                                   <if test="{keys_empty}">
-                                    <text foreground="text_muted">No keys loaded yet. Click Scan keys on a connected server.</text>
+                                    <text foreground="text_muted" wrap="true">No keys loaded yet. Click Scan keys on a connected server.</text>
                                   </if>
                                   <else>
                                     <for each="keys_rows" key="index" as="k">
-                                      <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                        <column grow="1" gap="2">
+                                      <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                        <column grow="1" gap="4">
                                           <row gap="8" cross="center">
                                             <text>{k.comment}</text>
                                             <text foreground="accent">{k.key_type}</text>
@@ -987,8 +985,8 @@
                           </if>
                           <else>
                             <scroll grow="1">
-                              <column gap="10">
-                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                              <column gap="12">
+                                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                   <row gap="8" cross="center">
                                     <text foreground="accent">SSHD AUDIT POSTURE</text>
                                     <spacer grow="1" />
@@ -1004,16 +1002,16 @@
                                       </else>
                                     </else>
                                   </row>
-                                  <row gap="10">
-                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <row gap="12">
+                                    <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                       <text foreground="text_muted">PermitRootLogin</text>
                                       <text size="lg">{access_permit_root_text}</text>
                                     </column>
-                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                       <text foreground="text_muted">PasswordAuthentication</text>
                                       <text size="lg">{access_password_auth_text}</text>
                                     </column>
-                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                       <text foreground="text_muted">PubkeyAuthentication</text>
                                       <text size="lg">{access_pubkey_auth_text}</text>
                                     </column>
@@ -1021,7 +1019,7 @@
                                   <if test="{access_has_sshd_warnings}">
                                     <column gap="4">
                                       <for each="access_sshd_warning_rows" key="index" as="sw">
-                                        <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                        <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
                                           <text foreground="warning">●</text>
                                           <text grow="1">{sw.text}</text>
                                         </row>
@@ -1032,15 +1030,15 @@
                                     <text foreground="destructive">{access_error_text}</text>
                                   </if>
                                 </column>
-                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                   <text foreground="accent">REMOTE LOGIN ACCOUNTS ({access_users_count})</text>
                                   <if test="{access_users_empty}">
-                                    <text foreground="text_muted">Click Audit access to enumerate remote login users and sudo policies.</text>
+                                    <text foreground="text_muted" wrap="true">Click Audit access to enumerate remote login users and sudo policies.</text>
                                   </if>
                                   <else>
                                     <for each="access_user_rows" key="index" as="u">
-                                      <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                        <column grow="1" gap="2">
+                                      <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                        <column grow="1" gap="4">
                                           <row gap="8" cross="center">
                                             <text>{u.name}</text>
                                             <text foreground="text_muted">{u.uid_text}</text>
@@ -1068,13 +1066,13 @@
                                     </for>
                                   </else>
                                 </column>
-                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                   <text foreground="accent">ONBOARD · OFFBOARD · HARDEN SSHD</text>
                                   <row gap="8" cross="center">
                                     <input text="{access_username_text}" label="Target username" placeholder="Username (e.g. deploy)" on-input="access_username_edit" size="sm" width="180" />
                                     <input text="{access_pubkey_text}" label="Onboard public key" placeholder="Public key for onboarding" on-input="access_pubkey_edit" size="sm" grow="1" />
                                   </row>
-                                  <row gap="10" cross="center">
+                                  <row gap="12" cross="center">
                                     <switch checked="{access_is_readonly_sftp}" on-toggle="access_toggle_readonly_sftp">Read-only SFTP</switch>
                                     <switch checked="{access_is_create_user}" on-toggle="access_toggle_create_user">Create user if missing</switch>
                                     <spacer grow="1" />
@@ -1087,7 +1085,7 @@
                                     <button size="sm" variant="destructive" on-press="access_plan_offboard">Offboard user</button>
                                   </row>
                                   <separator />
-                                  <row gap="10" cross="center">
+                                  <row gap="12" cross="center">
                                     <switch checked="{access_is_harden_password}" on-toggle="access_toggle_harden_password">No passwords</switch>
                                     <switch checked="{access_is_harden_root}" on-toggle="access_toggle_harden_root">Prohibit root password</switch>
                                     <switch checked="{access_is_harden_max_tries}" on-toggle="access_toggle_harden_max_tries">MaxAuthTries 3</switch>
@@ -1096,7 +1094,7 @@
                                   </row>
                                 </column>
                                 <if test="{access_plan_visible}">
-                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                  <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                                     <row gap="8" cross="center">
                                       <text foreground="accent">REVIEWED ACCESS PLAN</text>
                                       <if test="{access_plan_requires_root}">
@@ -1129,8 +1127,8 @@
                       </if>
                       <else>
                         <if test="{p.is_backups}">
-                          <column grow="1" gap="8" padding="10">
-                            <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                          <column grow="1" gap="8" padding="12">
+                            <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                               <column grow="1" gap="0">
                                 <text foreground="accent">BACKUPS (RCLONE)</text>
                                 <text foreground="text_muted">{backup_jobs_count} jobs on {p.name} · Encrypted remote copy, verify, and restore</text>
@@ -1143,9 +1141,9 @@
                                 <button size="sm" variant="secondary" icon="check-circle" on-press="backup_verify">Verify backup</button>
                               </if>
                             </row>
-                            <row grow="1" gap="10">
-                              <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
-                                <row padding="12" gap="6" cross="center">
+                            <row grow="1" gap="12">
+                              <column width="290" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="md" gap="0">
+                                <row padding="12" gap="8" cross="center">
                                   <text grow="1" foreground="accent">BACKUP JOBS</text>
                                   <text foreground="text_muted">{backup_jobs_count}</text>
                                 </row>
@@ -1153,21 +1151,20 @@
                                 <scroll grow="1">
                                   <column gap="4" padding="8">
                                     <if test="{backup_jobs_empty}">
-                                      <column padding="12" gap="6">
-                                        <text foreground="text_muted">No backup jobs for {p.name} yet.</text>
+                                      <column padding="12" gap="8">
+                                        <text foreground="text_muted" wrap="true">No backup jobs for {p.name} yet.</text>
                                         <button size="sm" variant="primary" icon="plus" on-press="backup_open_new">Create job</button>
                                       </column>
                                     </if>
                                     <else>
                                       <for each="backup_job_rows" key="index" as="bj">
-                                        <list-item selected="{bj.selected}" label="{bj.name}" height="58" on-press="backup_select:{bj.index}">
+                                        <list-item selected="{bj.selected}" label="{bj.name}" height="48" on-press="backup_select:{bj.index}">
                                           <column grow="1" gap="0">
-                                            <row gap="6" cross="center">
-                                              <text grow="1">{bj.name}</text>
-                                              <text foreground="accent">{bj.provider_label}</text>
+                                            <row gap="8" cross="center">
+                                              <text grow="1" wrap="false">{bj.name}</text>
+                                              <text size="sm" foreground="accent">{bj.provider_label}</text>
                                             </row>
-                                            <text foreground="text_muted">{bj.source_path}</text>
-                                            <text foreground="text_muted">{bj.destination_text} · {bj.schedule_label}</text>
+                                            <text size="sm" foreground="text_muted" wrap="false">{bj.source_path} · {bj.destination_text} · {bj.schedule_label}</text>
                                           </column>
                                         </list-item>
                                       </for>
@@ -1176,14 +1173,14 @@
                                 </scroll>
                               </column>
                               <scroll grow="1">
-                                <column gap="10">
-                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                                <column gap="12">
+                                  <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                     <text foreground="accent">RCLONE ENVIRONMENT</text>
                                     <text foreground="text_muted">{backup_probe_status_text}</text>
                                   </column>
-                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                                     <row gap="8" cross="center">
-                                      <column grow="1" gap="2">
+                                      <column grow="1" gap="4">
                                         <text foreground="accent">SELECTED BACKUP JOB</text>
                                         <text size="lg">{selected_backup_name}</text>
                                         <text foreground="text_muted">{selected_backup_meta}</text>
@@ -1205,7 +1202,7 @@
                                       <text foreground="destructive">{backup_error_text}</text>
                                     </if>
                                     <if test="{backup_has_output}">
-                                      <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                         <text>{backup_output_text}</text>
                                       </column>
                                     </if>
@@ -1217,8 +1214,8 @@
                         </if>
                         <else>
                           <if test="{p.is_ai}">
-                            <column grow="1" gap="8" padding="10">
-                              <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                            <column grow="1" gap="8" padding="12">
+                              <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                                 <column grow="1" gap="0">
                                   <text foreground="accent">AI ASSISTANT · {p.name}</text>
                                   <text foreground="text_muted">{ai_selected_provider_label} · {exa_status_badge}</text>
@@ -1226,12 +1223,12 @@
                                 <button size="sm" variant="secondary" icon="settings" on-press="open_ai_settings">AI & Exa Settings</button>
                                 <button size="sm" variant="ghost" on-press="ai_clear_chat">Clear chat</button>
                               </row>
-                              <row grow="1" gap="10">
-                                <column width="340" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                              <row grow="1" gap="12">
+                                <column width="340" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="md" gap="0">
                                   <scroll grow="1">
-                                    <column gap="10" padding="10">
-                                      <column background="surface" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
-                                        <row gap="6" cross="center">
+                                    <column gap="12" padding="12">
+                                      <column background="surface" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
+                                        <row gap="8" cross="center">
                                           <text grow="1" foreground="accent">REVIEWED CONTEXT</text>
                                           <if test="{ai_disclosure_accepted}">
                                             <text foreground="success">Reviewed</text>
@@ -1245,7 +1242,7 @@
                                         <switch checked="{ai_include_logs}" on-toggle="ai_toggle_include_logs">Include recent log excerpt</switch>
                                         <text foreground="text_muted">{ai_context_logs_summary}</text>
                                         <separator />
-                                        <row gap="6" cross="center">
+                                        <row gap="8" cross="center">
                                           <text grow="1" foreground="accent">ATTACHED WEB EXCERPTS</text>
                                           <if test="{ai_attached_excerpts_empty}">
                                             <text foreground="text_muted">0/5</text>
@@ -1256,11 +1253,11 @@
                                         </row>
                                         <text foreground="text_muted">{ai_web_budget_text}</text>
                                         <if test="{ai_attached_excerpts_empty}">
-                                          <text foreground="text_muted">Attach Exa search highlights or fetched doc pages below as untrusted external reference data.</text>
+                                          <text foreground="text_muted" wrap="true">Attach Exa search highlights or fetched doc pages below as untrusted external reference data.</text>
                                         </if>
                                         <else>
                                           <for each="ai_attached_excerpt_rows" key="index" as="ex">
-                                            <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                            <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
                                               <column grow="1" gap="0">
                                                 <text>{ex.title}</text>
                                                 <text foreground="text_muted">{ex.source_kind} · {ex.size_text} · {ex.url}</text>
@@ -1271,10 +1268,10 @@
                                         </else>
                                         <separator />
                                         <switch checked="{ai_disclosure_accepted}" on-toggle="ai_toggle_disclosure">Context reviewed before sending</switch>
-                                        <text foreground="text_muted">Only the reviewed snapshot and attached excerpts above are sent to {ai_selected_provider_label}.</text>
+                                        <text foreground="text_muted" wrap="true">Only the reviewed snapshot and attached excerpts above are sent to {ai_selected_provider_label}.</text>
                                       </column>
                                       <column background="surface" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
-                                        <row gap="6" cross="center">
+                                        <row gap="8" cross="center">
                                           <text grow="1" foreground="accent">EXA DOCS & WEB LOOKUP</text>
                                           <text foreground="text_muted">{exa_region_label}</text>
                                         </row>
@@ -1286,7 +1283,7 @@
                                         <if test="{exa_is_search_mode}">
                                           <input text="{exa_domains_text}" label="Optional domain filter" placeholder="Optional domains: nginx.org, docs.docker.com" on-input="exa_domains_edit" size="sm" />
                                         </if>
-                                        <row gap="6" cross="center">
+                                        <row gap="8" cross="center">
                                           <button size="sm" variant="primary" icon="search" on-press="exa_run_lookup">{exa_lookup_button_label}</button>
                                           <if test="{exa_is_lookup_running}">
                                             <button size="sm" variant="secondary" on-press="exa_cancel_lookup">Cancel</button>
@@ -1294,7 +1291,7 @@
                                           <spacer grow="1" />
                                         </row>
                                         <if test="{exa_leak_warning_visible}">
-                                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="6" backdrop-blur="md">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="md">
                                             <text foreground="warning">LEAK SCANNER GUARD</text>
                                             <text foreground="destructive">Sensitive data detected before sending to Exa:</text>
                                             <for each="exa_leak_rows" key="index" as="lk">
@@ -1303,7 +1300,7 @@
                                                 <text foreground="text_muted">{lk.reason}</text>
                                               </column>
                                             </for>
-                                            <row gap="6" cross="center">
+                                            <row gap="8" cross="center">
                                               <button size="sm" variant="primary" on-press="exa_redact_and_run">Redact & Search</button>
                                               <button size="sm" variant="destructive" on-press="exa_send_anyway">Send anyway</button>
                                               <button size="sm" variant="ghost" on-press="exa_dismiss_leak_warning">Dismiss</button>
@@ -1320,7 +1317,7 @@
                                         <else>
                                           <for each="exa_result_rows" key="index" as="res">
                                             <column background="surface_subtle" border-color="border" radius="lg" padding="8" gap="4" backdrop-blur="sm">
-                                              <row gap="6" cross="center">
+                                              <row gap="8" cross="center">
                                                 <text grow="1">{res.title}</text>
                                                 <if test="{res.has_freshness}">
                                                   <text foreground="accent">{res.freshness}</text>
@@ -1328,7 +1325,7 @@
                                               </row>
                                               <text foreground="text_muted">{res.domain} · {res.url}</text>
                                               <text foreground="text_muted">{res.excerpt}</text>
-                                              <row gap="6">
+                                              <row gap="8">
                                                 <button size="sm" variant="secondary" icon="plus" on-press="exa_attach_result:{res.index}">Attach to context</button>
                                                 <spacer grow="1" />
                                               </row>
@@ -1339,8 +1336,8 @@
                                     </column>
                                   </scroll>
                                 </column>
-                                <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
-                                  <row padding="10" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+                                <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
+                                  <row padding="12" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
                                     <text foreground="accent">CONVERSATION & REVIEWED TOOLS</text>
                                     <spacer grow="1" />
                                     <if test="{ai_is_turn_running}">
@@ -1354,15 +1351,15 @@
                                   <scroll grow="1">
                                     <column gap="8" padding="12">
                                       <if test="{ai_transcript_empty}">
-                                        <column padding="16" gap="6" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm">
+                                        <column padding="16" gap="8" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm">
                                           <text size="lg">Reviewed AI Server Assistant</text>
-                                          <text foreground="text_muted">Review server context on the left, confirm disclosure, and ask a question or request a diagnostic command. Every proposed command and Exa web lookup requires your explicit approval before execution.</text>
+                                          <text foreground="text_muted" wrap="true">Review server context on the left, confirm disclosure, and ask a question or request a diagnostic command. Every proposed command and Exa web lookup requires your explicit approval before execution.</text>
                                         </column>
                                       </if>
                                       <else>
                                         <for each="ai_transcript_rows" key="index" as="msg">
-                                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
-                                            <row gap="6" cross="center">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4" backdrop-blur="sm">
+                                            <row gap="8" cross="center">
                                               <if test="{msg.is_user}">
                                                 <text foreground="accent">{msg.role_label}</text>
                                               </if>
@@ -1398,7 +1395,7 @@
                                         </for>
                                       </else>
                                       <if test="{ai_cmd_proposal_visible}">
-                                        <column background="surface_subtle" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                        <column background="surface_subtle" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                                           <row gap="8" cross="center">
                                             <text foreground="accent">REVIEWED COMMAND PROPOSAL</text>
                                             <if test="{ai_cmd_proposal_hash_valid}">
@@ -1416,7 +1413,7 @@
                                             </if>
                                           </row>
                                           <if test="{ai_cmd_proposal_is_destructive}">
-                                            <column background="surface" border-color="border" radius="lg" padding="10" gap="6">
+                                            <column background="surface" border-color="border" radius="lg" padding="12" gap="8">
                                               <text foreground="destructive">Destructive command — review carefully before approving</text>
                                               <switch checked="{ai_cmd_destructive_acknowledged}" on-toggle="ai_toggle_destructive_ack">I understand this command may modify or delete data</switch>
                                             </column>
@@ -1431,7 +1428,7 @@
                                         </column>
                                       </if>
                                       <if test="{ai_web_proposal_visible}">
-                                        <column background="surface_subtle" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                        <column background="surface_subtle" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                                           <row gap="8" cross="center">
                                             <text foreground="info">REVIEWED EXA TOOL PROPOSAL · {ai_web_proposal_kind_label}</text>
                                             <spacer grow="1" />
@@ -1465,8 +1462,8 @@
                                     </row>
                                   </if>
                                   <separator />
-                                  <column padding="10" gap="8" background="surface_subtle" backdrop-blur="sm">
-                                    <textarea text="{ai_composer_text}" height="74" label="Ask AI assistant" placeholder="Ask about this server, inspect logs, or propose a diagnostic command..." on-input="ai_composer_edit" on-submit="ai_send_message" submit-on-enter="true" />
+                                  <column padding="12" gap="8" background="surface_subtle" backdrop-blur="sm">
+                                    <textarea text="{ai_composer_text}" height="72" label="Ask AI assistant" placeholder="Ask about this server, inspect logs, or propose a diagnostic command..." on-input="ai_composer_edit" on-submit="ai_send_message" submit-on-enter="true" />
                                     <row gap="8" cross="center">
                                       <text grow="1" foreground="text_muted">Enter sends · Shift+Enter newline · Commands require approval</text>
                                       <if test="{ai_is_turn_running}">
@@ -1482,8 +1479,8 @@
                           </if>
                           <else>
                             <if test="{p.is_vnc}">
-                              <column grow="1" gap="8" padding="10">
-                                <row padding="10" gap="6" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                              <column grow="1" gap="8" padding="12">
+                                <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                                   <column gap="0">
                                     <text foreground="accent">REMOTE DESKTOP VNC</text>
                                     <text foreground="text_muted">127.0.0.1:{p.vnc_host_port} (:{p.vnc_display})</text>
@@ -1503,7 +1500,7 @@
                                   <button size="sm" variant="ghost" selected="{p.vnc_fullscreen}" icon="panel-right" on-press="vnc_toggle_fullscreen_pane:{p.pane_id}">{p.vnc_fullscreen_label}</button>
                                   <button size="sm" variant="secondary" on-press="vnc_send_ctrl_alt_del_pane:{p.pane_id}">Ctrl+Alt+Del</button>
                                 </row>
-                                <row padding="8" gap="6" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                                <row padding="8" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                                   <text foreground="text_muted">Clipboard</text>
                                   <input text="{vnc_clipboard_text}" label="VNC clipboard sync" placeholder="Sync clipboard text with remote desktop..." on-input="vnc_clipboard_edit" size="sm" grow="1" />
                                   <button size="sm" variant="secondary" icon="send" on-press="vnc_send_clipboard_pane:{p.pane_id}">Send clipboard</button>
@@ -1515,7 +1512,7 @@
                                   </row>
                                 </if>
                                 <if test="{p.vnc_connected}">
-                                  <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
+                                  <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
                                     <row padding="8" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
                                       <text foreground="success">●</text>
                                       <text>{p.vnc_desktop_name}</text>
@@ -1534,12 +1531,12 @@
                                 <else>
                                   <scroll grow="1">
                                     <column gap="12" padding="12">
-                                      <column background="surface" border-color="border" radius="xl" padding="18" gap="10" backdrop-blur="md">
+                                      <column background="surface" border-color="border" radius="lg" padding="16" gap="12" backdrop-blur="md">
                                         <row gap="8" cross="center">
-                                          <column grow="1" gap="2">
+                                          <column grow="1" gap="4">
                                             <text foreground="accent">ENCRYPTED VNC TUNNEL</text>
                                             <text size="lg">{p.name} · Display :{p.vnc_display} (port {p.vnc_host_port})</text>
-                                            <text foreground="text_muted">RFB 3.8 frames stream over an SSH direct-tcpip tunnel to remote loopback 127.0.0.1:{p.vnc_host_port}.</text>
+                                            <text foreground="text_muted" wrap="true">RFB 3.8 frames stream over an SSH direct-tcpip tunnel to remote loopback 127.0.0.1:{p.vnc_host_port}.</text>
                                           </column>
                                           <if test="{p.vnc_connecting}">
                                             <text foreground="warning">Connecting tunnel...</text>
@@ -1559,12 +1556,12 @@
                                           </else>
                                         </row>
                                         <separator />
-                                        <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                                        <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                                           <text foreground="accent">PROBE STATUS</text>
                                           <text>{p.vnc_probe_summary}</text>
                                         </column>
                                         <if test="{p.vnc_has_setup_plan}">
-                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                                             <text foreground="accent">SETUP PLAN</text>
                                             <text foreground="text_muted">{p.vnc_setup_plan}</text>
                                           </column>
@@ -1582,8 +1579,8 @@
                               </column>
                             </if>
                             <else>
-                              <column grow="1" gap="8" padding="10">
-                                <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                              <column grow="1" gap="8" padding="12">
+                                <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                                   <column grow="1" gap="0">
                                     <text foreground="accent">SSH AGENT &amp; JUMP HOSTS · {p.name}</text>
                                     <text foreground="text_muted">Auth: {p.server_auth_label} · Jump host: {p.jump_via_name}</text>
@@ -1591,10 +1588,10 @@
                                   <button size="sm" variant="secondary" icon="refresh-cw" on-press="agent_refresh">Refresh agent</button>
                                   <button size="sm" variant="ghost" icon="edit" on-press="edit_pane_profile:{p.pane_id}">Edit profile</button>
                                 </row>
-                                <row grow="1" gap="10">
-                                  <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                                <row grow="1" gap="12">
+                                  <column grow="1" background="surface" border-color="border" radius="lg" padding="16" gap="12" backdrop-blur="sm">
                                     <row gap="8" cross="center">
-                                      <column grow="1" gap="2">
+                                      <column grow="1" gap="4">
                                         <text foreground="accent">LOCAL SSH AGENT</text>
                                         <text foreground="text_muted">{agent_socket_path_text}</text>
                                       </column>
@@ -1605,7 +1602,7 @@
                                         <text foreground="warning">● {agent_status_label}</text>
                                       </else>
                                     </row>
-                                    <row gap="6" cross="center">
+                                    <row gap="8" cross="center">
                                       <input text="{agent_custom_socket_text}" label="Custom SSH agent socket" placeholder="Optional socket path (defaults to SSH_AUTH_SOCK)" on-input="agent_custom_socket_edit" size="sm" grow="1" />
                                       <button size="sm" variant="secondary" icon="refresh-cw" on-press="agent_refresh">Refresh</button>
                                     </row>
@@ -1613,21 +1610,21 @@
                                       <text foreground="destructive">{agent_error_text}</text>
                                     </if>
                                     <separator />
-                                    <row gap="6" cross="center">
+                                    <row gap="8" cross="center">
                                       <text grow="1" foreground="accent">LOADED IDENTITIES</text>
                                       <text foreground="text_muted">{agent_identities_count} keys</text>
                                     </row>
                                     <scroll grow="1">
-                                      <column gap="6">
+                                      <column gap="8">
                                         <if test="{agent_identities_empty}">
                                           <column padding="12" gap="4" background="surface_subtle" border-color="border" radius="lg" backdrop-blur="sm">
-                                            <text foreground="text_muted">No SSH agent identities listed.</text>
-                                            <text foreground="text_muted">Run ssh-add locally and click Refresh agent to inspect available keys.</text>
+                                            <text foreground="text_muted" wrap="true">No SSH agent identities listed.</text>
+                                            <text foreground="text_muted" wrap="true">Run ssh-add locally and click Refresh agent to inspect available keys.</text>
                                           </column>
                                         </if>
                                         <else>
                                           <for each="agent_identity_rows" key="index" as="aid">
-                                            <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="2" backdrop-blur="sm">
+                                            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4" backdrop-blur="sm">
                                               <row gap="8" cross="center">
                                                 <text foreground="accent">{aid.key_type}</text>
                                                 <text grow="1">{aid.comment}</text>
@@ -1639,9 +1636,9 @@
                                       </column>
                                     </scroll>
                                   </column>
-                                  <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                                  <column grow="1" background="surface" border-color="border" radius="lg" padding="16" gap="12" backdrop-blur="sm">
                                     <row gap="8" cross="center">
-                                      <column grow="1" gap="2">
+                                      <column grow="1" gap="4">
                                         <text foreground="accent">JUMP HOST (PROXYJUMP) CHAIN</text>
                                         <text>{jump_route_summary}</text>
                                       </column>
@@ -1665,9 +1662,9 @@
                                     <separator />
                                     <text foreground="accent">HOP-BY-HOP ROUTE</text>
                                     <scroll grow="1">
-                                      <column gap="6">
+                                      <column gap="8">
                                         <for each="jump_hop_rows" key="index" as="hop">
-                                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                          <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                             <if test="{hop.is_local}">
                                               <text foreground="info">{hop.step_text}</text>
                                             </if>
@@ -1709,105 +1706,106 @@
 <stack grow="1">
 <row grow="1" background="background">
   <column width="{sidebar_width}" background="surface_subtle" backdrop-blur="md">
-    <row height="76" padding="16" gap="10" cross="center">
-      <icon name="terminal" width="18" height="18" foreground="accent" />
-      <if test="{sidebar_expanded}">
-        <column grow="1" gap="0">
-          <text size="lg">oars</text>
-          <text foreground="text_muted">LIQUID GLASS OPS</text>
-        </column>
-      </if>
-      <else>
+    <if test="{sidebar_expanded}">
+      <row height="{header_height}" padding="12" gap="8" cross="center" window-drag="true" label="Sidebar header">
+        <spacer width="{chrome_leading}" />
         <spacer grow="1" />
-      </else>
-      <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
-    </row>
-    <separator />
-    <if test="{sidebar_expanded}">
-      <column gap="0" padding="12">
-        <row gap="8" cross="center" background="surface" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-          <icon name="folder" width="16" height="16" foreground="accent" />
-          <column grow="1" gap="0">
-            <text foreground="text_muted">Workspace</text>
-            <text>Local machine</text>
-          </column>
-          <icon name="chevron-right" width="14" height="14" foreground="text_muted" />
-        </row>
-      </column>
+        <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
+      </row>
+      <separator />
+      <row padding="12" gap="8" cross="center">
+        <icon name="terminal" width="20" height="20" foreground="accent" />
+        <column grow="1" gap="0">
+          <text size="lg"><span weight="bold">oars</span></text>
+          <text size="sm" foreground="text_muted">SSH FLEET</text>
+        </column>
+      </row>
     </if>
-    <column gap="0" padding="2">
-      <if test="{sidebar_expanded}">
-        <text foreground="text_muted">WORKSPACE</text>
-      </if>
-      <list-item selected="{is_overview}" label="Overview" height="24" padding="4" on-press="show_overview">
-        <row gap="10" cross="center">
-          <icon name="circle-dot" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Overview</text></if>
-        </row>
-      </list-item>
-      <list-item selected="{is_servers}" label="Servers" height="24" padding="4" on-press="show_servers">
-        <row gap="10" cross="center">
-          <icon name="folder-open" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Servers</text></if>
-        </row>
-      </list-item>
-      <list-item selected="{is_activity}" label="Activity" height="24" padding="4" on-press="show_activity">
-        <row gap="10" cross="center">
-          <icon name="clock" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Activity</text></if>
-        </row>
-      </list-item>
-    </column>
-    <column gap="0" padding="2">
-      <if test="{sidebar_expanded}">
-        <text foreground="text_muted">OPERATIONS</text>
-      </if>
-      <list-item selected="{is_automation}" label="Automation" height="24" padding="4" on-press="show_automation">
-        <row gap="10" cross="center">
-          <icon name="play" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Automation</text></if>
-        </row>
-      </list-item>
-      <list-item selected="{is_security}" label="Security" height="24" padding="4" on-press="show_security">
-        <row gap="10" cross="center">
-          <icon name="check-circle" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Security</text></if>
-        </row>
-      </list-item>
-      <list-item selected="{is_backups_section}" label="Backups" height="24" padding="4" on-press="show_backups_section">
-        <row gap="10" cross="center">
-          <icon name="archive" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Backups</text></if>
-        </row>
-      </list-item>
-    </column>
-    <column gap="0" padding="2">
-      <if test="{sidebar_expanded}">
-        <text foreground="text_muted">INTELLIGENCE</text>
-      </if>
-      <list-item selected="{is_ai_context}" label="AI Context" height="24" padding="4" on-press="show_ai_context">
-        <row gap="10" cross="center">
-          <icon name="send" width="15" height="15" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>AI Context</text></if>
-        </row>
-      </list-item>
+    <else>
+      <row height="{header_height}" padding="12" gap="0" cross="center" window-drag="true" label="Sidebar header">
+        <spacer grow="1" />
+      </row>
+      <separator />
+      <column padding="8" gap="8" cross="center">
+        <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
+        <icon name="terminal" width="20" height="20" foreground="accent" />
+      </column>
+    </else>
+    <column gap="16" padding="12">
+      <column gap="4">
+        <if test="{sidebar_expanded}">
+          <text size="sm" foreground="text_muted">WORKSPACE</text>
+        </if>
+        <list-item selected="{is_overview}" label="Overview" height="32" padding="4" on-press="show_overview">
+          <row gap="8" cross="center">
+            <icon name="circle-dot" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Overview</text></if>
+          </row>
+        </list-item>
+        <list-item selected="{is_servers}" label="Servers" height="32" padding="4" on-press="show_servers">
+          <row gap="8" cross="center">
+            <icon name="folder-open" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Servers</text></if>
+          </row>
+        </list-item>
+        <list-item selected="{is_activity}" label="Activity" height="32" padding="4" on-press="show_activity">
+          <row gap="8" cross="center">
+            <icon name="clock" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Activity</text></if>
+          </row>
+        </list-item>
+      </column>
+      <column gap="4">
+        <if test="{sidebar_expanded}">
+          <text size="sm" foreground="text_muted">OPERATIONS</text>
+        </if>
+        <list-item selected="{is_automation}" label="Automation" height="32" padding="4" on-press="show_automation">
+          <row gap="8" cross="center">
+            <icon name="play" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Automation</text></if>
+          </row>
+        </list-item>
+        <list-item selected="{is_security}" label="Security" height="32" padding="4" on-press="show_security">
+          <row gap="8" cross="center">
+            <icon name="check-circle" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Security</text></if>
+          </row>
+        </list-item>
+        <list-item selected="{is_backups_section}" label="Backups" height="32" padding="4" on-press="show_backups_section">
+          <row gap="8" cross="center">
+            <icon name="archive" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>Backups</text></if>
+          </row>
+        </list-item>
+      </column>
+      <column gap="4">
+        <if test="{sidebar_expanded}">
+          <text size="sm" foreground="text_muted">INTELLIGENCE</text>
+        </if>
+        <list-item selected="{is_ai_context}" label="AI Context" height="32" padding="4" on-press="show_ai_context">
+          <row gap="8" cross="center">
+            <icon name="send" width="16" height="16" foreground="text_muted" />
+            <if test="{sidebar_expanded}"><text>AI Context</text></if>
+          </row>
+        </list-item>
+      </column>
     </column>
     <separator />
     <if test="{sidebar_expanded}">
-      <column grow="1" gap="6" padding="10">
+      <column grow="1" gap="8" padding="12">
         <row cross="center" gap="8">
-          <text grow="1" foreground="text_muted">Fleet</text>
-          <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
+          <text grow="1" size="sm" foreground="text_muted">Fleet</text>
+          <badge variant="secondary">{fleet_count}</badge>
         </row>
-        <input text="{fleet_filter_text}" label="Filter fleet" placeholder="Filter by name, host or group" on-input="fleet_filter_edit" size="sm" />
+        <search-field size="sm" text="{fleet_filter_text}" placeholder="Filter fleet…" on-input="fleet_filter_edit" label="Filter fleet" />
         <scroll grow="1">
-          <column gap="2">
+          <column gap="4">
             <for each="fleet_rows_view" key="index" as="r">
               <if test="{r.is_group}">
                 <row gap="4" cross="center" height="28">
                   <button size="icon" variant="ghost" icon="chevron-down" label="Toggle group" on-press="toggle_group:{r.group_index}" />
-                  <text grow="1" foreground="text_muted">{r.name}</text>
-                  <text foreground="text_muted">{r.count}</text>
+                  <text grow="1" size="sm" foreground="text_muted">{r.name}</text>
+                  <badge variant="secondary">{r.count}</badge>
                 </row>
               </if>
               <else>
@@ -1819,10 +1817,10 @@
                       <else><text foreground="text_muted">●</text></else>
                     </else>
                     <column grow="1" gap="0">
-                      <text>{r.name}</text>
-                      <text foreground="text_muted">{r.host}:{r.port} · {r.user}</text>
+                      <text wrap="false">{r.name}</text>
+                      <text size="sm" foreground="text_muted" wrap="false">{r.host}:{r.port} · {r.user}</text>
                     </column>
-                    <text foreground="text_muted">{r.status}</text>
+                    <text size="sm" foreground="text_muted">{r.status}</text>
                   </row>
                   <context-menu>
                     <menu-item on-press="open_server:{r.server_id}">Open terminal</menu-item>
@@ -1832,66 +1830,57 @@
               </else>
             </for>
             <if test="{fleet_empty}">
-              <text foreground="text_muted">{fleet_empty_text}</text>
+              <text size="sm" foreground="text_muted" wrap="true">{fleet_empty_text}</text>
             </if>
           </column>
         </scroll>
-        <button variant="primary" size="sm" icon="plus" on-press="open_add_profile">Add server</button>
+        <button variant="outline" size="sm" icon="plus" on-press="open_add_profile">Add server</button>
       </column>
     </if>
-    <column gap="4" padding="6">
-      <list-item label="Settings" height="26" padding="4" on-press="open_settings">
-        <row gap="10" cross="center">
-          <icon name="settings" width="15" height="15" foreground="text_muted" />
+    <else>
+      <spacer grow="1" />
+    </else>
+    <separator />
+    <column gap="4" padding="12">
+      <list-item label="Settings" height="32" padding="4" on-press="open_settings">
+        <row gap="8" cross="center">
+          <icon name="settings" width="16" height="16" foreground="text_muted" />
           <if test="{sidebar_expanded}"><text>Settings</text></if>
         </row>
       </list-item>
-      <if test="{sidebar_expanded}">
-        <column background="surface" border-color="border" radius="lg" gap="1" padding="10" backdrop-blur="sm">
-          <text>Local workspace</text>
-          <text foreground="text_muted">Stored on this device</text>
-        </column>
-        <row gap="8" cross="center" padding="2">
-          <icon name="file-text" width="15" height="15" foreground="text_muted" />
-          <column gap="0">
-            <text>Operator</text>
-            <text foreground="text_muted">Local profile</text>
-          </column>
-        </row>
-      </if>
     </column>
   </column>
   <column width="1" background="border" />
   <column grow="1" background="background">
-    <row height="76" padding="24" gap="20" cross="center" background="surface_subtle" backdrop-blur="md">
+    <row height="{header_height}" padding="12" gap="12" cross="center" background="surface_subtle" backdrop-blur="md" window-drag="true" label="Workspace header">
       <row grow="1" gap="8" cross="center">
         <text foreground="text_muted">Oars</text>
-        <icon name="chevron-right" width="13" height="13" foreground="text_muted" />
-        <text>{breadcrumb_primary}</text>
+        <icon name="chevron-right" width="14" height="14" foreground="text_muted" />
+        <text><span weight="medium">{breadcrumb_primary}</span></text>
         <if test="{has_active_tab}">
-          <icon name="chevron-right" width="13" height="13" foreground="text_muted" />
+          <icon name="chevron-right" width="14" height="14" foreground="text_muted" />
           <text foreground="text_muted">{breadcrumb_view}</text>
         </if>
       </row>
-      <row gap="10" cross="center">
-        <row gap="6" cross="center">
-          <input text="{fleet_filter_text}" label="Search fleet" placeholder="Search fleet..." on-input="fleet_filter_edit" size="sm" width="245" />
-          <button size="icon" variant="ghost" icon="search" label="Command palette" on-press="open_palette" />
-        </row>
+      <row gap="8" cross="center">
+        <search-field size="sm" width="240" text="{fleet_filter_text}" placeholder="Search fleet…" on-input="fleet_filter_edit" label="Search fleet" />
+        <button size="icon" variant="ghost" icon="search" label="Command palette" on-press="open_palette" />
         <button size="icon" variant="ghost" icon="{theme_icon}" label="{theme_label}" on-press="toggle_theme" />
         <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh fleet" on-press="refresh_profiles" />
-        <row gap="6" cross="center">
-          <if test="{connected}"><text foreground="success">●</text></if>
-          <else><text foreground="text_muted">●</text></else>
-          <text foreground="text_muted">{top_status_text}</text>
-        </row>
+        <if test="{connected}">
+          <badge variant="primary">{top_status_text}</badge>
+        </if>
+        <else>
+          <badge variant="secondary">{top_status_text}</badge>
+        </else>
+        <spacer width="{chrome_trailing}" />
       </row>
     </row>
     <separator />
     <if test="{has_tabs}">
       <row gap="8" padding="12" cross="center" background="surface_subtle" backdrop-blur="sm">
         <for each="tabs_view" key="index" as="t">
-          <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2" backdrop-blur="sm">
+          <row gap="4" cross="center" background="surface" border-color="border" radius="lg" padding="4" backdrop-blur="sm">
             <list-item selected="{t.active}" icon="circle-dot" height="28" on-press="activate_tab:{t.index}">{t.name}</list-item>
             <button size="icon" variant="ghost" icon="x" label="Close tab" on-press="close_tab:{t.index}" />
           </row>
@@ -1900,14 +1889,14 @@
         <if test="{workspace_has_pages}">
           <row gap="4" cross="center">
             <button size="icon" variant="ghost" icon="chevron-left" label="Previous workspace page" on-press="prev_workspace_page" />
-            <text foreground="text_muted">Page {workspace_page_number} of {workspace_page_total}</text>
+            <text size="sm" foreground="text_muted">Page {workspace_page_number} of {workspace_page_total}</text>
             <button size="icon" variant="ghost" icon="chevron-right" label="Next workspace page" on-press="next_workspace_page" />
           </row>
         </if>
         <if test="{is_focused}">
           <button size="sm" variant="secondary" on-press="exit_focus">Exit focus</button>
         </if>
-        <text foreground="text_muted">{tab_count} open</text>
+        <badge variant="secondary">{tab_count} open</badge>
         <stack>
           <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
           <if test="{layout_menu_shown}">
@@ -1924,7 +1913,7 @@
     </if>
     <if test="{has_active_tab}">
       <column grow="1" gap="0">
-        <column grow="1" padding="6" gap="0">
+        <column grow="1" padding="8" gap="0">
           <if test="{is_workspace_single}">
             <use template="pane-card" items="{slot_a0}" group_tabs="{slot_a0_tabs}" peers="{slot_a0_peers}" processes="{slot_a0_processes}" files="{slot_a0_files}" />
           </if>
@@ -2052,132 +2041,172 @@
     <else>
       <scroll grow="1">
         <row grow="1" main="center">
-        <column grow="1" padding="42" gap="22" max-width="1480">
+        <column grow="1" padding="32" gap="24" max-width="1480">
           <row gap="24" cross="end">
-            <column grow="1" gap="6">
-              <text foreground="accent">{section_eyebrow}</text>
-              <text size="heading">{section_title}</text>
-              <text foreground="text_muted">{section_description}</text>
+            <column grow="1" gap="4">
+              <if test="{is_overview}">
+                <text size="heading"><span weight="bold">{section_title}</span></text>
+              </if>
+              <else>
+                <text size="sm" foreground="accent">{section_eyebrow}</text>
+                <text size="heading"><span weight="bold">{section_title}</span></text>
+              </else>
+              <text foreground="text_muted" wrap="true">{section_description}</text>
             </column>
             <button variant="primary" icon="plus" on-press="open_add_profile">Add server</button>
           </row>
           <if test="{is_overview}">
-            <row gap="12">
-              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
-                <text foreground="success">●</text><text>{online_count}</text><text foreground="text_muted">connected</text>
-              </row>
-              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
-                <text foreground="text_muted">●</text><text>{offline_count}</text><text foreground="text_muted">offline</text>
-              </row>
-              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
-                <text foreground="destructive">●</text><text>{failed_count}</text><text foreground="text_muted">failed</text>
-              </row>
-              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
-                <text>{fleet_count}</text><text foreground="text_muted">profiles</text>
-              </row>
+            <row gap="12" label="Fleet status metrics">
+              <panel grow="1" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Connected servers">
+                <column gap="8">
+                  <row gap="8" cross="center">
+                    <text foreground="success">●</text>
+                    <text size="sm" foreground="text_muted">Connected</text>
+                  </row>
+                  <text size="heading"><span weight="bold">{online_count}</span></text>
+                </column>
+              </panel>
+              <panel grow="1" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Offline servers">
+                <column gap="8">
+                  <row gap="8" cross="center">
+                    <text foreground="text_muted">●</text>
+                    <text size="sm" foreground="text_muted">Offline</text>
+                  </row>
+                  <text size="heading"><span weight="bold">{offline_count}</span></text>
+                </column>
+              </panel>
+              <panel grow="1" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Failed servers">
+                <column gap="8">
+                  <row gap="8" cross="center">
+                    <text foreground="destructive">●</text>
+                    <text size="sm" foreground="text_muted">Failed</text>
+                  </row>
+                  <text size="heading"><span weight="bold">{failed_count}</span></text>
+                </column>
+              </panel>
+              <panel grow="1" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Server profiles">
+                <column gap="8">
+                  <row gap="8" cross="center">
+                    <text foreground="accent">●</text>
+                    <text size="sm" foreground="text_muted">Profiles</text>
+                  </row>
+                  <text size="heading"><span weight="bold">{fleet_count}</span></text>
+                </column>
+              </panel>
             </row>
             <if test="{group_rollups_empty}">
-              <column background="surface" border-color="border" radius="xl" padding="16" gap="4" backdrop-blur="sm">
-                <text foreground="accent">FLEET GROUPS</text>
-                <text foreground="text_muted">Assign groups to servers to see per-group fleet health rollups.</text>
-              </column>
+              <panel padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Fleet groups">
+                <column gap="8">
+                  <row gap="8" cross="center">
+                    <text><span weight="bold">Fleet groups</span></text>
+                    <badge variant="secondary">0</badge>
+                  </row>
+                  <text size="sm" foreground="text_muted" wrap="true">Assign groups to servers to see per-group fleet health rollups.</text>
+                </column>
+              </panel>
             </if>
             <else>
-              <column background="surface" border-color="border" radius="xl" padding="18" gap="10" backdrop-blur="sm">
-                <row cross="center">
-                  <column grow="1" gap="2">
-                    <text foreground="accent">FLEET GROUPS</text>
-                    <text size="lg">Group health rollups</text>
-                  </column>
-                  <button size="sm" variant="ghost" on-press="show_servers">Open servers</button>
-                </row>
-                <for each="group_rollup_rows" key="index" as="g">
-                  <list-item selected="{g.is_active}" label="{g.name}" height="46" on-press="overview_filter_group:{g.index}">
-                    <row grow="1" gap="10" cross="center">
-                      <text grow="1">{g.name}</text>
-                      <text foreground="text_muted">{g.total} total</text>
-                      <text foreground="success">● {g.connected} connected</text>
-                      <text foreground="text_muted">● {g.offline} offline</text>
-                      <if test="{g.has_attention}">
-                        <text foreground="warning">● {g.attention} attention</text>
-                      </if>
-                      <if test="{g.has_failed}">
-                        <text foreground="destructive">● {g.failed} failed</text>
-                      </if>
-                    </row>
-                  </list-item>
-                </for>
-              </column>
-            </else>
-            <row gap="14">
-              <column grow="1" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
-                <row cross="center">
-                  <column grow="1" gap="2">
-                    <text foreground="accent">LIVE INVENTORY</text>
-                    <text size="lg">Servers</text>
-                  </column>
-                  <button size="sm" variant="ghost" on-press="show_servers">View all</button>
-                </row>
-                <if test="{fleet_empty}">
-                  <text foreground="text_muted">No servers yet. Add your first one — Oars connects over standard SSH, no agent required.</text>
-                </if>
-                <else>
-                  <for each="servers" key="id" as="s">
-                    <list-item label="{s.name}" on-press="open_server:{s.id}" height="42">
+              <panel padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Fleet groups">
+                <column gap="12">
+                  <row gap="8" cross="center">
+                    <text><span weight="bold">Fleet groups</span></text>
+                    <badge variant="secondary">Group health rollups</badge>
+                    <spacer grow="1" />
+                    <button size="sm" variant="ghost" on-press="show_servers">Open servers</button>
+                  </row>
+                  <for each="group_rollup_rows" key="index" as="g">
+                    <list-item selected="{g.is_active}" label="{g.name}" height="44" on-press="overview_filter_group:{g.index}">
                       <row grow="1" gap="8" cross="center">
-                        <text foreground="accent">{s.name}</text>
-                        <spacer grow="1" />
-                        <text foreground="text_muted">{s.host}</text>
+                        <text grow="1">{g.name}</text>
+                        <text size="sm" foreground="text_muted">{g.total} total</text>
+                        <text size="sm" foreground="success">● {g.connected} connected</text>
+                        <text size="sm" foreground="text_muted">● {g.offline} offline</text>
+                        <if test="{g.has_attention}">
+                          <text size="sm" foreground="warning">● {g.attention} attention</text>
+                        </if>
+                        <if test="{g.has_failed}">
+                          <text size="sm" foreground="destructive">● {g.failed} failed</text>
+                        </if>
                       </row>
                     </list-item>
                   </for>
-                </else>
-              </column>
-              <column width="340" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
-                <row cross="center">
-                  <column grow="1" gap="2">
-                    <text foreground="accent">RECENT ACTIVITY</text>
-                    <text size="lg">Activity</text>
-                  </column>
-                  <button size="sm" variant="ghost" on-press="show_activity">View all</button>
-                </row>
-                <if test="{recent_activity_empty}">
-                  <text foreground="text_muted">No recent activity</text>
-                  <text foreground="text_muted">Commands and audit entries will appear here.</text>
-                </if>
-                <else>
-                  <for each="recent_activity_rows" key="index" as="act">
-                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
-                      <if test="{act.is_ok}">
-                        <text foreground="success">●</text>
-                      </if>
-                      <else>
-                        <if test="{act.is_failed}">
-                          <text foreground="destructive">●</text>
+                </column>
+              </panel>
+            </else>
+            <row gap="16">
+              <panel grow="1" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Servers">
+                <column gap="12">
+                  <row gap="8" cross="center">
+                    <text grow="1"><span weight="medium">Servers</span></text>
+                    <badge variant="secondary">{fleet_count}</badge>
+                    <button size="sm" variant="ghost" on-press="show_servers">View all</button>
+                  </row>
+                  <if test="{fleet_empty}">
+                    <text size="sm" foreground="text_muted" wrap="true">No servers yet. Add your first one — Oars connects over standard SSH, no agent required.</text>
+                  </if>
+                  <else>
+                    <for each="servers" key="id" as="s">
+                      <list-item label="{s.name}" on-press="open_server:{s.id}" height="40">
+                        <row grow="1" gap="8" cross="center">
+                          <text foreground="accent">{s.name}</text>
+                          <spacer grow="1" />
+                          <text size="sm" foreground="text_muted">{s.host}</text>
+                        </row>
+                      </list-item>
+                    </for>
+                  </else>
+                </column>
+              </panel>
+              <panel width="340" padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="sm" label="Recent activity">
+                <column gap="12">
+                  <row gap="8" cross="center">
+                    <text grow="1"><span weight="medium">Recent activity</span></text>
+                    <button size="sm" variant="ghost" on-press="show_activity">View all</button>
+                  </row>
+                  <if test="{recent_activity_empty}">
+                    <column gap="4">
+                      <text size="sm" foreground="text_muted" wrap="true">No recent activity</text>
+                      <text size="sm" foreground="text_muted" wrap="true">Commands and audit entries will appear here.</text>
+                    </column>
+                  </if>
+                  <else>
+                    <for each="recent_activity_rows" key="index" as="act">
+                      <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                        <if test="{act.is_ok}">
+                          <text foreground="success">●</text>
                         </if>
                         <else>
-                          <text foreground="accent">●</text>
+                          <if test="{act.is_failed}">
+                            <text foreground="destructive">●</text>
+                          </if>
+                          <else>
+                            <text foreground="accent">●</text>
+                          </else>
                         </else>
-                      </else>
-                      <column grow="1" gap="0">
-                        <text>{act.title}</text>
-                        <text foreground="text_muted">{act.subtitle}</text>
-                      </column>
-                      <text foreground="text_muted">{act.badge}</text>
-                    </row>
-                  </for>
-                </else>
-              </column>
+                        <column grow="1" gap="0">
+                          <text>{act.title}</text>
+                          <text size="sm" foreground="text_muted">{act.subtitle}</text>
+                        </column>
+                        <text size="sm" foreground="text_muted">{act.badge}</text>
+                      </row>
+                    </for>
+                  </else>
+                </column>
+              </panel>
             </row>
-            <row background="accent" radius="xl" padding="20" gap="14" cross="center">
-              <column grow="1" gap="2">
-                <text foreground="accent_text">QUICK ACTIONS</text>
-                <text foreground="accent_text" size="lg">Move faster across the fleet</text>
-              </column>
-              <button variant="secondary" on-press="open_server:{selected}">Open shell</button>
-              <button variant="secondary" on-press="show_automation">Run a script</button>
-              <button variant="secondary" on-press="refresh_profiles">Fleet refresh</button>
-            </row>
+            <panel padding="16" background="surface" border-color="border" radius="lg" backdrop-blur="md" label="Quick actions">
+              <row gap="16" cross="center">
+                <column grow="1" gap="4">
+                  <text><span weight="medium">Quick actions</span></text>
+                  <text size="sm" foreground="text_muted" wrap="true">Jump straight into common fleet tasks</text>
+                </column>
+                <row gap="8" cross="center">
+                  <button size="sm" variant="outline" on-press="open_server:{selected}">Open shell</button>
+                  <button size="sm" variant="outline" on-press="show_automation">Run script</button>
+                  <button size="sm" variant="outline" on-press="refresh_profiles">Refresh fleet</button>
+                </row>
+              </row>
+            </panel>
           </if>
           <else>
             <if test="{is_servers}">
@@ -2186,7 +2215,7 @@
                   <row padding="0" />
                 </if>
                 <else>
-                  <row padding="12" gap="6" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                  <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                     <text foreground="accent">GROUPS</text>
                     <button size="sm" variant="ghost" on-press="servers_clear_group_filter">All ({fleet_count})</button>
                     <for each="group_rollup_rows" key="index" as="g">
@@ -2198,14 +2227,14 @@
                     </if>
                   </row>
                 </else>
-                <column background="surface" border-color="border" radius="xl" padding="0" gap="0" backdrop-blur="sm">
-                  <row padding="18" cross="center">
+                <column background="surface" border-color="border" radius="lg" padding="0" gap="0" backdrop-blur="sm">
+                  <row padding="16" cross="center">
                     <text grow="1" size="lg">All connection profiles</text>
                     <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
                   </row>
                   <for each="servers_list_rows" key="index" as="s">
                     <list-item label="{s.name}" on-press="open_server:{s.id}" height="48">
-                      <row grow="1" gap="10" cross="center">
+                      <row grow="1" gap="12" cross="center">
                         <if test="{s.is_ready}"><text foreground="success">●</text></if>
                         <else>
                           <if test="{s.is_attention}"><text foreground="warning">●</text></if>
@@ -2228,7 +2257,7 @@
                   <if test="{fleet_empty}">
                     <column padding="24" gap="8">
                       <text size="lg">No servers yet</text>
-                      <text foreground="text_muted">Add a server to start a secure SSH session.</text>
+                      <text foreground="text_muted" wrap="true">Add a server to start a secure SSH session.</text>
                     </column>
                   </if>
                 </column>
@@ -2237,8 +2266,8 @@
             <else>
               <if test="{is_activity}">
                 <column gap="12">
-                  <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
-                    <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                  <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="md">
+                    <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                       <button size="sm" variant="ghost" selected="{history_showing_commands}" on-press="history_tab_commands">Command History ({history_count})</button>
                       <button size="sm" variant="ghost" selected="{history_showing_audit}" on-press="history_tab_audit">Audit Trail ({audit_count})</button>
                     </row>
@@ -2248,18 +2277,18 @@
                     <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh activity" on-press="history_refresh" />
                     <button size="sm" variant="ghost" on-press="history_clear">{history_clear_label}</button>
                   </row>
-                  <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                  <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                     <if test="{history_showing_commands}">
                       <if test="{history_rows_empty}">
-                        <column padding="16" gap="6">
+                        <column padding="16" gap="8">
                           <text size="lg">No command history recorded</text>
-                          <text foreground="text_muted">Executed commands are recorded locally with automatic secret redaction.</text>
+                          <text foreground="text_muted" wrap="true">Executed commands are recorded locally with automatic secret redaction.</text>
                         </column>
                       </if>
                       <else>
                         <for each="history_rows" key="index" as="h">
-                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
-                            <column grow="1" gap="2">
+                          <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="4">
                               <row gap="8" cross="center">
                                 <text grow="1">{h.command}</text>
                                 <if test="{h.redacted}">
@@ -2289,15 +2318,15 @@
                     </if>
                     <else>
                       <if test="{audit_rows_empty}">
-                        <column padding="16" gap="6">
+                        <column padding="16" gap="8">
                           <text size="lg">No audit events recorded</text>
-                          <text foreground="text_muted">Connections, host trust decisions, file saves, log clears, and replays appear here.</text>
+                          <text foreground="text_muted" wrap="true">Connections, host trust decisions, file saves, log clears, and replays appear here.</text>
                         </column>
                       </if>
                       <else>
                         <for each="audit_rows" key="index" as="a">
-                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
-                            <column grow="1" gap="2">
+                          <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="4">
                               <row gap="8" cross="center">
                                 <text foreground="accent">{a.action_type}</text>
                                 <text foreground="text_muted">{a.target}</text>
@@ -2331,8 +2360,8 @@
               <else>
                 <if test="{is_automation}">
                   <column gap="12">
-                    <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
-                      <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                    <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="md">
+                      <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                         <button size="sm" variant="ghost" selected="{automation_showing_scripts}" on-press="automation_tab_scripts">Scripts &amp; Broadcast ({scripts_count})</button>
                         <button size="sm" variant="ghost" selected="{automation_showing_deploy}" on-press="automation_tab_deploy">Deployments ({deploy_profiles_count})</button>
                       </row>
@@ -2360,26 +2389,25 @@
                     </row>
                     <if test="{automation_showing_scripts}">
                       <row gap="12">
-                        <column width="340" background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column width="340" background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <row cross="center">
                             <text grow="1" foreground="accent">SAVED SCRIPTS</text>
                             <text foreground="text_muted">{scripts_count}</text>
                           </row>
                           <if test="{scripts_empty}">
-                            <column padding="12" gap="6">
+                            <column padding="12" gap="8">
                               <text size="lg">No scripts yet</text>
-                              <text foreground="text_muted">Save reusable shell scripts and broadcast them across connected servers.</text>
+                              <text foreground="text_muted" wrap="true">Save reusable shell scripts and broadcast them across connected servers.</text>
                               <button size="sm" variant="primary" icon="plus" on-press="scripts_open_new">New Script</button>
                             </column>
                           </if>
                           <else>
                             <for each="scripts_rows" key="index" as="sc">
-                              <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="6" backdrop-blur="sm">
-                                <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="52" on-press="scripts_select:{sc.index}">
+                              <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="48" on-press="scripts_select:{sc.index}">
                                   <column grow="1" gap="0">
-                                    <text>{sc.name}</text>
-                                    <text foreground="text_muted">{sc.body_preview}</text>
-                                    <text foreground="text_muted">{sc.last_run_text}</text>
+                                    <text wrap="false">{sc.name}</text>
+                                    <text size="sm" foreground="text_muted" wrap="false">{sc.body_preview} · {sc.last_run_text}</text>
                                   </column>
                                 </list-item>
                                 <button size="sm" variant="ghost" on-press="scripts_open_edit:{sc.index}">Edit</button>
@@ -2388,7 +2416,7 @@
                           </else>
                         </column>
                         <column grow="1" gap="12">
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                             <text foreground="accent">SCRIPT DETAIL</text>
                             <text size="lg">{selected_script_name}</text>
                             <text foreground="text_muted">{selected_script_desc}</text>
@@ -2398,7 +2426,7 @@
                               </column>
                             </if>
                           </column>
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                             <row gap="8" cross="center">
                               <column grow="1" gap="0">
                                 <text foreground="accent">MULTI-SERVER BROADCAST</text>
@@ -2410,8 +2438,8 @@
                             </row>
                             <if test="{broadcast_visible}">
                               <for each="broadcast_rows" key="index" as="bt">
-                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                  <column grow="1" gap="2">
+                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                  <column grow="1" gap="4">
                                     <row gap="8" cross="center">
                                       <text>{bt.server_name}</text>
                                       <text foreground="text_muted">{bt.exit_text}</text>
@@ -2440,7 +2468,7 @@
                               </for>
                             </if>
                             <else>
-                              <text foreground="text_muted">Select a script and click Broadcast across fleet to run it in parallel on connected servers.</text>
+                              <text foreground="text_muted" wrap="true">Select a script and click Broadcast across fleet to run it in parallel on connected servers.</text>
                             </else>
                           </column>
                         </column>
@@ -2448,37 +2476,36 @@
                     </if>
                     <else>
                       <row gap="12">
-                        <column width="340" background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column width="340" background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <row cross="center">
                             <text grow="1" foreground="accent">ALL DEPLOYMENT PROFILES</text>
                             <text foreground="text_muted">{deploy_profiles_count}</text>
                           </row>
                           <if test="{deploy_profiles_empty}">
-                            <column padding="12" gap="6">
+                            <column padding="12" gap="8">
                               <text size="lg">No apps configured</text>
-                              <text foreground="text_muted">Create a deployment profile to preview steps, run preflight checks, and deploy over SSH.</text>
+                              <text foreground="text_muted" wrap="true">Create a deployment profile to preview steps, run preflight checks, and deploy over SSH.</text>
                               <button size="sm" variant="primary" icon="plus" on-press="deploy_open_new">New App</button>
                             </column>
                           </if>
                           <else>
                             <for each="deploy_profile_rows" key="index" as="dp">
-                              <list-item selected="{dp.selected}" label="{dp.name}" height="62" on-press="deploy_select:{dp.index}">
+                              <list-item selected="{dp.selected}" label="{dp.name}" height="48" on-press="deploy_select:{dp.index}">
                                 <column grow="1" gap="0">
-                                  <row gap="6" cross="center">
-                                    <text grow="1">{dp.name}</text>
-                                    <text foreground="accent">{dp.app_type}</text>
+                                  <row gap="8" cross="center">
+                                    <text grow="1" wrap="false">{dp.name}</text>
+                                    <text size="sm" foreground="accent">{dp.app_type}</text>
                                   </row>
-                                  <text foreground="text_muted">{dp.server_name} · {dp.folder}</text>
-                                  <text foreground="text_muted">{dp.repo_branch}</text>
+                                  <text size="sm" foreground="text_muted" wrap="false">{dp.server_name} · {dp.folder} · {dp.repo_branch}</text>
                                 </column>
                               </list-item>
                             </for>
                           </else>
                         </column>
                         <column grow="1" gap="12">
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                             <row gap="8" cross="center">
-                              <column grow="1" gap="2">
+                              <column grow="1" gap="4">
                                 <text foreground="accent">DEPLOYMENT PLAN &amp; PREFLIGHT</text>
                                 <text size="lg">{selected_deploy_name}</text>
                                 <text foreground="text_muted">{selected_deploy_meta}</text>
@@ -2492,12 +2519,12 @@
                             </row>
                             <text foreground="text_muted">{deploy_preflight_status_text}</text>
                             <if test="{deploy_plan_empty}">
-                              <text foreground="text_muted">Select or create a deployment profile to inspect its steps.</text>
+                              <text foreground="text_muted" wrap="true">Select or create a deployment profile to inspect its steps.</text>
                             </if>
                             <else>
                               <for each="deploy_plan_rows" key="index" as="st">
-                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                  <column grow="1" gap="2">
+                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                  <column grow="1" gap="4">
                                     <row gap="8" cross="center">
                                       <text>{st.label}</text>
                                       <text foreground="text_muted">{st.mutation_class}</text>
@@ -2524,10 +2551,10 @@
                               </for>
                             </else>
                           </column>
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                             <text foreground="accent">DEPLOY RUN HISTORY</text>
                             <if test="{deploy_history_empty}">
-                              <text foreground="text_muted">No recorded deployment runs yet.</text>
+                              <text foreground="text_muted" wrap="true">No recorded deployment runs yet.</text>
                             </if>
                             <else>
                               <for each="deploy_history_rows" key="index" as="dh">
@@ -2552,8 +2579,8 @@
                 <else>
                   <if test="{is_security}">
                     <column gap="12">
-                      <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
-                        <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                      <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="md">
+                        <row gap="4" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="4">
                           <button size="sm" variant="ghost" selected="{security_showing_keys}" on-press="security_tab_keys">SSH Keys ({keys_count})</button>
                           <button size="sm" variant="ghost" selected="{security_showing_access}" on-press="security_tab_access">Access &amp; SSHD ({access_users_count})</button>
                         </row>
@@ -2569,7 +2596,7 @@
                         </else>
                       </row>
                       <if test="{security_showing_keys}">
-                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <row gap="8" cross="center">
                             <text foreground="accent">AUTHORIZED KEYS</text>
                             <spacer grow="1" />
@@ -2592,7 +2619,7 @@
                           </if>
                         </column>
                         <if test="{keys_plan_visible}">
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="md">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                             <row gap="8" cross="center">
                               <text foreground="accent">REVIEWED KEY MUTATION PLAN</text>
                               <spacer grow="1" />
@@ -2601,20 +2628,20 @@
                             </row>
                             <text size="lg">{keys_plan_summary}</text>
                             <text foreground="text_muted">Fingerprint: {keys_plan_fingerprint}</text>
-                            <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                            <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                               <text foreground="text_muted">{keys_plan_command}</text>
                             </column>
                           </column>
                         </if>
-                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <text foreground="accent">KEY INVENTORY ({keys_count})</text>
                           <if test="{keys_empty}">
-                            <text foreground="text_muted">Connect to a server and click Scan keys to inspect authorized SSH keys.</text>
+                            <text foreground="text_muted" wrap="true">Connect to a server and click Scan keys to inspect authorized SSH keys.</text>
                           </if>
                           <else>
                             <for each="keys_rows" key="index" as="k">
-                              <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                <column grow="1" gap="2">
+                              <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                <column grow="1" gap="4">
                                   <row gap="8" cross="center">
                                     <text>{k.comment}</text>
                                     <text foreground="accent">{k.key_type}</text>
@@ -2636,29 +2663,29 @@
                         </column>
                       </if>
                       <else>
-                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <row gap="8" cross="center">
                             <text foreground="accent">SSHD AUDIT POSTURE</text>
                             <spacer grow="1" />
                             <text foreground="text_muted">{access_status_text}</text>
                           </row>
-                          <row gap="10">
-                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                          <row gap="12">
+                            <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                               <text foreground="text_muted">PermitRootLogin</text>
                               <text size="lg">{access_permit_root_text}</text>
                             </column>
-                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                               <text foreground="text_muted">PasswordAuthentication</text>
                               <text size="lg">{access_password_auth_text}</text>
                             </column>
-                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="4" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                               <text foreground="text_muted">PubkeyAuthentication</text>
                               <text size="lg">{access_pubkey_auth_text}</text>
                             </column>
                           </row>
                           <if test="{access_has_sshd_warnings}">
                             <for each="access_sshd_warning_rows" key="index" as="sw">
-                              <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                              <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
                                 <text foreground="warning">●</text>
                                 <text grow="1">{sw.text}</text>
                               </row>
@@ -2668,15 +2695,15 @@
                             <text foreground="destructive">{access_error_text}</text>
                           </if>
                         </column>
-                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <text foreground="accent">REMOTE LOGIN ACCOUNTS ({access_users_count})</text>
                           <if test="{access_users_empty}">
-                            <text foreground="text_muted">Click Audit access on a connected server to inspect users and sudo roles.</text>
+                            <text foreground="text_muted" wrap="true">Click Audit access on a connected server to inspect users and sudo roles.</text>
                           </if>
                           <else>
                             <for each="access_user_rows" key="index" as="u">
-                              <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
-                                <column grow="1" gap="2">
+                              <row gap="12" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                <column grow="1" gap="4">
                                   <row gap="8" cross="center">
                                     <text>{u.name}</text>
                                     <text foreground="text_muted">{u.uid_text}</text>
@@ -2689,7 +2716,7 @@
                             </for>
                           </else>
                         </column>
-                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                        <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                           <text foreground="accent">ONBOARD · OFFBOARD · HARDEN SSHD</text>
                           <row gap="8" cross="center">
                             <input text="{access_username_text}" label="Target username" placeholder="Username (e.g. deploy)" on-input="access_username_edit" size="sm" width="180" />
@@ -2703,7 +2730,7 @@
                           </row>
                         </column>
                         <if test="{access_plan_visible}">
-                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="md">
+                          <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="md">
                             <row gap="8" cross="center">
                               <text foreground="accent">REVIEWED ACCESS PLAN</text>
                               <spacer grow="1" />
@@ -2727,7 +2754,7 @@
                   <else>
                     <if test="{is_backups_section}">
                       <column gap="12">
-                        <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                        <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="md">
                           <column grow="1" gap="0">
                             <text foreground="accent">FLEET BACKUP JOBS</text>
                             <text foreground="text_muted">{backup_jobs_count} jobs configured · rclone copy, verify, and restore</text>
@@ -2741,35 +2768,34 @@
                           </if>
                         </row>
                         <row gap="12">
-                          <column width="320" background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                          <column width="320" background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                             <text foreground="accent">CONFIGURED JOBS ({backup_jobs_count})</text>
                             <if test="{backup_jobs_empty}">
-                              <text foreground="text_muted">No backup jobs yet. Create a job to schedule or run rclone backups.</text>
+                              <text foreground="text_muted" wrap="true">No backup jobs yet. Create a job to schedule or run rclone backups.</text>
                               <button size="sm" variant="primary" icon="plus" on-press="backup_open_new">New backup job</button>
                             </if>
                             <else>
                               <for each="backup_job_rows" key="index" as="bj">
-                                <list-item selected="{bj.selected}" label="{bj.name}" height="62" on-press="backup_select:{bj.index}">
+                                <list-item selected="{bj.selected}" label="{bj.name}" height="48" on-press="backup_select:{bj.index}">
                                   <column grow="1" gap="0">
-                                    <row gap="6" cross="center">
-                                      <text grow="1">{bj.name}</text>
-                                      <text foreground="accent">{bj.provider_label}</text>
+                                    <row gap="8" cross="center">
+                                      <text grow="1" wrap="false">{bj.name}</text>
+                                      <text size="sm" foreground="accent">{bj.provider_label}</text>
                                     </row>
-                                    <text foreground="text_muted">{bj.server_name} · {bj.source_path}</text>
-                                    <text foreground="text_muted">{bj.destination_text} · {bj.schedule_label} · {bj.transfer_label}</text>
+                                    <text size="sm" foreground="text_muted" wrap="false">{bj.server_name} · {bj.source_path} · {bj.destination_text} · {bj.schedule_label} · {bj.transfer_label}</text>
                                   </column>
                                 </list-item>
                               </for>
                             </else>
                           </column>
-                          <column grow="1" gap="10">
-                            <column background="surface" border-color="border" radius="xl" padding="16" gap="6" backdrop-blur="sm">
+                          <column grow="1" gap="12">
+                            <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                               <text foreground="accent">RCLONE PROBE</text>
                               <text foreground="text_muted">{backup_probe_status_text}</text>
                             </column>
-                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                               <row gap="8" cross="center">
-                                <column grow="1" gap="2">
+                                <column grow="1" gap="4">
                                   <text foreground="accent">SELECTED BACKUP JOB</text>
                                   <text size="lg">{selected_backup_name}</text>
                                   <text foreground="text_muted">{selected_backup_meta}</text>
@@ -2786,7 +2812,7 @@
                                 <text foreground="destructive">{backup_error_text}</text>
                               </if>
                               <if test="{backup_has_output}">
-                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                                   <text>{backup_output_text}</text>
                                 </column>
                               </if>
@@ -2797,8 +2823,8 @@
                     </if>
                     <else>
                       <column gap="12">
-                        <row padding="14" gap="10" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
-                          <column grow="1" gap="2">
+                        <row padding="16" gap="12" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="md">
+                          <column grow="1" gap="4">
                             <text foreground="accent">AI ASSISTANT & EXA RETRIEVAL</text>
                             <text size="lg">{ai_selected_provider_label}</text>
                             <text foreground="text_muted">{exa_status_badge} · {ai_web_budget_text}</text>
@@ -2807,9 +2833,9 @@
                         </row>
                         <row gap="12">
                           <column width="340" gap="12">
-                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
                               <text foreground="accent">OPEN SERVER AI ASSISTANT</text>
-                              <text foreground="text_muted">Pick a server to open its per-server AI pane with live telemetry, reviewed context, and approved command execution.</text>
+                              <text foreground="text_muted" wrap="true">Pick a server to open its per-server AI pane with live telemetry, reviewed context, and approved command execution.</text>
                               <for each="servers" key="id" as="s">
                                 <list-item label="{s.name}" on-press="open_server_ai:{s.id}" height="44">
                                   <row grow="1" gap="8" cross="center">
@@ -2819,8 +2845,8 @@
                                 </list-item>
                               </for>
                             </column>
-                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
-                              <row gap="6" cross="center">
+                            <column background="surface" border-color="border" radius="lg" padding="16" gap="8" backdrop-blur="sm">
+                              <row gap="8" cross="center">
                                 <text grow="1" foreground="accent">REVIEWED CONTEXT BUNDLE</text>
                                 <if test="{ai_attached_excerpts_empty}">
                                   <text foreground="text_muted">0/5</text>
@@ -2832,11 +2858,11 @@
                               <text foreground="text_muted">{ai_web_budget_text}</text>
                               <switch checked="{ai_disclosure_accepted}" on-toggle="ai_toggle_disclosure">Context reviewed before sending</switch>
                               <if test="{ai_attached_excerpts_empty}">
-                                <text foreground="text_muted">No web excerpts attached yet.</text>
+                                <text foreground="text_muted" wrap="true">No web excerpts attached yet.</text>
                               </if>
                               <else>
                                 <for each="ai_attached_excerpt_rows" key="index" as="ex">
-                                  <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
                                     <column grow="1" gap="0">
                                       <text>{ex.title}</text>
                                       <text foreground="text_muted">{ex.source_kind} · {ex.size_text}</text>
@@ -2847,9 +2873,9 @@
                               </else>
                             </column>
                           </column>
-                          <column grow="1" background="surface" border-color="border" radius="xl" padding="16" gap="10" backdrop-blur="sm">
+                          <column grow="1" background="surface" border-color="border" radius="lg" padding="16" gap="12" backdrop-blur="sm">
                             <row gap="8" cross="center">
-                              <column grow="1" gap="2">
+                              <column grow="1" gap="4">
                                 <text foreground="accent">EXA PHASE 1 — DOCS & ADVISORY LOOKUP</text>
                                 <text foreground="text_muted">{exa_region_label} · Queries are scanned locally for private IPs, hostnames, and secrets before leaving this device.</text>
                               </column>
@@ -2869,11 +2895,11 @@
                               <input text="{exa_domains_text}" label="Optional domain filter" placeholder="Optional domain filter (e.g. nginx.org, docs.docker.com)" on-input="exa_domains_edit" size="sm" />
                             </if>
                             <if test="{exa_leak_warning_visible}">
-                              <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="md">
+                              <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="md">
                                 <text foreground="warning">LEAK SCANNER GUARD</text>
                                 <text foreground="destructive">Sensitive data detected before sending to Exa:</text>
                                 <for each="exa_leak_rows" key="index" as="lk">
-                                  <row gap="6" cross="center">
+                                  <row gap="8" cross="center">
                                     <text foreground="warning">• {lk.kind_label}: {lk.matched}</text>
                                     <text foreground="text_muted">— {lk.reason}</text>
                                   </row>
@@ -2890,11 +2916,11 @@
                             </if>
                             <text foreground="text_muted">{exa_lookup_status_text}</text>
                             <if test="{exa_results_empty}">
-                              <text foreground="text_muted">Run a docs search or fetch a public https:// page, then attach selected excerpts into your reviewed AI context.</text>
+                              <text foreground="text_muted" wrap="true">Run a docs search or fetch a public https:// page, then attach selected excerpts into your reviewed AI context.</text>
                             </if>
                             <else>
                               <for each="exa_result_rows" key="index" as="res">
-                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4" backdrop-blur="sm">
                                   <row gap="8" cross="center">
                                     <text grow="1">{res.title}</text>
                                     <text foreground="text_muted">{res.domain}</text>
@@ -2924,30 +2950,30 @@
           <spacer height="40" />
           <input text="{palette_query_text}" label="Command palette search" placeholder="Search commands, servers, and views..." on-input="palette_edit" autofocus="true" />
           <text foreground="text_muted">ACTIONS</text>
-          <list-item height="30" padding="6" on-press="open_add_profile">Add server</list-item>
-          <list-item height="30" padding="6" on-press="show_overview">Overview</list-item>
-          <list-item height="30" padding="6" on-press="show_servers">Servers</list-item>
-          <list-item height="30" padding="6" on-press="show_activity">Activity</list-item>
-          <list-item height="30" padding="6" on-press="show_automation">Automation</list-item>
-          <list-item height="30" padding="6" on-press="show_security">Security</list-item>
-          <list-item height="30" padding="6" on-press="show_backups_section">Backups</list-item>
-          <list-item height="30" padding="6" on-press="show_ai_context">AI Context</list-item>
-          <list-item height="30" padding="6" on-press="open_settings">Settings</list-item>
-          <list-item height="30" padding="6" icon="{theme_icon}" on-press="toggle_theme">Toggle theme</list-item>
+          <list-item height="32" padding="4" on-press="open_add_profile">Add server</list-item>
+          <list-item height="32" padding="4" on-press="show_overview">Overview</list-item>
+          <list-item height="32" padding="4" on-press="show_servers">Servers</list-item>
+          <list-item height="32" padding="4" on-press="show_activity">Activity</list-item>
+          <list-item height="32" padding="4" on-press="show_automation">Automation</list-item>
+          <list-item height="32" padding="4" on-press="show_security">Security</list-item>
+          <list-item height="32" padding="4" on-press="show_backups_section">Backups</list-item>
+          <list-item height="32" padding="4" on-press="show_ai_context">AI Context</list-item>
+          <list-item height="32" padding="4" on-press="open_settings">Settings</list-item>
+          <list-item height="32" padding="4" icon="{theme_icon}" on-press="toggle_theme">Toggle theme</list-item>
           <if test="{has_tabs}">
             <text foreground="text_muted">VIEWS</text>
-            <list-item height="30" padding="6" on-press="show_monitor">Monitor</list-item>
-            <list-item height="30" padding="6" on-press="show_terminal">Terminal</list-item>
-            <list-item height="30" padding="6" on-press="show_files">Files</list-item>
-            <list-item height="30" padding="6" on-press="show_logs">Logs</list-item>
-            <list-item height="30" padding="6" on-press="show_scripts">Scripts</list-item>
-            <list-item height="30" padding="6" on-press="show_deploy">Deploy</list-item>
-            <list-item height="30" padding="6" on-press="show_keys">Keys</list-item>
-            <list-item height="30" padding="6" on-press="show_backups_view">Backups</list-item>
-            <list-item height="30" padding="6" on-press="show_ai">AI</list-item>
-            <list-item height="30" padding="6" on-press="show_vnc">VNC</list-item>
-            <list-item height="30" padding="6" on-press="show_history">History</list-item>
-            <list-item height="30" padding="6" on-press="show_agent">Agent</list-item>
+            <list-item height="32" padding="4" on-press="show_monitor">Monitor</list-item>
+            <list-item height="32" padding="4" on-press="show_terminal">Terminal</list-item>
+            <list-item height="32" padding="4" on-press="show_files">Files</list-item>
+            <list-item height="32" padding="4" on-press="show_logs">Logs</list-item>
+            <list-item height="32" padding="4" on-press="show_scripts">Scripts</list-item>
+            <list-item height="32" padding="4" on-press="show_deploy">Deploy</list-item>
+            <list-item height="32" padding="4" on-press="show_keys">Keys</list-item>
+            <list-item height="32" padding="4" on-press="show_backups_view">Backups</list-item>
+            <list-item height="32" padding="4" on-press="show_ai">AI</list-item>
+            <list-item height="32" padding="4" on-press="show_vnc">VNC</list-item>
+            <list-item height="32" padding="4" on-press="show_history">History</list-item>
+            <list-item height="32" padding="4" on-press="show_agent">Agent</list-item>
           </if>
           <if test="{fleet_empty}">
             <text foreground="text_muted">No servers yet.</text>
@@ -2955,7 +2981,7 @@
           <else>
             <text foreground="text_muted">SERVERS</text>
             <for each="servers" key="id" as="s">
-              <list-item height="30" padding="6" on-press="open_server:{s.id}">{s.name}</list-item>
+              <list-item height="32" padding="4" on-press="open_server:{s.id}">{s.name}</list-item>
             </for>
           </else>
           <row gap="8">
@@ -2970,19 +2996,19 @@
         <column width="720" gap="12" padding="16">
           <spacer height="28" />
           <row gap="16" grow="1">
-            <column width="168" gap="2">
-              <list-item selected="{settings_is_appearance}" height="32" padding="6" icon="sun" on-press="settings_appearance">Appearance</list-item>
-              <list-item selected="{settings_is_terminal}" height="32" padding="6" icon="terminal" on-press="settings_terminal">Terminal</list-item>
-              <list-item selected="{settings_is_updates}" height="32" padding="6" icon="download" on-press="settings_updates">Updates</list-item>
-              <list-item selected="{settings_is_data}" height="32" padding="6" icon="archive" on-press="settings_data">Data</list-item>
-              <list-item selected="{settings_is_credentials}" height="32" padding="6" icon="settings" on-press="settings_credentials">Credentials</list-item>
-              <list-item selected="{settings_is_ai_exa}" height="32" padding="6" icon="send" on-press="settings_ai_exa">AI & Exa</list-item>
+            <column width="168" gap="4">
+              <list-item selected="{settings_is_appearance}" height="32" padding="4" icon="sun" on-press="settings_appearance">Appearance</list-item>
+              <list-item selected="{settings_is_terminal}" height="32" padding="4" icon="terminal" on-press="settings_terminal">Terminal</list-item>
+              <list-item selected="{settings_is_updates}" height="32" padding="4" icon="download" on-press="settings_updates">Updates</list-item>
+              <list-item selected="{settings_is_data}" height="32" padding="4" icon="archive" on-press="settings_data">Data</list-item>
+              <list-item selected="{settings_is_credentials}" height="32" padding="4" icon="settings" on-press="settings_credentials">Credentials</list-item>
+              <list-item selected="{settings_is_ai_exa}" height="32" padding="4" icon="send" on-press="settings_ai_exa">AI & Exa</list-item>
             </column>
             <column width="1" background="border" />
-            <column grow="1" gap="10" padding="4">
+            <column grow="1" gap="12" padding="4">
               <if test="{settings_is_appearance}">
                 <text size="lg">Appearance</text>
-                <text foreground="text_muted">Apple Liquid Glass translucent surfaces and adaptive depth.</text>
+                <text foreground="text_muted" wrap="true">Apple Liquid Glass translucent surfaces and adaptive depth.</text>
                 <text foreground="text_muted">GLASS MATERIAL</text>
                 <row gap="8">
                   <button selected="{is_light}" icon="sun" on-press="theme_light">Liquid Glass Light</button>
@@ -2993,14 +3019,14 @@
                 <if test="{settings_is_terminal}">
                   <column gap="12">
                     <text size="lg">Terminal</text>
-                    <text foreground="text_muted">Typography, cursor, scrollback, and interaction preferences.</text>
+                    <text foreground="text_muted" wrap="true">Typography, cursor, scrollback, and interaction preferences.</text>
                     <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                       <row gap="8" cross="center">
                         <text foreground="accent">FONT SIZE</text>
                         <spacer grow="1" />
                         <text foreground="text_muted">{terminal_font_size_value} px</text>
                       </row>
-                      <row gap="6" cross="center">
+                      <row gap="8" cross="center">
                         <button size="sm" selected="{terminal_font_is_12}" on-press="terminal_font_12">12 px</button>
                         <button size="sm" selected="{terminal_font_is_13}" on-press="terminal_font_13">13 px</button>
                         <button size="sm" selected="{terminal_font_is_14}" on-press="terminal_font_14">14 px</button>
@@ -3010,7 +3036,7 @@
                     </column>
                     <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                       <text foreground="accent">CURSOR STYLE</text>
-                      <row gap="6" cross="center">
+                      <row gap="8" cross="center">
                         <button size="sm" selected="{terminal_cursor_is_block}" on-press="terminal_cursor_block">Block</button>
                         <button size="sm" selected="{terminal_cursor_is_bar}" on-press="terminal_cursor_bar">Bar</button>
                         <button size="sm" selected="{terminal_cursor_is_underline}" on-press="terminal_cursor_underline">Underline</button>
@@ -3018,7 +3044,7 @@
                     </column>
                     <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                       <text foreground="accent">SCROLLBACK LIMIT</text>
-                      <row gap="6" cross="center">
+                      <row gap="8" cross="center">
                         <button size="sm" selected="{terminal_scrollback_is_2000}" on-press="terminal_scrollback_2000">2,000 lines</button>
                         <button size="sm" selected="{terminal_scrollback_is_10000}" on-press="terminal_scrollback_10000">10,000 lines</button>
                         <button size="sm" selected="{terminal_scrollback_is_50000}" on-press="terminal_scrollback_50000">50,000 lines</button>
@@ -3033,9 +3059,9 @@
                 </if>
                 <else>
                   <if test="{settings_is_updates}">
-                    <column gap="10">
+                    <column gap="12">
                       <text size="lg">Updates</text>
-                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8" backdrop-blur="sm">
                         <row gap="8" cross="center">
                           <text foreground="text_muted">Installed version</text>
                           <spacer grow="1" />
@@ -3062,7 +3088,7 @@
                       <switch checked="{updates_auto_check_enabled}" on-toggle="updates_toggle_auto_check">Automatically check for updates</switch>
                       <text foreground="text_muted">{updates_status_text}</text>
                       <if test="{updates_has_notes}">
-                        <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                        <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
                           <text foreground="text_muted">{updates_notes_text}</text>
                         </column>
                       </if>
@@ -3070,9 +3096,9 @@
                   </if>
                   <else>
                     <if test="{settings_is_data}">
-                      <column gap="10">
+                      <column gap="12">
                         <text size="lg">Encrypted Vault (.oarsvault)</text>
-                        <text foreground="text_muted">Export or import configuration archives sealed with AES-256-GCM. OS keychain credentials are strictly excluded.</text>
+                        <text foreground="text_muted" wrap="true">Export or import configuration archives sealed with AES-256-GCM. OS keychain credentials are strictly excluded.</text>
                         <input text="{vault_path_text}" label="Vault file path" placeholder="/path/to/oars-backup.oarsvault" on-input="vault_path_edit" size="sm" />
                         <input text="{vault_password_text}" label="Vault password" placeholder="Passphrase (min 12 characters)" on-input="vault_password_edit" size="sm" />
                         <row gap="8" cross="center">
@@ -3087,7 +3113,7 @@
                           <text foreground="destructive">{vault_error_text}</text>
                         </if>
                         <if test="{vault_has_preview}">
-                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
+                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4" backdrop-blur="sm">
                             <text foreground="accent">VAULT IMPORT PREVIEW</text>
                             <for each="vault_preview_rows" key="index" as="vr">
                               <row gap="8" cross="center">
@@ -3117,14 +3143,14 @@
                                 <button size="sm" variant="secondary" icon="plus" on-press="ai_provider_new">New provider</button>
                               </row>
                               <if test="{ai_providers_empty}">
-                                <text foreground="text_muted">No AI providers saved yet. Add an OpenAI-compatible provider below.</text>
+                                <text foreground="text_muted" wrap="true">No AI providers saved yet. Add an OpenAI-compatible provider below.</text>
                               </if>
                               <else>
                                 <for each="ai_provider_rows" key="index" as="pr">
-                                  <row gap="6" cross="center" background="surface" border-color="border" radius="lg" padding="6" backdrop-blur="sm">
+                                  <row gap="8" cross="center" background="surface" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
                                     <list-item grow="1" selected="{pr.selected}" label="{pr.name}" height="44" on-press="ai_provider_select:{pr.index}">
                                       <column grow="1" gap="0">
-                                        <row gap="6" cross="center">
+                                        <row gap="8" cross="center">
                                           <text>{pr.name}</text>
                                           <text foreground="accent">{pr.model}</text>
                                           <text foreground="text_muted">{pr.adapter_label}</text>
@@ -3156,19 +3182,19 @@
                                 </for>
                               </else>
                               <input text="{ai_provider_name_text}" label="Provider display name" placeholder="OpenAI Production" on-input="ai_provider_name_edit" size="sm" />
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <text foreground="text_muted">Protocol</text>
                                 <button size="sm" selected="{ai_provider_is_responses}" on-press="ai_provider_adapter_responses">OpenAI Responses</button>
                                 <button size="sm" selected="{ai_provider_is_chat}" on-press="ai_provider_adapter_chat">Chat Completions</button>
                               </row>
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <text foreground="text_muted">Tool mode</text>
                                 <button size="sm" selected="{ai_provider_is_tool_native}" on-press="ai_provider_tool_native">Native function</button>
                                 <button size="sm" selected="{ai_provider_is_tool_structured}" on-press="ai_provider_tool_structured">Structured result</button>
                               </row>
                               <input text="{ai_provider_base_url_text}" label="Base URL" placeholder="https://api.openai.com/v1" on-input="ai_provider_base_url_edit" size="sm" />
                               <input text="{ai_provider_model_text}" label="Model" placeholder="gpt-5" on-input="ai_provider_model_edit" size="sm" />
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <input text="{ai_provider_apikey_text}" label="Provider API key" placeholder="sk-... (stored in OS keychain, never ai.json)" on-input="ai_provider_apikey_edit" size="sm" grow="1" />
                                 <button size="sm" variant="secondary" on-press="ai_provider_save_key">Save key</button>
                                 <button size="sm" variant="ghost" on-press="ai_provider_forget_key">Forget key</button>
@@ -3198,23 +3224,23 @@
                                 <text foreground="text_muted">{exa_status_badge}</text>
                               </row>
                               <switch checked="{exa_enabled}" on-toggle="exa_toggle_enabled">Enable Exa web & docs lookup</switch>
-                              <text foreground="text_muted">Exa offers free $10/month Starter credits — create a key at dashboard.exa.ai/api-keys.</text>
+                              <text foreground="text_muted" wrap="true">Exa offers free $10/month Starter credits — create a key at dashboard.exa.ai/api-keys.</text>
                               <text foreground="text_muted">DATA RESIDENCY REGION</text>
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <button size="sm" selected="{exa_is_us}" on-press="exa_region_us">Global — api.exa.ai</button>
                                 <button size="sm" selected="{exa_is_eu}" on-press="exa_region_eu">EU Residency — api.eu.exa.ai</button>
                               </row>
-                              <text foreground="text_muted">Keys are region-locked. EU Residency enforces Zero Data Retention and verifies x-exa-processing-region: eu fail-closed.</text>
+                              <text foreground="text_muted" wrap="true">Keys are region-locked. EU Residency enforces Zero Data Retention and verifies x-exa-processing-region: eu fail-closed.</text>
                               <text foreground="text_muted">DEFAULT SEARCH MODE</text>
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <button size="sm" selected="{exa_is_auto}" on-press="exa_mode_auto">Auto — $7/1k</button>
                                 <button size="sm" selected="{exa_is_lite}" on-press="exa_mode_lite">Lite — $4/1k</button>
                               </row>
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <input text="{exa_default_domains_text}" label="Default Exa domains" placeholder="Optional default domains (e.g. nginx.org, ubuntu.com)" on-input="exa_default_domains_edit" size="sm" grow="1" />
                                 <button size="sm" variant="secondary" on-press="exa_save_config">Save Exa config</button>
                               </row>
-                              <row gap="6" cross="center">
+                              <row gap="8" cross="center">
                                 <input text="{exa_apikey_text}" label="Exa API key" placeholder="Exa API key (stored in OS keychain as exa:api_key)" on-input="exa_apikey_edit" size="sm" grow="1" />
                                 <button size="sm" variant="primary" on-press="exa_save_key">Save Exa key</button>
                                 <button size="sm" variant="ghost" on-press="exa_forget_key">Forget key</button>
@@ -3245,7 +3271,7 @@
                           </row>
                         </if>
                         <else>
-                          <text foreground="text_muted">Open a server profile to manage its credential.</text>
+                          <text foreground="text_muted" wrap="true">Open a server profile to manage its credential.</text>
                         </else>
                       </else>
                     </else>
@@ -3265,7 +3291,7 @@
   </column>
   <if test="{editor_open}">
     <dialog text="Server profile" on-dismiss="close_editor">
-      <column width="560" gap="10" padding="16">
+      <column width="560" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">CONNECTION</text>
         <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
@@ -3297,7 +3323,7 @@
           <input text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />
         </row>
         <if test="{editor_is_key}">
-          <column gap="6">
+          <column gap="8">
             <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
             <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
           </column>
@@ -3323,7 +3349,7 @@
   </if>
   <if test="{files_dialog_visible}">
     <dialog text="{files_dialog_title}" on-dismiss="files_dialog_close">
-      <column width="520" gap="10" padding="16">
+      <column width="520" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">{files_dialog_prompt}</text>
         <if test="{files_dialog_is_delete}">
@@ -3350,7 +3376,7 @@
   </if>
   <if test="{file_editor_visible}">
     <dialog text="Edit remote file" on-dismiss="file_editor_close">
-      <column width="720" gap="10" padding="16">
+      <column width="720" gap="12" padding="16">
         <spacer height="24" />
         <row gap="8" cross="center">
           <text grow="1">{file_editor_path}</text>
@@ -3370,9 +3396,9 @@
   </if>
   <if test="{trust_visible}">
     <dialog text="Verify host key" on-dismiss="trust_reject">
-      <column width="560" gap="10" padding="16">
+      <column width="560" gap="12" padding="16">
         <spacer height="24" />
-        <text foreground="text_muted">Check this fingerprint against the server before you trust it.</text>
+        <text foreground="text_muted" wrap="true">Check this fingerprint against the server before you trust it.</text>
         <text>{trust_host}:{trust_port}</text>
         <text>{trust_algorithm}</text>
         <text>{trust_fingerprint}</text>
@@ -3392,7 +3418,7 @@
   </if>
   <if test="{script_editor_visible}">
     <dialog text="Saved script" on-dismiss="scripts_editor_close">
-      <column width="640" gap="10" padding="16">
+      <column width="640" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">SCRIPT DETAILS</text>
         <input text="{script_editor_name_text}" label="Script name" placeholder="e.g. Reload Nginx" on-input="scripts_editor_name_edit" />
@@ -3420,11 +3446,11 @@
   </if>
   <if test="{deploy_editor_visible}">
     <dialog text="Deployment profile" on-dismiss="deploy_editor_close">
-      <column width="620" gap="10" padding="16">
+      <column width="620" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">APPLICATION</text>
         <input text="{deploy_editor_name_text}" label="App name" placeholder="e.g. storefront" on-input="deploy_editor_name_edit" />
-        <row gap="6" cross="center">
+        <row gap="8" cross="center">
           <text foreground="text_muted">Type</text>
           <button size="sm" selected="{deploy_editor_is_node}" on-press="deploy_editor_type_node">Node</button>
           <button size="sm" selected="{deploy_editor_is_static}" on-press="deploy_editor_type_static">Static</button>
@@ -3464,13 +3490,13 @@
   </if>
   <if test="{backup_editor_visible}">
     <dialog text="Backup job" on-dismiss="backup_editor_close">
-      <column width="580" gap="10" padding="16">
+      <column width="580" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">BACKUP JOB</text>
         <input text="{backup_editor_name_text}" label="Job name" placeholder="e.g. nightly-postgres" on-input="backup_editor_name_edit" />
         <input text="{backup_editor_source_text}" label="Remote source path" placeholder="/var/backups/pg" on-input="backup_editor_source_edit" />
         <text foreground="text_muted">PROVIDER</text>
-        <row gap="6" cross="center">
+        <row gap="8" cross="center">
           <button size="sm" selected="{backup_editor_is_s3}" on-press="backup_editor_provider_s3">S3</button>
           <button size="sm" selected="{backup_editor_is_b2}" on-press="backup_editor_provider_b2">B2</button>
           <button size="sm" selected="{backup_editor_is_sftp}" on-press="backup_editor_provider_sftp">SFTP / R2</button>
@@ -3479,7 +3505,7 @@
         <text foreground="text_muted">DESTINATION &amp; SCHEDULE</text>
         <input text="{backup_editor_bucket_text}" label="Bucket or destination" placeholder="acme-backups" on-input="backup_editor_bucket_edit" />
         <input text="{backup_editor_endpoint_text}" label="Endpoint URL (optional)" placeholder="https://s3.us-west-004.backblazeb2.com" on-input="backup_editor_endpoint_edit" />
-        <row gap="6" cross="center">
+        <row gap="8" cross="center">
           <text foreground="text_muted">Schedule</text>
           <button size="sm" selected="{backup_editor_is_manual}" on-press="backup_editor_schedule_manual">Manual</button>
           <button size="sm" selected="{backup_editor_is_daily}" on-press="backup_editor_schedule_daily">Daily</button>
@@ -3506,9 +3532,9 @@
   </if>
 </row>
   <if test="{toast_visible}">
-    <column grow="1" main="end" cross="end" padding="20">
+    <column grow="1" main="end" cross="end" padding="24">
       <row background="surface" border-color="border" radius="xl" padding="12" gap="8" backdrop-blur="md">
-        <icon name="check-circle" width="15" height="15" foreground="accent" />
+        <icon name="check-circle" width="16" height="16" foreground="accent" />
         <text>{toast_text}</text>
       </row>
     </column>

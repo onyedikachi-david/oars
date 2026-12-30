@@ -979,7 +979,7 @@ test "history and audit journal wire into Overview, Activity, per-server History
     try testing.expect(!model.recent_activity_empty());
     try testing.expect(model.recent_activity_rows().len >= 2);
     var tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "RECENT ACTIVITY");
+    _ = try expectByText(tree.root, .text, "Recent activity");
     _ = try expectByText(tree.root, .text, "ssh.connect");
 
     // 2. Top-level Activity section renders Commands & Audit tabs and filters by search.
@@ -1475,8 +1475,8 @@ test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check,
     try testing.expectEqual(@as(u32, 1), model.group_rollup_rows()[0].connected);
     try testing.expectEqual(@as(u32, 1), model.group_rollup_rows()[0].failed);
     var tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "FLEET GROUPS");
-    _ = try expectByText(tree.root, .text, "Group health rollups");
+    _ = try expectByText(tree.root, .text, "Fleet groups");
+    _ = try expectByText(tree.root, .badge, "Group health rollups");
 
     // Clicking production rollup filters Servers view to production group.
     main.update(&model, .{ .overview_filter_group = 0 }, &fx);
@@ -2163,4 +2163,65 @@ test "Slice 3.5: Terminal Settings controls update Model and appTokens, and all 
     }
 
     main.update(&model, .{ .close_tab = 0 }, &fx);
+}
+
+test "window chrome updates header height and leading/trailing insets cleanly" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Default macOS tall hidden-inset chrome before first host report.
+    try testing.expectApproxEqAbs(@as(f32, 52.0), model.header_height(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 76.0), model.chrome_leading(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), model.chrome_trailing(), 0.01);
+
+    // macOS tall titlebar update via onChrome.
+    const mac_msg = app_module.onChrome(.{
+        .insets = .{ .top = 56.0, .left = 78.0, .right = 0.0, .bottom = 0.0 },
+    }) orelse return error.MissingChromeMsg;
+    main.update(&model, mac_msg, &fx);
+    try testing.expectApproxEqAbs(@as(f32, 56.0), model.header_height(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 78.0), model.chrome_leading(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), model.chrome_trailing(), 0.01);
+
+    // Windows caption cluster update clamps header_height to the 52pt natural floor.
+    const win_msg = app_module.onChrome(.{
+        .insets = .{ .top = 36.0, .left = 0.0, .right = 138.0, .bottom = 0.0 },
+    }) orelse return error.MissingChromeMsg;
+    main.update(&model, win_msg, &fx);
+    try testing.expectApproxEqAbs(@as(f32, 52.0), model.header_height(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), model.chrome_leading(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 138.0), model.chrome_trailing(), 0.01);
+
+    // Verify Liquid Glass concentric radius ladder & refined desktop typography tokens.
+    const tokens = app_module.appTokens(&model);
+    try testing.expectApproxEqAbs(@as(f32, 6.0), tokens.radius.sm, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 10.0), tokens.radius.md, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 14.0), tokens.radius.lg, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 18.0), tokens.radius.xl, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 13.5), tokens.typography.body_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 13.0), tokens.typography.button_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 18.0), tokens.typography.title_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 28.0), tokens.typography.heading_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 36.0), tokens.typography.display_size, 0.01);
+
+    // Both expanded and collapsed sidebar states build and lay out cleanly under unified chrome.
+    const layout_nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
+    const expanded_tree = try buildTree(arena, &model);
+    _ = try expectByText(expanded_tree.root, .text, "SSH FLEET");
+    _ = try expectByText(expanded_tree.root, .text, "Quick actions");
+    const expanded_layout = try canvas.layoutWidgetTree(expanded_tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), layout_nodes);
+    try testing.expect(expanded_layout.nodes.len > 0);
+
+    main.update(&model, .toggle_sidebar, &fx);
+    try testing.expect(!model.sidebar_expanded());
+    const collapsed_tree = try buildTree(arena, &model);
+    const collapsed_layout = try canvas.layoutWidgetTree(collapsed_tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), layout_nodes);
+    try testing.expect(collapsed_layout.nodes.len > 0);
 }

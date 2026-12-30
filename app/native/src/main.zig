@@ -22,6 +22,7 @@ pub fn main(init: std.process.Init) !void {
         .init_fx = app.initFx,
         .tokens_fn = app.appTokens,
         .on_key = app.onKey,
+        .on_chrome = app.onChrome,
         .markup = .{ .source = app.app_markup, .watch_path = "src/app.native", .io = init.io },
     });
 

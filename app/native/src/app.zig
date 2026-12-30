@@ -124,6 +124,7 @@ const shell_views = [_]native_sdk.ShellView{
 const shell_windows = [_]native_sdk.ShellWindow{.{
     .label = "main",
     .title = "Oars",
+    .titlebar = .hidden_inset_tall,
     .width = window_width,
     .height = window_height,
     .min_width = 960,
@@ -1423,10 +1424,12 @@ pub const Msg = union(enum) {
     choose_view: []const u8,
     toggle_views_menu,
     refresh_profiles,
+    chrome_changed: native_sdk.platform.WindowChrome,
     drain: native_sdk.EffectTimer,
 
     pub const view_unbound = .{
         "drain",
+        "chrome_changed",
         "credential_result",
         "choose_view",
         "show_section",
@@ -1879,9 +1882,15 @@ pub const Model = struct {
     terminal_scrollback_limit: u32 = 10_000,
     terminal_copy_on_select: bool = false,
     terminal_visual_bell: bool = true,
+    chrome_top: f32 = 52,
+    chrome_leading_inset: f32 = 76,
+    chrome_trailing_inset: f32 = 0,
 
     pub const view_unbound = .{
         "route",
+        "chrome_top",
+        "chrome_leading_inset",
+        "chrome_trailing_inset",
         "editor_via_id_buf",
         "editor_via_id_len",
         "vnc_port_input",
@@ -2622,7 +2631,19 @@ pub const Model = struct {
     }
 
     pub fn sidebar_width(model: *const Model) f32 {
-        return if (model.sidebar_collapsed) 72 else 248;
+        return if (model.sidebar_collapsed) 80 else 248;
+    }
+
+    pub fn header_height(model: *const Model) f32 {
+        return @max(52.0, model.chrome_top);
+    }
+
+    pub fn chrome_leading(model: *const Model) f32 {
+        return model.chrome_leading_inset;
+    }
+
+    pub fn chrome_trailing(model: *const Model) f32 {
+        return model.chrome_trailing_inset;
     }
 
     pub fn is_terminal(model: *const Model) bool {
@@ -5301,7 +5322,7 @@ fn handlePaneDrag(model: *Model, event: PaneDragEvent) void {
     }
 
     const ws_x = model.sidebar_width() + 1.0;
-    const ws_y: f32 = 76.0 + 1.0 + 52.0 + 1.0;
+    const ws_y: f32 = model.header_height() + 1.0 + 52.0 + 1.0;
     const ws_w = @max(1.0, event.viewWidth - ws_x);
     const ws_h = @max(1.0, event.viewHeight - ws_y - 34.0);
     const nx = (event.x - ws_x) / ws_w;
@@ -15280,7 +15301,16 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             model.status_line = "Fleet refreshed";
             showToast(model, "Fleet refreshed");
         },
+        .chrome_changed => |chrome| {
+            model.chrome_top = @max(52.0, chrome.insets.top);
+            model.chrome_leading_inset = chrome.insets.left;
+            model.chrome_trailing_inset = chrome.insets.right;
+        },
     }
+}
+
+pub fn onChrome(chrome: native_sdk.platform.WindowChrome) ?Msg {
+    return .{ .chrome_changed = chrome };
 }
 
 pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
@@ -15327,40 +15357,40 @@ const Palette = struct {
 
 // Apple Liquid Glass — Dark obsidian frosted material
 const dark_palette = Palette{
-    .background = canvas.Color.rgb8(0x0a, 0x0e, 0x16),
-    .surface = canvas.Color.rgba8(0x1c, 0x23, 0x32, 0xc4),
-    .surface_subtle = canvas.Color.rgba8(0x13, 0x19, 0x26, 0xb6),
-    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x22),
-    .text = canvas.Color.rgb8(0xf4, 0xf7, 0xfc),
-    .text_muted = canvas.Color.rgb8(0x98, 0xa6, 0xbd),
-    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x28),
+    .background = canvas.Color.rgb8(0x09, 0x0d, 0x14),
+    .surface = canvas.Color.rgba8(0x19, 0x21, 0x30, 0xcc),
+    .surface_subtle = canvas.Color.rgba8(0x11, 0x17, 0x23, 0xb8),
+    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1e),
+    .text = canvas.Color.rgb8(0xf5, 0xf8, 0xfd),
+    .text_muted = canvas.Color.rgb8(0x94, 0xa3, 0xb8),
+    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x24),
     .accent = canvas.Color.rgb8(0x0a, 0x84, 0xff),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
     .destructive = canvas.Color.rgb8(0xff, 0x45, 0x3a),
     .success = canvas.Color.rgb8(0x30, 0xd1, 0x58),
     .warning = canvas.Color.rgb8(0xff, 0x9f, 0x0a),
     .info = canvas.Color.rgb8(0xbf, 0x5a, 0xf2),
-    .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x8c),
+    .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x88),
     .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x3c),
 };
 
 // Apple Liquid Glass — Light porcelain frosted material
 const light_palette = Palette{
-    .background = canvas.Color.rgb8(0xea, 0xf0, 0xf8),
-    .surface = canvas.Color.rgba8(0xff, 0xff, 0xff, 0xcc),
-    .surface_subtle = canvas.Color.rgba8(0xf5, 0xf8, 0xfd, 0xb0),
-    .surface_pressed = canvas.Color.rgba8(0xd8, 0xe4, 0xf4, 0xc4),
-    .text = canvas.Color.rgb8(0x0f, 0x17, 0x2a),
-    .text_muted = canvas.Color.rgb8(0x52, 0x60, 0x77),
-    .border = canvas.Color.rgba8(0x1e, 0x29, 0x3b, 0x22),
-    .accent = canvas.Color.rgb8(0x00, 0x7a, 0xff),
+    .background = canvas.Color.rgb8(0xe2, 0xe8, 0xf2),
+    .surface = canvas.Color.rgba8(0xff, 0xff, 0xff, 0xdc),
+    .surface_subtle = canvas.Color.rgba8(0xf4, 0xf7, 0xfc, 0xaa),
+    .surface_pressed = canvas.Color.rgba8(0xcf, 0xdb, 0xed, 0xbc),
+    .text = canvas.Color.rgb8(0x0b, 0x12, 0x20),
+    .text_muted = canvas.Color.rgb8(0x4b, 0x59, 0x6e),
+    .border = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x20),
+    .accent = canvas.Color.rgb8(0x00, 0x71, 0xe3),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
     .destructive = canvas.Color.rgb8(0xff, 0x3b, 0x30),
     .success = canvas.Color.rgb8(0x28, 0xcd, 0x41),
     .warning = canvas.Color.rgb8(0xff, 0x95, 0x00),
     .info = canvas.Color.rgb8(0xaf, 0x52, 0xde),
-    .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
-    .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1e),
+    .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x18),
+    .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
 };
 
 pub fn appTokens(model: *const Model) canvas.DesignTokens {
@@ -15382,7 +15412,7 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.focus_ring = palette.accent;
     tokens.colors.shadow = palette.shadow;
     tokens.colors.scrim = palette.scrim;
-    tokens.radius = .{ .sm = 8, .md = 12, .lg = 16, .xl = 22, .none = 0 };
+    tokens.radius = .{ .none = 0, .sm = 6, .md = 10, .lg = 14, .xl = 18 };
     tokens.blur = .{ .none = 0, .sm = 14, .md = 24, .scrim = 10 };
     tokens.shadow = .{
         .none = .{ .y = 0, .blur = 0, .spread = 0 },
@@ -15399,9 +15429,12 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     };
     tokens.metrics.spinner_style = .segmented;
     tokens.scroll.overscroll = .rubber_band;
+    tokens.typography.body_size = 13.5;
+    tokens.typography.button_size = 13;
+    tokens.typography.title_size = 18;
+    tokens.typography.heading_size = 28;
+    tokens.typography.display_size = 36;
     tokens.typography.label_size = @floatFromInt(model.terminal_font_size);
-    tokens.typography.heading_size = 34;
-    tokens.typography.display_size = 42;
     tokens.density = .regular;
     return tokens;
 }
@@ -15433,6 +15466,7 @@ pub fn mobileOptions() OarsApp.Options {
         .init_fx = initFx,
         .tokens_fn = appTokens,
         .on_key = onKey,
+        .on_chrome = onChrome,
         .markup = .{ .source = app_markup },
     };
 }
