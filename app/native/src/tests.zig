@@ -14,6 +14,11 @@ const Model = main.Model;
 const Msg = main.Msg;
 const Effects = main.Effects;
 
+test {
+    _ = @import("logs_ops.zig");
+    _ = @import("ops_automation.zig");
+}
+
 const sample_servers = [_]servers.Server{
     .{ .id = "1", .name = "prod-web-1", .host = "10.0.0.11", .user = "deploy" },
     .{ .id = "2", .name = "staging-db", .host = "10.0.0.21", .user = "ops" },
