@@ -147,6 +147,8 @@ pub const LinkState = enum { offline, connecting, ready, attention, failed };
 
 const PendingAuth = enum { none, password, passphrase };
 
+pub const DrainMode = enum { off, slow, fast };
+
 const Session = struct {
     terminal_key: u64 = 0,
     connection: ?*Connection = null,
@@ -1492,6 +1494,7 @@ pub const Model = struct {
     toast_buf: [256]u8 = undefined,
     toast_len: usize = 0,
     toast_ticks: u32 = 0,
+    drain_timer_mode: DrainMode = .off,
     dark: bool = true,
     status_line: []const u8 = "Ready",
     password_buffer: canvas.TextBuffer(128) = .{},
@@ -2318,6 +2321,7 @@ pub const Model = struct {
         "toast_buf",
         "toast_len",
         "toast_ticks",
+        "drain_timer_mode",
         "dark",
         "is_settings",
         "is_agent",
@@ -6709,7 +6713,7 @@ fn reapRetiredConnections(force: bool) void {
     var kept: usize = 0;
     for (retired_connections[0..retired_connections_len]) |maybe_connection| {
         const connection = maybe_connection orelse continue;
-        if (force or connection.finished.load(.acquire)) {
+        if (force or connection.thread == null or connection.finished.load(.acquire)) {
             if (connection.thread) |thread| thread.join();
             connection.destroy();
             continue;
@@ -6723,6 +6727,10 @@ fn reapRetiredConnections(force: bool) void {
 
 fn enqueueRetired(connection: *Connection) void {
     reapRetiredConnections(false);
+    if (connection.thread == null) {
+        connection.destroy();
+        return;
+    }
     if (retired_connections_len == retired_connections.len) {
         const oldest = retired_connections[0].?;
         if (oldest.thread) |thread| thread.join();
@@ -14226,6 +14234,7 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
 }
 
 pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
+    defer syncDrainTimer(model, fx);
     switch (msg) {
         .select_server => |id| {
             openTab(model, id, .terminal);
@@ -14997,8 +15006,12 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .drain => |timer| {
             if (timer.outcome != .fired) return;
             if (model.toast_len > 0) {
-                model.toast_ticks +%= 1;
-                if (model.toast_ticks > 150) model.toast_len = 0;
+                const step_ms: u32 = if (model.drain_timer_mode == .slow) 250 else 16;
+                model.toast_ticks +|= step_ms;
+                if (model.toast_ticks >= 2500) {
+                    model.toast_len = 0;
+                    model.toast_ticks = 0;
+                }
             }
             var refresh_needed = false;
             var index: usize = 0;
@@ -15413,7 +15426,7 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.shadow = palette.shadow;
     tokens.colors.scrim = palette.scrim;
     tokens.radius = .{ .none = 0, .sm = 6, .md = 10, .lg = 14, .xl = 18 };
-    tokens.blur = .{ .none = 0, .sm = 14, .md = 24, .scrim = 10 };
+    tokens.blur = .{ .none = 0, .sm = 8, .md = 12, .scrim = 4 };
     tokens.shadow = .{
         .none = .{ .y = 0, .blur = 0, .spread = 0 },
         .xs = .{ .y = 1, .blur = 3, .spread = 0 },
@@ -15439,14 +15452,47 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     return tokens;
 }
 
-pub fn initFx(model: *Model, fx: *Effects) void {
-    app_handle = @fieldParentPtr("model", model);
+fn desiredDrainMode(model: *const Model) DrainMode {
+    if (model.broadcast_running or model.ai_provider_test_running or model.ai_turn_running or exa_worker != null) {
+        return .fast;
+    }
+    var index: usize = 0;
+    while (index < model.tabs_len) : (index += 1) {
+        const s = &model.tabs[index].session;
+        if (s.connection != null or s.pending_auth != .none or s.vnc_connected or s.vnc_connecting) {
+            return .fast;
+        }
+    }
+    if (model.toast_len > 0 or retired_connections_len > 0) return .slow;
+    return .off;
+}
+
+fn syncDrainTimer(model: *Model, fx: *Effects) void {
+    if (retired_connections_len > 0) reapRetiredConnections(false);
+    const desired = desiredDrainMode(model);
+    if (desired == model.drain_timer_mode) return;
+    if (desired == .off) {
+        fx.cancelTimer(drain_timer_key);
+        model.drain_timer_mode = .off;
+        return;
+    }
+    const interval_ms: u32 = switch (desired) {
+        .fast => 16,
+        .slow => 250,
+        .off => unreachable,
+    };
     fx.startTimer(.{
         .key = drain_timer_key,
-        .interval_ms = 16,
+        .interval_ms = interval_ms,
         .mode = .repeating,
         .on_fire = Effects.timerMsg(.drain),
     });
+    model.drain_timer_mode = desired;
+}
+
+pub fn initFx(model: *Model, fx: *Effects) void {
+    app_handle = @fieldParentPtr("model", model);
+    syncDrainTimer(model, fx);
     if (ai_workspace != null) {
         requestStoredAiCredentials(model, fx);
     }
@@ -15582,6 +15628,10 @@ pub fn detachMockConnectionForTest(model: *Model, tab_index: usize) void {
         conn.destroy();
     }
     session.state = .offline;
+}
+
+pub fn reapRetiredConnectionsForTest() void {
+    reapRetiredConnections(true);
 }
 
 pub fn verifyLogsChannelQueueForTest() !void {

@@ -2005,7 +2005,7 @@ test "Slice 3.5: SSH Agent & Jump Hosts (18) pane, Profile Editor jump-host pers
         .sub_path = servers_json,
         .data =
             \\[{"id":"bastion-1","name":"bastion-edge","host":"10.0.0.1","port":22,"user":"ops","auth_method":"agent"},
-            \\ {"id":"target-1","name":"prod-private","host":"10.0.9.5","port":22,"user":"deploy","auth_method":"agent"}]
+            \\ {"id":"target-1","name":"prod-private","host":"127.0.0.1","port":1,"user":"deploy","auth_method":"agent"}]
         ,
     });
 
@@ -2076,6 +2076,7 @@ test "Slice 3.5: SSH Agent & Jump Hosts (18) pane, Profile Editor jump-host pers
     try testing.expect(app_module.isAgentAuthDispatchedForTest(&model, 0));
     main.update(&model, .disconnect_ssh, &fx);
     main.update(&model, .{ .close_tab = 0 }, &fx);
+    app_module.reapRetiredConnectionsForTest();
 }
 
 test "Slice 3.5: Terminal Settings controls update Model and appTokens, and all 12 routes + Command Palette render with zero placeholders" {
@@ -2224,4 +2225,43 @@ test "window chrome updates header height and leading/trailing insets cleanly" {
     const collapsed_tree = try buildTree(arena, &model);
     const collapsed_layout = try canvas.layoutWidgetTree(collapsed_tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), layout_nodes);
     try testing.expect(collapsed_layout.nodes.len > 0);
+}
+
+test "drain timer is demand-driven and stays off when idle" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Idle model keeps drain timer completely off (0 Hz, zero idle CPU wakeups).
+    main.update(&model, .show_overview, &fx);
+    try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
+    try testing.expectEqual(@as(usize, 0), fx.pendingTimerCount());
+
+    // 2. Showing a toast starts the slow 250ms timer, then cancels it once expired.
+    main.update(&model, .refresh_profiles, &fx);
+    try testing.expectEqual(app_module.DrainMode.slow, model.drain_timer_mode);
+    try testing.expectEqual(@as(usize, 1), fx.pendingTimerCount());
+    try testing.expectEqual(@as(u32, 250), fx.pendingTimerAt(0).?.interval_ms);
+
+    var ticks: usize = 0;
+    while (ticks < 12) : (ticks += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(!model.toast_visible());
+    try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
+
+    // 3. Active SSH connection escalates to 16ms fast timer and cancels back to off when detached.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    try app_module.attachMockConnectionForTest(&model, 0);
+    main.update(&model, .show_terminal, &fx);
+    try testing.expectEqual(app_module.DrainMode.fast, model.drain_timer_mode);
+
+    app_module.detachMockConnectionForTest(&model, 0);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
 }
