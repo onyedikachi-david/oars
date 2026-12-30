@@ -2265,3 +2265,100 @@ test "drain timer is demand-driven and stays off when idle" {
     main.update(&model, .{ .close_tab = 0 }, &fx);
     try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
 }
+
+test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, sidebar is compact, and VNC is on the quick-view bar" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Opaque surface/surface_subtle in both themes (prevents dirty-rect alpha double-blending) + scrim blur disabled for fluid modal scroll.
+    const light_tokens = app_module.appTokens(&model);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface_subtle.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), light_tokens.blur.scrim, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.14), light_tokens.scroll.deceleration_per_second, 0.001);
+
+    main.update(&model, .theme_dark, &fx);
+    const dark_tokens = app_module.appTokens(&model);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface_subtle.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), dark_tokens.blur.scrim, 0.001);
+    main.update(&model, .theme_light, &fx);
+
+    // 2. Compact sidebar widths (208 expanded, 76 collapsed).
+    try testing.expectApproxEqAbs(@as(f32, 208.0), model.sidebar_width(), 0.01);
+    main.update(&model, .toggle_sidebar, &fx);
+    try testing.expectApproxEqAbs(@as(f32, 76.0), model.sidebar_width(), 0.01);
+    main.update(&model, .toggle_sidebar, &fx);
+
+    // 3. Server profile dialog keeps identical height across Password -> Key -> Agent (zero vertical jump).
+    const layout_nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
+    const viewport = native_sdk.geometry.RectF.init(0, 0, app_module.window_width, app_module.window_height);
+
+    main.update(&model, .open_add_profile, &fx);
+    const pw_tree = try buildTree(arena, &model);
+    const pw_layout = try canvas.layoutWidgetTree(pw_tree.root, viewport, layout_nodes);
+    var pw_dialog_rect: ?native_sdk.geometry.RectF = null;
+    for (pw_layout.nodes) |node| {
+        if (node.widget.kind == .dialog) {
+            pw_dialog_rect = node.frame;
+            break;
+        }
+    }
+    try testing.expect(pw_dialog_rect != null);
+
+    main.update(&model, .editor_auth_key, &fx);
+    const key_tree = try buildTree(arena, &model);
+    const key_layout = try canvas.layoutWidgetTree(key_tree.root, viewport, layout_nodes);
+    var key_dialog_rect: ?native_sdk.geometry.RectF = null;
+    for (key_layout.nodes) |node| {
+        if (node.widget.kind == .dialog) {
+            key_dialog_rect = node.frame;
+            break;
+        }
+    }
+    try testing.expect(key_dialog_rect != null);
+    try testing.expectApproxEqAbs(pw_dialog_rect.?.y, key_dialog_rect.?.y, 0.5);
+    try testing.expectApproxEqAbs(pw_dialog_rect.?.height, key_dialog_rect.?.height, 0.5);
+    main.update(&model, .close_editor, &fx);
+
+    // 4. Settings dialog keeps identical height across Appearance -> AI & Exa tabs.
+    main.update(&model, .open_settings, &fx);
+    main.update(&model, .settings_appearance, &fx);
+    const app_settings_tree = try buildTree(arena, &model);
+    const app_settings_layout = try canvas.layoutWidgetTree(app_settings_tree.root, viewport, layout_nodes);
+    var app_settings_rect: ?native_sdk.geometry.RectF = null;
+    for (app_settings_layout.nodes) |node| {
+        if (node.widget.kind == .dialog) {
+            app_settings_rect = node.frame;
+            break;
+        }
+    }
+    try testing.expect(app_settings_rect != null);
+
+    main.update(&model, .settings_ai_exa, &fx);
+    const ai_settings_tree = try buildTree(arena, &model);
+    const ai_settings_layout = try canvas.layoutWidgetTree(ai_settings_tree.root, viewport, layout_nodes);
+    var ai_settings_rect: ?native_sdk.geometry.RectF = null;
+    for (ai_settings_layout.nodes) |node| {
+        if (node.widget.kind == .dialog) {
+            ai_settings_rect = node.frame;
+            break;
+        }
+    }
+    try testing.expect(ai_settings_rect != null);
+    try testing.expectApproxEqAbs(app_settings_rect.?.y, ai_settings_rect.?.y, 0.5);
+    try testing.expectApproxEqAbs(app_settings_rect.?.height, ai_settings_rect.?.height, 0.5);
+    main.update(&model, .close_settings, &fx);
+
+    // 5. Opening a server pane surfaces VNC and AI directly in the pane quick-view bar.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    const server_tree = try buildTree(arena, &model);
+    _ = try expectByText(server_tree.root, .button, "VNC");
+    _ = try expectByText(server_tree.root, .button, "AI");
+}

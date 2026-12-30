@@ -59,7 +59,7 @@
           <stack>
             <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu_for:{p.pane_id}" />
             <if test="{p.pane_menu_shown}">
-              <dropdown-menu anchor="below" backdrop-blur="sm" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
+              <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
                 <if test="{p.can_duplicate}">
                   <menu-item on-press="duplicate_pane:{p.pane_id}">Open another view</menu-item>
                 </if>
@@ -88,10 +88,12 @@
           <button size="sm" variant="ghost" selected="{p.is_terminal}" on-press="set_pane_terminal:{p.pane_id}">Terminal</button>
           <button size="sm" variant="ghost" selected="{p.is_files}" on-press="set_pane_files:{p.pane_id}">Files</button>
           <button size="sm" variant="ghost" selected="{p.is_logs}" on-press="set_pane_logs:{p.pane_id}">Logs</button>
+          <button size="sm" variant="ghost" selected="{p.is_ai}" on-press="set_pane_ai:{p.pane_id}">AI</button>
+          <button size="sm" variant="ghost" selected="{p.is_vnc}" on-press="set_pane_vnc:{p.pane_id}">VNC</button>
           <stack>
-            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu_for:{p.pane_id}">All views</button>
+            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu_for:{p.pane_id}">More</button>
             <if test="{p.views_menu_shown}">
-              <dropdown-menu anchor="below" anchor-alignment="stretch" backdrop-blur="sm" on-dismiss="toggle_views_menu_for:{p.pane_id}">
+              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu_for:{p.pane_id}">
                 <menu-item on-press="set_pane_scripts:{p.pane_id}">Scripts</menu-item>
                 <menu-item on-press="set_pane_deploy:{p.pane_id}">Deploy</menu-item>
                 <menu-item on-press="set_pane_keys:{p.pane_id}">Keys</menu-item>
@@ -1707,92 +1709,74 @@
 <row grow="1" background="background">
   <column width="{sidebar_width}" background="surface_subtle">
     <if test="{sidebar_expanded}">
-      <row height="{header_height}" padding="12" gap="8" cross="center" window-drag="true" label="Sidebar header">
+      <row height="{header_height}" padding="8" gap="8" cross="center" window-drag="true" label="Sidebar header">
         <spacer width="{chrome_leading}" />
         <spacer grow="1" />
         <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
       </row>
       <separator />
-      <row padding="12" gap="8" cross="center">
+      <row padding="8" gap="8" cross="center">
         <icon name="terminal" width="20" height="20" foreground="accent" />
         <column grow="1" gap="0">
           <text size="lg"><span weight="bold">oars</span></text>
           <text size="sm" foreground="text_muted">SSH FLEET</text>
         </column>
       </row>
-    </if>
-    <else>
-      <row height="{header_height}" padding="12" gap="0" cross="center" window-drag="true" label="Sidebar header">
-        <spacer grow="1" />
-      </row>
-      <separator />
-      <column padding="8" gap="8" cross="center">
-        <button size="icon" variant="ghost" icon="panel-left" label="Collapse navigation" on-press="toggle_sidebar" />
-        <icon name="terminal" width="20" height="20" foreground="accent" />
-      </column>
-    </else>
-    <column gap="16" padding="12">
-      <column gap="4">
-        <if test="{sidebar_expanded}">
+      <column gap="12" padding="8">
+        <column gap="4">
           <text size="sm" foreground="text_muted">WORKSPACE</text>
-        </if>
-        <list-item selected="{is_overview}" label="Overview" height="32" padding="4" on-press="show_overview">
-          <row gap="8" cross="center">
-            <icon name="circle-dot" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Overview</text></if>
-          </row>
-        </list-item>
-        <list-item selected="{is_servers}" label="Servers" height="32" padding="4" on-press="show_servers">
-          <row gap="8" cross="center">
-            <icon name="folder-open" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Servers</text></if>
-          </row>
-        </list-item>
-        <list-item selected="{is_activity}" label="Activity" height="32" padding="4" on-press="show_activity">
-          <row gap="8" cross="center">
-            <icon name="clock" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Activity</text></if>
-          </row>
-        </list-item>
-      </column>
-      <column gap="4">
-        <if test="{sidebar_expanded}">
+          <list-item selected="{is_overview}" label="Overview" height="28" padding="4" on-press="show_overview">
+            <row gap="8" cross="center">
+              <icon name="circle-dot" width="16" height="16" foreground="text_muted" />
+              <text>Overview</text>
+            </row>
+          </list-item>
+          <list-item selected="{is_servers}" label="Servers" height="28" padding="4" on-press="show_servers">
+            <row gap="8" cross="center">
+              <icon name="folder-open" width="16" height="16" foreground="text_muted" />
+              <text>Servers</text>
+            </row>
+          </list-item>
+          <list-item selected="{is_activity}" label="Activity" height="28" padding="4" on-press="show_activity">
+            <row gap="8" cross="center">
+              <icon name="clock" width="16" height="16" foreground="text_muted" />
+              <text>Activity</text>
+            </row>
+          </list-item>
+        </column>
+        <column gap="4">
           <text size="sm" foreground="text_muted">OPERATIONS</text>
-        </if>
-        <list-item selected="{is_automation}" label="Automation" height="32" padding="4" on-press="show_automation">
-          <row gap="8" cross="center">
-            <icon name="play" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Automation</text></if>
-          </row>
-        </list-item>
-        <list-item selected="{is_security}" label="Security" height="32" padding="4" on-press="show_security">
-          <row gap="8" cross="center">
-            <icon name="check-circle" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Security</text></if>
-          </row>
-        </list-item>
-        <list-item selected="{is_backups_section}" label="Backups" height="32" padding="4" on-press="show_backups_section">
-          <row gap="8" cross="center">
-            <icon name="archive" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>Backups</text></if>
-          </row>
-        </list-item>
-      </column>
-      <column gap="4">
-        <if test="{sidebar_expanded}">
+          <list-item selected="{is_automation}" label="Automation" height="28" padding="4" on-press="show_automation">
+            <row gap="8" cross="center">
+              <icon name="play" width="16" height="16" foreground="text_muted" />
+              <text>Automation</text>
+            </row>
+          </list-item>
+          <list-item selected="{is_security}" label="Security" height="28" padding="4" on-press="show_security">
+            <row gap="8" cross="center">
+              <icon name="check-circle" width="16" height="16" foreground="text_muted" />
+              <text>Security</text>
+            </row>
+          </list-item>
+          <list-item selected="{is_backups_section}" label="Backups" height="28" padding="4" on-press="show_backups_section">
+            <row gap="8" cross="center">
+              <icon name="archive" width="16" height="16" foreground="text_muted" />
+              <text>Backups</text>
+            </row>
+          </list-item>
+        </column>
+        <column gap="4">
           <text size="sm" foreground="text_muted">INTELLIGENCE</text>
-        </if>
-        <list-item selected="{is_ai_context}" label="AI Context" height="32" padding="4" on-press="show_ai_context">
-          <row gap="8" cross="center">
-            <icon name="send" width="16" height="16" foreground="text_muted" />
-            <if test="{sidebar_expanded}"><text>AI Context</text></if>
-          </row>
-        </list-item>
+          <list-item selected="{is_ai_context}" label="AI Context" height="28" padding="4" on-press="show_ai_context">
+            <row gap="8" cross="center">
+              <icon name="send" width="16" height="16" foreground="text_muted" />
+              <text>AI Context</text>
+            </row>
+          </list-item>
+        </column>
       </column>
-    </column>
-    <separator />
-    <if test="{sidebar_expanded}">
-      <column grow="1" gap="8" padding="12">
+      <separator />
+      <column grow="1" gap="8" padding="8">
         <row cross="center" gap="8">
           <text grow="1" size="sm" foreground="text_muted">Fleet</text>
           <badge variant="secondary">{fleet_count}</badge>
@@ -1836,19 +1820,45 @@
         </scroll>
         <button variant="outline" size="sm" icon="plus" on-press="open_add_profile">Add server</button>
       </column>
+      <separator />
+      <column gap="4" padding="8">
+        <list-item label="Settings" height="28" padding="4" on-press="open_settings">
+          <row gap="8" cross="center">
+            <icon name="settings" width="16" height="16" foreground="text_muted" />
+            <text>Settings</text>
+          </row>
+        </list-item>
+      </column>
     </if>
     <else>
-      <spacer grow="1" />
+      <row height="{header_height}" padding="8" gap="0" cross="center" window-drag="true" label="Sidebar header">
+        <spacer grow="1" />
+      </row>
+      <separator />
+      <column grow="1" padding="8" gap="8" cross="center">
+        <button size="icon" variant="ghost" icon="panel-left" label="Expand navigation" on-press="toggle_sidebar" />
+        <separator />
+        <column gap="4" cross="center">
+          <button size="icon" variant="ghost" icon="circle-dot" selected="{is_overview}" label="Overview" on-press="show_overview" />
+          <button size="icon" variant="ghost" icon="folder-open" selected="{is_servers}" label="Servers" on-press="show_servers" />
+          <button size="icon" variant="ghost" icon="clock" selected="{is_activity}" label="Activity" on-press="show_activity" />
+        </column>
+        <separator />
+        <column gap="4" cross="center">
+          <button size="icon" variant="ghost" icon="play" selected="{is_automation}" label="Automation" on-press="show_automation" />
+          <button size="icon" variant="ghost" icon="check-circle" selected="{is_security}" label="Security" on-press="show_security" />
+          <button size="icon" variant="ghost" icon="archive" selected="{is_backups_section}" label="Backups" on-press="show_backups_section" />
+        </column>
+        <separator />
+        <button size="icon" variant="ghost" icon="send" selected="{is_ai_context}" label="AI Context" on-press="show_ai_context" />
+        <spacer grow="1" />
+        <button size="icon" variant="outline" icon="plus" label="Add server" on-press="open_add_profile" />
+      </column>
+      <separator />
+      <column padding="8" cross="center">
+        <button size="icon" variant="ghost" icon="settings" label="Settings" on-press="open_settings" />
+      </column>
     </else>
-    <separator />
-    <column gap="4" padding="12">
-      <list-item label="Settings" height="32" padding="4" on-press="open_settings">
-        <row gap="8" cross="center">
-          <icon name="settings" width="16" height="16" foreground="text_muted" />
-          <if test="{sidebar_expanded}"><text>Settings</text></if>
-        </row>
-      </list-item>
-    </column>
   </column>
   <column width="1" background="border" />
   <column grow="1" background="background">
@@ -1900,7 +1910,7 @@
         <stack>
           <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
           <if test="{layout_menu_shown}">
-            <dropdown-menu anchor="below" backdrop-blur="sm" on-dismiss="close_layout_menu">
+            <dropdown-menu anchor="below" on-dismiss="close_layout_menu">
               <menu-item selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced — Even space for side-by-side work</menu-item>
               <menu-item selected="{layout_is_columns}" on-press="choose_layout_columns">Columns — Keep every server at the same height</menu-item>
               <menu-item selected="{layout_is_focus}" on-press="choose_layout_focus">Focus — Give the first server more room</menu-item>
@@ -2993,147 +3003,147 @@
     </if>
     <if test="{settings_visible}">
       <dialog text="Settings" on-dismiss="close_settings">
-        <column width="720" gap="12" padding="16">
+        <column width="700" height="540" gap="12" padding="16">
           <spacer height="28" />
-          <row gap="16" grow="1">
-            <column width="168" gap="4">
-              <list-item selected="{settings_is_appearance}" height="32" padding="4" icon="sun" on-press="settings_appearance">Appearance</list-item>
-              <list-item selected="{settings_is_terminal}" height="32" padding="4" icon="terminal" on-press="settings_terminal">Terminal</list-item>
-              <list-item selected="{settings_is_updates}" height="32" padding="4" icon="download" on-press="settings_updates">Updates</list-item>
-              <list-item selected="{settings_is_data}" height="32" padding="4" icon="archive" on-press="settings_data">Data</list-item>
-              <list-item selected="{settings_is_credentials}" height="32" padding="4" icon="settings" on-press="settings_credentials">Credentials</list-item>
-              <list-item selected="{settings_is_ai_exa}" height="32" padding="4" icon="send" on-press="settings_ai_exa">AI & Exa</list-item>
+          <row gap="12" grow="1">
+            <column width="136" gap="4">
+              <list-item selected="{settings_is_appearance}" height="28" padding="4" icon="sun" on-press="settings_appearance">Appearance</list-item>
+              <list-item selected="{settings_is_terminal}" height="28" padding="4" icon="terminal" on-press="settings_terminal">Terminal</list-item>
+              <list-item selected="{settings_is_updates}" height="28" padding="4" icon="download" on-press="settings_updates">Updates</list-item>
+              <list-item selected="{settings_is_data}" height="28" padding="4" icon="archive" on-press="settings_data">Data</list-item>
+              <list-item selected="{settings_is_credentials}" height="28" padding="4" icon="settings" on-press="settings_credentials">Credentials</list-item>
+              <list-item selected="{settings_is_ai_exa}" height="28" padding="4" icon="send" on-press="settings_ai_exa">AI & Exa</list-item>
             </column>
             <column width="1" background="border" />
-            <column grow="1" gap="12" padding="4">
-              <if test="{settings_is_appearance}">
-                <text size="lg">Appearance</text>
-                <text foreground="text_muted" wrap="true">Apple Liquid Glass translucent surfaces and adaptive depth.</text>
-                <text foreground="text_muted">GLASS MATERIAL</text>
-                <row gap="8">
-                  <button selected="{is_light}" icon="sun" on-press="theme_light">Liquid Glass Light</button>
-                  <button selected="{is_dark}" icon="moon" on-press="theme_dark">Liquid Glass Dark</button>
-                </row>
-              </if>
-              <else>
-                <if test="{settings_is_terminal}">
-                  <column gap="12">
-                    <text size="lg">Terminal</text>
-                    <text foreground="text_muted" wrap="true">Typography, cursor, scrollback, and interaction preferences.</text>
-                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
-                      <row gap="8" cross="center">
-                        <text foreground="accent">FONT SIZE</text>
-                        <spacer grow="1" />
-                        <text foreground="text_muted">{terminal_font_size_value} px</text>
-                      </row>
-                      <row gap="8" cross="center">
-                        <button size="sm" selected="{terminal_font_is_12}" on-press="terminal_font_12">12 px</button>
-                        <button size="sm" selected="{terminal_font_is_13}" on-press="terminal_font_13">13 px</button>
-                        <button size="sm" selected="{terminal_font_is_14}" on-press="terminal_font_14">14 px</button>
-                        <button size="sm" selected="{terminal_font_is_15}" on-press="terminal_font_15">15 px</button>
-                        <button size="sm" selected="{terminal_font_is_16}" on-press="terminal_font_16">16 px</button>
-                      </row>
-                    </column>
-                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
-                      <text foreground="accent">CURSOR STYLE</text>
-                      <row gap="8" cross="center">
-                        <button size="sm" selected="{terminal_cursor_is_block}" on-press="terminal_cursor_block">Block</button>
-                        <button size="sm" selected="{terminal_cursor_is_bar}" on-press="terminal_cursor_bar">Bar</button>
-                        <button size="sm" selected="{terminal_cursor_is_underline}" on-press="terminal_cursor_underline">Underline</button>
-                      </row>
-                    </column>
-                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
-                      <text foreground="accent">SCROLLBACK LIMIT</text>
-                      <row gap="8" cross="center">
-                        <button size="sm" selected="{terminal_scrollback_is_2000}" on-press="terminal_scrollback_2000">2,000 lines</button>
-                        <button size="sm" selected="{terminal_scrollback_is_10000}" on-press="terminal_scrollback_10000">10,000 lines</button>
-                        <button size="sm" selected="{terminal_scrollback_is_50000}" on-press="terminal_scrollback_50000">50,000 lines</button>
-                      </row>
-                    </column>
-                    <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
-                      <text foreground="accent">BEHAVIOR</text>
-                      <switch checked="{terminal_copy_on_select_enabled}" on-toggle="terminal_toggle_copy_on_select">Copy on select</switch>
-                      <switch checked="{terminal_visual_bell_enabled}" on-toggle="terminal_toggle_visual_bell">Visual bell flash</switch>
-                    </column>
-                  </column>
+            <scroll grow="1">
+              <column gap="12" padding="8">
+                <if test="{settings_is_appearance}">
+                  <text size="lg">Appearance</text>
+                  <text foreground="text_muted" wrap="true">Clean elevated surfaces and adaptive light or dark depth.</text>
+                  <text foreground="text_muted">THEME</text>
+                  <row gap="8">
+                    <button selected="{is_light}" icon="sun" on-press="theme_light">Liquid Glass Light</button>
+                    <button selected="{is_dark}" icon="moon" on-press="theme_dark">Liquid Glass Dark</button>
+                  </row>
                 </if>
                 <else>
-                  <if test="{settings_is_updates}">
+                  <if test="{settings_is_terminal}">
                     <column gap="12">
-                      <text size="lg">Updates</text>
+                      <text size="lg">Terminal</text>
+                      <text foreground="text_muted" wrap="true">Typography, cursor, scrollback, and interaction preferences.</text>
                       <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
                         <row gap="8" cross="center">
-                          <text foreground="text_muted">Installed version</text>
+                          <text foreground="accent">FONT SIZE</text>
                           <spacer grow="1" />
-                          <text>v{updates_current_version}</text>
+                          <text foreground="text_muted">{terminal_font_size_value} px</text>
                         </row>
                         <row gap="8" cross="center">
-                          <text foreground="text_muted">Latest release</text>
-                          <spacer grow="1" />
-                          <if test="{updates_has_available}">
-                            <text foreground="accent">v{updates_latest_version_text} (Available)</text>
-                          </if>
-                          <else>
-                            <text foreground="success">v{updates_latest_version_text}</text>
-                          </else>
+                          <button size="sm" selected="{terminal_font_is_12}" on-press="terminal_font_12">12 px</button>
+                          <button size="sm" selected="{terminal_font_is_13}" on-press="terminal_font_13">13 px</button>
+                          <button size="sm" selected="{terminal_font_is_14}" on-press="terminal_font_14">14 px</button>
+                          <button size="sm" selected="{terminal_font_is_15}" on-press="terminal_font_15">15 px</button>
+                          <button size="sm" selected="{terminal_font_is_16}" on-press="terminal_font_16">16 px</button>
                         </row>
                       </column>
-                      <text foreground="text_muted">RELEASE CHANNEL</text>
-                      <row gap="8" cross="center">
-                        <button size="sm" selected="{updates_is_stable}" on-press="updates_channel_stable">Stable</button>
-                        <button size="sm" selected="{updates_is_beta}" on-press="updates_channel_beta">Beta</button>
-                        <spacer grow="1" />
-                        <button size="sm" variant="primary" icon="refresh-cw" on-press="updates_check_now">Check for updates</button>
-                      </row>
-                      <switch checked="{updates_auto_check_enabled}" on-toggle="updates_toggle_auto_check">Automatically check for updates</switch>
-                      <text foreground="text_muted">{updates_status_text}</text>
-                      <if test="{updates_has_notes}">
-                        <column background="surface_subtle" border-color="border" radius="lg" padding="12">
-                          <text foreground="text_muted">{updates_notes_text}</text>
-                        </column>
-                      </if>
+                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
+                        <text foreground="accent">CURSOR STYLE</text>
+                        <row gap="8" cross="center">
+                          <button size="sm" selected="{terminal_cursor_is_block}" on-press="terminal_cursor_block">Block</button>
+                          <button size="sm" selected="{terminal_cursor_is_bar}" on-press="terminal_cursor_bar">Bar</button>
+                          <button size="sm" selected="{terminal_cursor_is_underline}" on-press="terminal_cursor_underline">Underline</button>
+                        </row>
+                      </column>
+                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
+                        <text foreground="accent">SCROLLBACK LIMIT</text>
+                        <row gap="8" cross="center">
+                          <button size="sm" selected="{terminal_scrollback_is_2000}" on-press="terminal_scrollback_2000">2,000 lines</button>
+                          <button size="sm" selected="{terminal_scrollback_is_10000}" on-press="terminal_scrollback_10000">10,000 lines</button>
+                          <button size="sm" selected="{terminal_scrollback_is_50000}" on-press="terminal_scrollback_50000">50,000 lines</button>
+                        </row>
+                      </column>
+                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
+                        <text foreground="accent">BEHAVIOR</text>
+                        <switch checked="{terminal_copy_on_select_enabled}" on-toggle="terminal_toggle_copy_on_select">Copy on select</switch>
+                        <switch checked="{terminal_visual_bell_enabled}" on-toggle="terminal_toggle_visual_bell">Visual bell flash</switch>
+                      </column>
                     </column>
                   </if>
                   <else>
-                    <if test="{settings_is_data}">
+                    <if test="{settings_is_updates}">
                       <column gap="12">
-                        <text size="lg">Encrypted Vault (.oarsvault)</text>
-                        <text foreground="text_muted" wrap="true">Export or import configuration archives sealed with AES-256-GCM. OS keychain credentials are strictly excluded.</text>
-                        <input text="{vault_path_text}" label="Vault file path" placeholder="/path/to/oars-backup.oarsvault" on-input="vault_path_edit" size="sm" />
-                        <input text="{vault_password_text}" label="Vault password" placeholder="Passphrase (min 12 characters)" on-input="vault_password_edit" size="sm" />
+                        <text size="lg">Updates</text>
+                        <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
+                          <row gap="8" cross="center">
+                            <text foreground="text_muted">Installed version</text>
+                            <spacer grow="1" />
+                            <text>v{updates_current_version}</text>
+                          </row>
+                          <row gap="8" cross="center">
+                            <text foreground="text_muted">Latest release</text>
+                            <spacer grow="1" />
+                            <if test="{updates_has_available}">
+                              <text foreground="accent">v{updates_latest_version_text} (Available)</text>
+                            </if>
+                            <else>
+                              <text foreground="success">v{updates_latest_version_text}</text>
+                            </else>
+                          </row>
+                        </column>
+                        <text foreground="text_muted">RELEASE CHANNEL</text>
                         <row gap="8" cross="center">
-                          <button size="sm" variant="primary" icon="download" on-press="vault_export">Export encrypted vault</button>
-                          <button size="sm" variant="secondary" on-press="vault_preview_import">Preview vault import</button>
-                          <if test="{vault_has_preview}">
-                            <button size="sm" variant="primary" icon="check-circle" on-press="vault_apply_import">Apply import</button>
-                          </if>
+                          <button size="sm" selected="{updates_is_stable}" on-press="updates_channel_stable">Stable</button>
+                          <button size="sm" selected="{updates_is_beta}" on-press="updates_channel_beta">Beta</button>
+                          <spacer grow="1" />
+                          <button size="sm" variant="primary" icon="refresh-cw" on-press="updates_check_now">Check for updates</button>
                         </row>
-                        <text foreground="text_muted">{vault_status_text}</text>
-                        <if test="{vault_has_error}">
-                          <text foreground="destructive">{vault_error_text}</text>
-                        </if>
-                        <if test="{vault_has_preview}">
-                          <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
-                            <text foreground="accent">VAULT IMPORT PREVIEW</text>
-                            <for each="vault_preview_rows" key="index" as="vr">
-                              <row gap="8" cross="center">
-                                <text grow="1">{vr.name}</text>
-                                <if test="{vr.has_conflicts}">
-                                  <text foreground="warning">{vr.summary_text}</text>
-                                </if>
-                                <else>
-                                  <text foreground="text_muted">{vr.summary_text}</text>
-                                </else>
-                              </row>
-                            </for>
+                        <switch checked="{updates_auto_check_enabled}" on-toggle="updates_toggle_auto_check">Automatically check for updates</switch>
+                        <text foreground="text_muted">{updates_status_text}</text>
+                        <if test="{updates_has_notes}">
+                          <column background="surface_subtle" border-color="border" radius="lg" padding="12">
+                            <text foreground="text_muted">{updates_notes_text}</text>
                           </column>
                         </if>
                       </column>
                     </if>
                     <else>
-                      <if test="{settings_is_ai_exa}">
-                        <scroll height="460">
-                          <column gap="12" padding="4">
+                      <if test="{settings_is_data}">
+                        <column gap="12">
+                          <text size="lg">Encrypted Vault (.oarsvault)</text>
+                          <text foreground="text_muted" wrap="true">Export or import configuration archives sealed with AES-256-GCM. OS keychain credentials are strictly excluded.</text>
+                          <input text="{vault_path_text}" label="Vault file path" placeholder="/path/to/oars-backup.oarsvault" on-input="vault_path_edit" size="sm" />
+                          <input text="{vault_password_text}" label="Vault password" placeholder="Passphrase (min 12 characters)" on-input="vault_password_edit" size="sm" />
+                          <row gap="8" cross="center">
+                            <button size="sm" variant="primary" icon="download" on-press="vault_export">Export encrypted vault</button>
+                            <button size="sm" variant="secondary" on-press="vault_preview_import">Preview vault import</button>
+                            <if test="{vault_has_preview}">
+                              <button size="sm" variant="primary" icon="check-circle" on-press="vault_apply_import">Apply import</button>
+                            </if>
+                          </row>
+                          <text foreground="text_muted">{vault_status_text}</text>
+                          <if test="{vault_has_error}">
+                            <text foreground="destructive">{vault_error_text}</text>
+                          </if>
+                          <if test="{vault_has_preview}">
+                            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
+                              <text foreground="accent">VAULT IMPORT PREVIEW</text>
+                              <for each="vault_preview_rows" key="index" as="vr">
+                                <row gap="8" cross="center">
+                                  <text grow="1">{vr.name}</text>
+                                  <if test="{vr.has_conflicts}">
+                                    <text foreground="warning">{vr.summary_text}</text>
+                                  </if>
+                                  <else>
+                                    <text foreground="text_muted">{vr.summary_text}</text>
+                                  </else>
+                                </row>
+                              </for>
+                            </column>
+                          </if>
+                        </column>
+                      </if>
+                      <else>
+                        <if test="{settings_is_ai_exa}">
+                          <column gap="12">
                             <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="8">
                               <row gap="8" cross="center">
                                 <column grow="1" gap="0">
@@ -3258,27 +3268,27 @@
                               </row>
                             </column>
                           </column>
-                        </scroll>
-                      </if>
-                      <else>
-                        <text size="lg">Credentials</text>
-                        <if test="{has_active_tab}">
-                          <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
-                          <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
-                          <row gap="8">
-                            <button variant="primary" on-press="save_password">Save credential</button>
-                            <button variant="secondary" on-press="forget_password">Forget credential</button>
-                          </row>
                         </if>
                         <else>
-                          <text foreground="text_muted" wrap="true">Open a server profile to manage its credential.</text>
+                          <text size="lg">Credentials</text>
+                          <if test="{has_active_tab}">
+                            <text foreground="text_muted">{selected_name} · {selected_user}@{selected_host}</text>
+                            <input text="{password_text}" placeholder="Password or key passphrase" on-input="password_edit" label="Password or key passphrase" />
+                            <row gap="8">
+                              <button variant="primary" on-press="save_password">Save credential</button>
+                              <button variant="secondary" on-press="forget_password">Forget credential</button>
+                            </row>
+                          </if>
+                          <else>
+                            <text foreground="text_muted" wrap="true">Open a server profile to manage its credential.</text>
+                          </else>
                         </else>
                       </else>
                     </else>
                   </else>
                 </else>
-              </else>
-            </column>
+              </column>
+            </scroll>
           </row>
           <separator />
           <row gap="8" cross="center">
@@ -3291,7 +3301,7 @@
   </column>
   <if test="{editor_open}">
     <dialog text="Server profile" on-dismiss="close_editor">
-      <column width="560" gap="12" padding="16">
+      <column width="520" height="540" gap="12" padding="16">
         <spacer height="24" />
         <text foreground="text_muted">CONNECTION</text>
         <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
@@ -3306,6 +3316,24 @@
           <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
           <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
         </row>
+        <column height="76" gap="8">
+          <if test="{editor_is_key}">
+            <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
+            <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
+          </if>
+          <else>
+            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
+              <if test="{editor_is_agent}">
+                <text>SSH agent forwarding</text>
+                <text size="sm" foreground="text_muted" wrap="true">Authenticates using identities loaded in your active SSH_AUTH_SOCK agent.</text>
+              </if>
+              <else>
+                <text>Password authentication</text>
+                <text size="sm" foreground="text_muted" wrap="true">Prompted on first connect and stored securely in your OS keychain.</text>
+              </else>
+            </column>
+          </else>
+        </column>
         <text foreground="text_muted">JUMP HOST (BASTION)</text>
         <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8">
           <column grow="1" gap="0">
@@ -3322,15 +3350,10 @@
           <input text="{editor_group_text}" placeholder="production or production/api" label="Group" on-input="editor_group_edit" grow="1" />
           <input text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />
         </row>
-        <if test="{editor_is_key}">
-          <column gap="8">
-            <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
-            <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
-          </column>
-        </if>
         <if test="{editor_has_error}">
           <text foreground="destructive">{editor_error}</text>
         </if>
+        <spacer grow="1" />
         <row gap="8">
           <if test="{editor_editing}">
             <if test="{editor_confirm_delete}">
@@ -3533,7 +3556,7 @@
 </row>
   <if test="{toast_visible}">
     <column grow="1" main="end" cross="end" padding="24">
-      <row background="surface" border-color="border" radius="xl" padding="12" gap="8" backdrop-blur="sm">
+      <row background="surface" border-color="border" radius="xl" padding="12" gap="8">
         <icon name="check-circle" width="16" height="16" foreground="accent" />
         <text>{toast_text}</text>
       </row>

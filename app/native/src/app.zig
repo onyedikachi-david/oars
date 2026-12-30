@@ -32,8 +32,8 @@ const canvas = native_sdk.canvas;
 pub const geometry = native_sdk.geometry;
 
 pub const canvas_label = "main-canvas";
-pub const window_width: f32 = 1280;
-pub const window_height: f32 = 820;
+pub const window_width: f32 = 1140;
+pub const window_height: f32 = 720;
 const drain_timer_key: u64 = 1;
 
 var data_dir_storage: [1024]u8 = undefined;
@@ -2635,7 +2635,7 @@ pub const Model = struct {
     }
 
     pub fn sidebar_width(model: *const Model) f32 {
-        return if (model.sidebar_collapsed) 80 else 248;
+        return if (model.sidebar_collapsed) 76 else 208;
     }
 
     pub fn header_height(model: *const Model) f32 {
@@ -15368,15 +15368,15 @@ const Palette = struct {
     scrim: canvas.Color,
 };
 
-// Apple Liquid Glass — Dark obsidian frosted material
+// Apple Liquid Glass — Dark obsidian material (opaque surfaces prevent dirty-rect alpha double-blending)
 const dark_palette = Palette{
-    .background = canvas.Color.rgb8(0x09, 0x0d, 0x14),
-    .surface = canvas.Color.rgba8(0x19, 0x21, 0x30, 0xcc),
-    .surface_subtle = canvas.Color.rgba8(0x11, 0x17, 0x23, 0xb8),
-    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1e),
+    .background = canvas.Color.rgb8(0x0b, 0x0f, 0x17),
+    .surface = canvas.Color.rgb8(0x18, 0x20, 0x2e),
+    .surface_subtle = canvas.Color.rgb8(0x12, 0x18, 0x24),
+    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1c),
     .text = canvas.Color.rgb8(0xf5, 0xf8, 0xfd),
     .text_muted = canvas.Color.rgb8(0x94, 0xa3, 0xb8),
-    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x24),
+    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x20),
     .accent = canvas.Color.rgb8(0x0a, 0x84, 0xff),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
     .destructive = canvas.Color.rgb8(0xff, 0x45, 0x3a),
@@ -15384,18 +15384,18 @@ const dark_palette = Palette{
     .warning = canvas.Color.rgb8(0xff, 0x9f, 0x0a),
     .info = canvas.Color.rgb8(0xbf, 0x5a, 0xf2),
     .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x88),
-    .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x3c),
+    .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x64),
 };
 
-// Apple Liquid Glass — Light porcelain frosted material
+// Apple Liquid Glass — Light porcelain material (opaque surfaces prevent dirty-rect alpha double-blending)
 const light_palette = Palette{
-    .background = canvas.Color.rgb8(0xe2, 0xe8, 0xf2),
-    .surface = canvas.Color.rgba8(0xff, 0xff, 0xff, 0xdc),
-    .surface_subtle = canvas.Color.rgba8(0xf4, 0xf7, 0xfc, 0xaa),
-    .surface_pressed = canvas.Color.rgba8(0xcf, 0xdb, 0xed, 0xbc),
+    .background = canvas.Color.rgb8(0xe5, 0xeb, 0xf3),
+    .surface = canvas.Color.rgb8(0xfc, 0xfd, 0xff),
+    .surface_subtle = canvas.Color.rgb8(0xf0, 0xf4, 0xfa),
+    .surface_pressed = canvas.Color.rgba8(0xcf, 0xdb, 0xed, 0x88),
     .text = canvas.Color.rgb8(0x0b, 0x12, 0x20),
     .text_muted = canvas.Color.rgb8(0x4b, 0x59, 0x6e),
-    .border = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x20),
+    .border = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
     .accent = canvas.Color.rgb8(0x00, 0x71, 0xe3),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
     .destructive = canvas.Color.rgb8(0xff, 0x3b, 0x30),
@@ -15403,7 +15403,7 @@ const light_palette = Palette{
     .warning = canvas.Color.rgb8(0xff, 0x95, 0x00),
     .info = canvas.Color.rgb8(0xaf, 0x52, 0xde),
     .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x18),
-    .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
+    .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x38),
 };
 
 pub fn appTokens(model: *const Model) canvas.DesignTokens {
@@ -15426,7 +15426,8 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.shadow = palette.shadow;
     tokens.colors.scrim = palette.scrim;
     tokens.radius = .{ .none = 0, .sm = 6, .md = 10, .lg = 14, .xl = 18 };
-    tokens.blur = .{ .none = 0, .sm = 8, .md = 12, .scrim = 4 };
+    // Disable CPU vImageBoxConvolve scrim/backdrop blur so modal scrolling stays 60-120 FPS and avoids ~48 MB transient blur buffers.
+    tokens.blur = .{ .none = 0, .sm = 0, .md = 0, .scrim = 0 };
     tokens.shadow = .{
         .none = .{ .y = 0, .blur = 0, .spread = 0 },
         .xs = .{ .y = 1, .blur = 3, .spread = 0 },
@@ -15441,6 +15442,9 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
         .spring = .{ .mass = 1, .stiffness = 280, .damping = 26 },
     };
     tokens.metrics.spinner_style = .segmented;
+    tokens.scroll.wheel_multiplier = 1.0;
+    tokens.scroll.deceleration_per_second = 0.14;
+    tokens.scroll.stop_velocity = 4;
     tokens.scroll.overscroll = .rubber_band;
     tokens.typography.body_size = 13.5;
     tokens.typography.button_size = 13;
