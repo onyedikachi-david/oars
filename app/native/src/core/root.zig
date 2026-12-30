@@ -24,3 +24,4 @@ pub const crypto = @import("crypto.zig");
 pub const vault = @import("vault.zig");
 pub const updates = @import("updates.zig");
 pub const backup = @import("backup.zig");
+pub const ai = @import("ai/mod.zig");
