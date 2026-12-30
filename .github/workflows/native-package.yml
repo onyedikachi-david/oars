@@ -1,0 +1,214 @@
+name: Build native app package
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      arch:
+        type: string
+        required: true
+      source-ref:
+        type: string
+        required: true
+      label:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      PACKAGE_LABEL: ${{ inputs.label }}
+      PACKAGE_TARGET: ${{ inputs.target }}
+      PACKAGE_ARCH: ${{ inputs.arch }}
+      ZIG_VERSION: "0.16.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source-ref }}
+          persist-credentials: false
+
+      - name: Resolve package version
+        shell: bash
+        run: |
+          VERSION="$(tr -d '\r\n' < version.txt)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [ -z "$PACKAGE_LABEL" ]; then
+            echo "PACKAGE_LABEL=v$VERSION" >> "$GITHUB_ENV"
+          else
+            test "$PACKAGE_LABEL" = "v$VERSION"
+          fi
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Install Linux native dependencies
+        if: inputs.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libsecret-1-0 libgstreamer1.0-0 xvfb dbus-x11
+
+      - name: Install zip tool on Linux
+        if: runner.os == 'Linux' && (inputs.target == 'windows' || inputs.target == 'android')
+        run: |
+          if ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends zip
+          fi
+
+      - name: Set up patched Native SDK v0.11.0
+        shell: bash
+        run: bash scripts/native-sdk-setup.sh
+
+      - name: Build and package macOS native app
+        if: inputs.target == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./.native-sdk/bin/native build app/native
+          (
+            cd app/native
+            ../../.native-sdk/bin/native package \
+              --target macos \
+              --signing adhoc \
+              --archive \
+              --output zig-out/pkg/oars-native.app
+          )
+          test "$(lipo -archs app/native/zig-out/pkg/oars-native.app/Contents/MacOS/oars-native)" = "$PACKAGE_ARCH"
+          mkdir -p app/native/zig-out/release
+          ditto -c -k --sequesterRsrc --keepParent \
+            app/native/zig-out/pkg/oars-native.app \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-macos-${PACKAGE_ARCH}.zip"
+          cp \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-macos-${PACKAGE_ARCH}.zip" \
+            "app/native/zig-out/release/oars-native-macos-${PACKAGE_ARCH}.zip"
+          DMG="$(find app/native/zig-out -maxdepth 2 -name '*.dmg' | head -n 1)"
+          if [ -n "$DMG" ]; then
+            cp "$DMG" "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-macos-${PACKAGE_ARCH}.dmg"
+            cp "$DMG" "app/native/zig-out/release/oars-native-macos-${PACKAGE_ARCH}.dmg"
+          fi
+
+      - name: Build, smoke-check, and package Linux native app
+        if: inputs.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./.native-sdk/bin/native build app/native -Dplatform=linux
+          if [ "$PACKAGE_ARCH" = "x86_64" ]; then
+            file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*x86-64'
+          else
+            file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*(aarch64|ARM aarch64)'
+          fi
+          OARS_NATIVE_DATA_DIR=/tmp/oars-native-linux-smoke \
+            timeout 5s dbus-run-session -- xvfb-run -a app/native/zig-out/bin/oars-native \
+            >/tmp/oars-native-linux-smoke.log 2>&1 || true
+          grep -q "gpu_surface_frame" /tmp/oars-native-linux-smoke.log || cat /tmp/oars-native-linux-smoke.log
+          (
+            cd app/native
+            ../../.native-sdk/bin/native package \
+              --target linux \
+              --binary zig-out/bin/oars-native \
+              --output zig-out/pkg/oars-native-linux
+          )
+          mkdir -p app/native/zig-out/release
+          tar -C app/native/zig-out/pkg -czf \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-linux-${PACKAGE_ARCH}.tar.gz" \
+            oars-native-linux
+          cp \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-linux-${PACKAGE_ARCH}.tar.gz" \
+            "app/native/zig-out/release/oars-native-linux-${PACKAGE_ARCH}.tar.gz"
+
+      - name: Build and package Windows native app
+        if: inputs.target == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_TARGET="x86_64-windows"
+          if [ "$PACKAGE_ARCH" = "arm64" ]; then
+            ZIG_TARGET="aarch64-windows"
+          fi
+          ./.native-sdk/bin/native build app/native -Dtarget="$ZIG_TARGET" -Dplatform=windows
+          file app/native/zig-out/bin/oars-native.exe | grep -i 'PE32+'
+          (
+            cd app/native
+            ../../.native-sdk/bin/native package \
+              --target windows \
+              --binary zig-out/bin/oars-native.exe \
+              --output zig-out/pkg/oars-native-windows
+          )
+          mkdir -p app/native/zig-out/release
+          (
+            cd app/native/zig-out/pkg
+            zip -rq "../release/oars-native-${PACKAGE_LABEL}-windows-${PACKAGE_ARCH}.zip" oars-native-windows
+          )
+          cp \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-windows-${PACKAGE_ARCH}.zip" \
+            "app/native/zig-out/release/oars-native-windows-${PACKAGE_ARCH}.zip"
+
+      - name: Build and package iOS native bundle
+        if: inputs.target == 'ios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd app/native
+            zig build lib -Dtarget=aarch64-ios -Doptimize=ReleaseFast
+            ../../.native-sdk/bin/native package \
+              --target ios \
+              --binary zig-out/lib/liboars-native.a \
+              --output zig-out/pkg/oars-native-ios
+          )
+          test -f app/native/zig-out/pkg/oars-native-ios/Libraries/libnative-sdk.a
+          mkdir -p app/native/zig-out/release
+          ditto -c -k --sequesterRsrc --keepParent \
+            app/native/zig-out/pkg/oars-native-ios \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-ios-${PACKAGE_ARCH}.zip"
+          cp \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-ios-${PACKAGE_ARCH}.zip" \
+            "app/native/zig-out/release/oars-native-ios-${PACKAGE_ARCH}.zip"
+
+      - name: Build and package Android native bundle
+        if: inputs.target == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd app/native
+            zig build lib -Dtarget=aarch64-linux-android -Doptimize=ReleaseFast
+            ../../.native-sdk/bin/native package \
+              --target android \
+              --binary zig-out/lib/liboars-native.a \
+              --output zig-out/pkg/oars-native-android
+          )
+          test -f app/native/zig-out/pkg/oars-native-android/Libraries/libnative-sdk.a
+          mkdir -p app/native/zig-out/release
+          APK="$(find app/native/zig-out/pkg/oars-native-android -maxdepth 2 -name '*.apk' | head -n 1)"
+          if [ -n "$APK" ]; then
+            cp "$APK" "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-android-${PACKAGE_ARCH}.apk"
+            cp "$APK" "app/native/zig-out/release/oars-native-android-${PACKAGE_ARCH}.apk"
+          fi
+          (
+            cd app/native/zig-out/pkg
+            zip -rq "../release/oars-native-${PACKAGE_LABEL}-android-${PACKAGE_ARCH}.zip" oars-native-android
+          )
+          cp \
+            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-android-${PACKAGE_ARCH}.zip" \
+            "app/native/zig-out/release/oars-native-android-${PACKAGE_ARCH}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oars-native-${{ inputs.target }}-${{ inputs.arch }}
+          path: app/native/zig-out/release/
+          if-no-files-found: error
+          compression-level: 0

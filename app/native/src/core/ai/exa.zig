@@ -1698,7 +1698,10 @@ fn writeAtomically(allocator: std.mem.Allocator, io: std.Io, path: []const u8, b
     var renamed = false;
     defer if (!renamed) cwd.deleteFile(io, tmp) catch {};
     {
-        var file = cwd.createFile(io, tmp, .{ .exclusive = true, .permissions = .fromMode(0o600) }) catch return error.StoreAccess;
+        var file = (if (comptime builtin.os.tag == .windows)
+            cwd.createFile(io, tmp, .{ .exclusive = true })
+        else
+            cwd.createFile(io, tmp, .{ .exclusive = true, .permissions = .fromMode(0o600) })) catch return error.StoreAccess;
         defer file.close(io);
         file.writeStreamingAll(io, bytes) catch return error.StoreAccess;
         file.sync(io) catch return error.StoreAccess;

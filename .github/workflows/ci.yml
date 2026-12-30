@@ -72,10 +72,28 @@ jobs:
         timeout-minutes: 20
         run: scripts/integration-test.sh -Dplatform=null -Dnative-sdk-path="${{ steps.native-sdk.outputs.path }}"
 
+  native-test:
+    name: Native app tests and contract check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Set up patched Native SDK v0.11.0
+        run: bash scripts/native-sdk-setup.sh
+      - name: Run native app tests
+        run: ./.native-sdk/bin/native test app/native -Dplatform=null
+      - name: Check native app model contract and analysis
+        run: ./.native-sdk/bin/native check app/native
+
   release-please:
     name: Prepare release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs:
+      - test
+      - native-test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,9 +113,10 @@ jobs:
 
   release-state:
     name: Resolve release state
-    if: always() && needs.test.result == 'success' && needs.release-please.result != 'cancelled'
+    if: always() && needs.test.result == 'success' && needs.native-test.result == 'success' && needs.release-please.result != 'cancelled'
     needs:
       - test
+      - native-test
       - release-please
     runs-on: ubuntu-latest
     outputs:
@@ -150,12 +169,54 @@ jobs:
       arch: ${{ matrix.arch }}
       source-ref: ${{ github.sha }}
 
+  native-package:
+    name: Native ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-15
+            target: macos
+            arch: arm64
+          - name: macOS Intel
+            os: macos-15-intel
+            target: macos
+            arch: x86_64
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            target: linux
+            arch: x86_64
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+            target: linux
+            arch: arm64
+          - name: Windows x86_64
+            os: ubuntu-24.04
+            target: windows
+            arch: x86_64
+          - name: Windows arm64
+            os: ubuntu-24.04
+            target: windows
+            arch: arm64
+          - name: iOS arm64
+            os: macos-15
+            target: ios
+            arch: arm64
+    uses: ./.github/workflows/native-package.yml
+    with:
+      runner: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      arch: ${{ matrix.arch }}
+      source-ref: ${{ github.sha }}
+
   publish-release:
     name: Attach release packages
     if: needs.release-state.outputs.is_release == 'true'
     needs:
       - release-state
       - package
+      - native-package
     runs-on: ubuntu-latest
     permissions:
       contents: write

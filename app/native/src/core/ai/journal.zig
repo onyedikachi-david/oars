@@ -349,7 +349,10 @@ fn serializeRecord(allocator: std.mem.Allocator, record: *const Record) Error![]
 fn appendLine(io: std.Io, path: []const u8, bytes: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
-    var file = try cwd.createFile(io, path, .{ .truncate = false, .permissions = .fromMode(0o600) });
+    var file = if (comptime builtin.os.tag == .windows)
+        try cwd.createFile(io, path, .{ .truncate = false })
+    else
+        try cwd.createFile(io, path, .{ .truncate = false, .permissions = .fromMode(0o600) });
     defer file.close(io);
     const end = (try file.stat(io)).size;
     try file.writePositionalAll(io, bytes, end);
@@ -358,7 +361,10 @@ fn appendLine(io: std.Io, path: []const u8, bytes: []const u8) !void {
 }
 
 fn writeOwned(io: std.Io, path: []const u8, bytes: []const u8) !void {
-    var file = try std.Io.Dir.cwd().createFile(io, path, .{ .permissions = .fromMode(0o600) });
+    var file = if (comptime builtin.os.tag == .windows)
+        try std.Io.Dir.cwd().createFile(io, path, .{})
+    else
+        try std.Io.Dir.cwd().createFile(io, path, .{ .permissions = .fromMode(0o600) });
     defer file.close(io);
     try file.writeStreamingAll(io, bytes);
     try file.sync(io);
