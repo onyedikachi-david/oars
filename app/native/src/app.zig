@@ -9,8 +9,10 @@ const servers = core.servers;
 const ssh = core.ssh;
 const localfs = core.localfs;
 const sftpmod = core.sftp;
+const logsmod = core.logs;
 pub const workspace = @import("workspace_layout.zig");
 pub const sftp_ops = @import("sftp_ops.zig");
+pub const logs_ops = @import("logs_ops.zig");
 
 pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
 
@@ -32,6 +34,8 @@ var app_io: std.Io = undefined;
 var profile_arena: std.heap.ArenaAllocator = undefined;
 var profile_arena_ready = false;
 var profile_store: servers.Store = undefined;
+var history_journal: ?logs_ops.HistoryJournal = null;
+var history_io_ready = false;
 
 pub const app_permissions = [_][]const u8{ native_sdk.security.permission_command, native_sdk.security.permission_view, native_sdk.security.permission_credentials };
 const shell_views = [_]native_sdk.ShellView{
@@ -90,6 +94,100 @@ const Session = struct {
     files_show_hidden: bool = false,
     files_pending_key: u64 = 0,
     files_pending_op: sftp_ops.OpKind = .list,
+    files_last_path_buf: [1024]u8 = [_]u8{0} ** 1024,
+    files_last_path_len: usize = 0,
+    logs_sources: logs_ops.SourceList = .{},
+    logs_custom_paths: [][]u8 = &.{},
+    logs_selected_path_buf: [1024]u8 = [_]u8{0} ** 1024,
+    logs_selected_path_len: usize = 0,
+    logs_read_output: logs_ops.ReadOutput = .{},
+    logs_error_buf: [256]u8 = [_]u8{0} ** 256,
+    logs_error_len: usize = 0,
+    logs_loading: bool = false,
+    logs_loaded: bool = false,
+    logs_line_count: u32 = logs_ops.default_read_lines,
+    logs_group_filter: logs_ops.SourceGroup = .all,
+    logs_level_filter: logs_ops.LogLevel = .all,
+    logs_following: bool = false,
+    logs_follow_ticks: u32 = 0,
+    logs_pending_key: u64 = 0,
+    logs_pending_op: logs_ops.OpKind = .scan,
+    logs_search_query_buf: [128]u8 = [_]u8{0} ** 128,
+    logs_search_query_len: usize = 0,
+
+    fn setFilesLastPath(self: *Session, path: []const u8) void {
+        const len = @min(path.len, self.files_last_path_buf.len);
+        @memcpy(self.files_last_path_buf[0..len], path[0..len]);
+        self.files_last_path_len = len;
+    }
+
+    fn filesLastPath(self: *const Session) []const u8 {
+        return self.files_last_path_buf[0..self.files_last_path_len];
+    }
+
+    fn logsSelectedPath(self: *const Session) []const u8 {
+        return self.logs_selected_path_buf[0..self.logs_selected_path_len];
+    }
+
+    fn setLogsSelectedPath(self: *Session, path: []const u8) void {
+        const len = @min(path.len, self.logs_selected_path_buf.len);
+        @memcpy(self.logs_selected_path_buf[0..len], path[0..len]);
+        self.logs_selected_path_len = len;
+    }
+
+    fn logsError(self: *const Session) []const u8 {
+        return self.logs_error_buf[0..self.logs_error_len];
+    }
+
+    fn setLogsError(self: *Session, msg: []const u8) void {
+        const len = @min(msg.len, self.logs_error_buf.len);
+        @memcpy(self.logs_error_buf[0..len], msg[0..len]);
+        self.logs_error_len = len;
+    }
+
+    fn logsSearchQuery(self: *const Session) []const u8 {
+        return self.logs_search_query_buf[0..self.logs_search_query_len];
+    }
+
+    fn setLogsSearchQuery(self: *Session, q: []const u8) void {
+        const len = @min(q.len, self.logs_search_query_buf.len);
+        @memcpy(self.logs_search_query_buf[0..len], q[0..len]);
+        self.logs_search_query_len = len;
+    }
+
+    fn selectedLogSource(self: *const Session) ?*const logs_ops.SourceRow {
+        const path = self.logsSelectedPath();
+        if (path.len == 0) return null;
+        for (self.logs_sources.rows) |*row| {
+            if (std.mem.eql(u8, row.path, path)) return row;
+        }
+        return null;
+    }
+
+    fn addCustomLogPath(self: *Session, path: []const u8) !bool {
+        try logsmod.validatePath(path);
+        for (self.logs_custom_paths) |existing| {
+            if (std.mem.eql(u8, existing, path)) return false;
+        }
+        const alloc = std.heap.page_allocator;
+        const copy = try alloc.dupe(u8, path);
+        errdefer alloc.free(copy);
+        var next = try alloc.alloc([]u8, self.logs_custom_paths.len + 1);
+        if (self.logs_custom_paths.len > 0) {
+            @memcpy(next[0..self.logs_custom_paths.len], self.logs_custom_paths);
+            alloc.free(self.logs_custom_paths);
+        }
+        next[next.len - 1] = copy;
+        self.logs_custom_paths = next;
+        return true;
+    }
+
+    fn clearLogsCustomPaths(self: *Session) void {
+        const alloc = std.heap.page_allocator;
+        for (self.logs_custom_paths) |p| alloc.free(p);
+        if (self.logs_custom_paths.len > 0) alloc.free(self.logs_custom_paths);
+        self.logs_custom_paths = &.{};
+    }
 
     fn filesPath(self: *const Session) []const u8 {
         return if (self.files_path_len == 0) "." else self.files_path_buf[0..self.files_path_len];
@@ -201,6 +299,19 @@ const Session = struct {
         self.files_loaded = false;
         self.files_truncated = false;
         self.files_pending_key = 0;
+        self.files_last_path_len = 0;
+        const alloc = std.heap.page_allocator;
+        self.logs_sources.deinit(alloc);
+        self.clearLogsCustomPaths();
+        self.logs_read_output.deinit(alloc);
+        self.logs_selected_path_len = 0;
+        self.logs_error_len = 0;
+        self.logs_loading = false;
+        self.logs_loaded = false;
+        self.logs_following = false;
+        self.logs_follow_ticks = 0;
+        self.logs_pending_key = 0;
+        self.logs_search_query_len = 0;
     }
 };
 
@@ -278,6 +389,7 @@ pub const PaneView = struct {
     is_monitor: bool = false,
     is_files: bool = false,
     is_logs: bool = false,
+    is_history: bool = false,
     views_menu_shown: bool = false,
     pane_menu_shown: bool = false,
     has_group_tabs: bool = false,
@@ -301,6 +413,34 @@ pub const PaneView = struct {
     files_show_hidden: bool = false,
     files_hidden_label: []const u8 = "Show hidden",
     files_count: u32 = 0,
+    logs_loading: bool = false,
+    logs_has_error: bool = false,
+    logs_error_text: []const u8 = "",
+    logs_selected_path: []const u8 = "",
+    logs_has_selected: bool = false,
+    logs_sources_count: u32 = 0,
+    logs_lines_count: u32 = 0,
+    logs_sources_empty: bool = true,
+    logs_sources_empty_text: []const u8 = "Connect and scan to discover remote log files.",
+    logs_lines_empty: bool = true,
+    logs_lines_empty_text: []const u8 = "Select a log source to inspect its lines.",
+    logs_binary: bool = false,
+    logs_limited: bool = false,
+    logs_following: bool = false,
+    logs_follow_label: []const u8 = "Follow",
+    logs_group_all: bool = true,
+    logs_group_web: bool = false,
+    logs_group_runtime: bool = false,
+    logs_group_system: bool = false,
+    logs_group_custom: bool = false,
+    logs_level_all: bool = true,
+    logs_level_err: bool = false,
+    logs_level_warn: bool = false,
+    logs_level_info: bool = false,
+    logs_level_debug: bool = false,
+    logs_lines_200: bool = true,
+    logs_lines_500: bool = false,
+    logs_lines_1000: bool = false,
 };
 
 pub const GroupTabView = struct {
@@ -339,6 +479,68 @@ pub const LocalFileRow = struct {
     icon: []const u8 = "file-text",
     is_dir: bool = false,
     is_file: bool = false,
+};
+
+pub const LogSourceViewRow = struct {
+    index: usize = 0,
+    path: []const u8 = "",
+    name: []const u8 = "",
+    group: []const u8 = "",
+    size_text: []const u8 = "",
+    age_text: []const u8 = "",
+    readable: bool = true,
+    selected: bool = false,
+};
+
+pub const LogLineViewRow = struct {
+    index: usize = 0,
+    number: u32 = 0,
+    text: []const u8 = "",
+    is_err: bool = false,
+    is_warn: bool = false,
+    is_info: bool = false,
+    is_debug: bool = false,
+};
+
+pub const HistoryViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    server_id: []u8 = &.{},
+    server_name: []u8 = &.{},
+    kind: []u8 = &.{},
+    command: []u8 = &.{},
+    output_snippet: []u8 = &.{},
+    exit_text: []u8 = &.{},
+    duration_text: []u8 = &.{},
+    time_text: []u8 = &.{},
+    has_snippet: bool = false,
+    exit_ok: bool = false,
+    exit_failed: bool = false,
+    redacted: bool = false,
+};
+
+pub const AuditViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    action_type: []u8 = &.{},
+    target: []u8 = &.{},
+    commands: []u8 = &.{},
+    result: []u8 = &.{},
+    detail: []u8 = &.{},
+    time_text: []u8 = &.{},
+    has_detail: bool = false,
+    has_commands: bool = false,
+    result_ok: bool = true,
+    result_failed: bool = false,
+};
+
+pub const RecentActivityRow = struct {
+    index: usize = 0,
+    title: []u8 = &.{},
+    subtitle: []u8 = &.{},
+    badge: []u8 = &.{},
+    is_ok: bool = true,
+    is_failed: bool = false,
 };
 
 pub const FilesDialogKind = enum { none, mkdir, rename, delete, goto_path };
@@ -407,6 +609,36 @@ pub const Msg = union(enum) {
     local_open_entry: usize,
     local_go_up,
     local_refresh,
+    logs_scan_pane: u64,
+    logs_refresh_pane: u64,
+    logs_select_source: usize,
+    logs_group_all: u64,
+    logs_group_web: u64,
+    logs_group_runtime: u64,
+    logs_group_system: u64,
+    logs_group_custom: u64,
+    logs_custom_path_edit: canvas.TextInputEvent,
+    logs_add_custom_path: u64,
+    logs_search_edit: canvas.TextInputEvent,
+    logs_search_submit: u64,
+    logs_level_all: u64,
+    logs_level_err: u64,
+    logs_level_warn: u64,
+    logs_level_info: u64,
+    logs_level_debug: u64,
+    logs_lines_200: u64,
+    logs_lines_500: u64,
+    logs_lines_1000: u64,
+    logs_toggle_follow: u64,
+    logs_clear_source: u64,
+    history_tab_commands,
+    history_tab_audit,
+    history_search_edit: canvas.TextInputEvent,
+    history_refresh,
+    history_replay: usize,
+    history_export_csv,
+    history_export_json,
+    history_clear,
     open_add_profile,
     open_edit_profile,
     close_editor,
@@ -499,7 +731,6 @@ pub const Msg = union(enum) {
         "show_backups_view",
         "show_ai",
         "show_vnc",
-        "show_history",
         "show_agent",
     };
 };
@@ -608,9 +839,29 @@ pub const Model = struct {
     file_editor_error_buf: [256]u8 = [_]u8{0} ** 256,
     file_editor_error_len: usize = 0,
     file_editor_buffer: canvas.TextBuffer(32 * 1024) = .{},
+    logs_search_buffer: canvas.TextBuffer(128) = .{},
+    logs_custom_path_buffer: canvas.TextBuffer(256) = .{},
+    history_search_buffer: canvas.TextBuffer(128) = .{},
+    history_tab_is_audit: bool = false,
+    history_confirm_clear: bool = false,
+    logs_source_rows_data: []LogSourceViewRow = &.{},
+    logs_line_rows_data: []LogLineViewRow = &.{},
+    history_rows_data: []HistoryViewRow = &.{},
+    audit_rows_data: []AuditViewRow = &.{},
+    recent_activity_rows_data: []RecentActivityRow = &.{},
 
     pub const view_unbound = .{
         "route",
+        "logs_search_buffer",
+        "logs_custom_path_buffer",
+        "history_search_buffer",
+        "history_tab_is_audit",
+        "history_confirm_clear",
+        "logs_source_rows_data",
+        "logs_line_rows_data",
+        "history_rows_data",
+        "audit_rows_data",
+        "recent_activity_rows_data",
         "ping_len",
         "ping_buffer",
         "connection_note",
@@ -1581,6 +1832,71 @@ pub const Model = struct {
         if (model.focused_pane_id != 0) return "Focus mode · Press Escape or click Exit focus to restore workspace";
         return "Drag a header to split or group · Double-click to focus";
     }
+
+    pub fn logs_source_rows(model: *const Model) []const LogSourceViewRow {
+        return model.logs_source_rows_data;
+    }
+
+    pub fn logs_line_rows(model: *const Model) []const LogLineViewRow {
+        return model.logs_line_rows_data;
+    }
+
+    pub fn logs_search_text(model: *const Model) []const u8 {
+        return model.logs_search_buffer.text();
+    }
+
+    pub fn logs_custom_path_text(model: *const Model) []const u8 {
+        return model.logs_custom_path_buffer.text();
+    }
+
+    pub fn history_rows(model: *const Model) []const HistoryViewRow {
+        return model.history_rows_data;
+    }
+
+    pub fn audit_rows(model: *const Model) []const AuditViewRow {
+        return model.audit_rows_data;
+    }
+
+    pub fn recent_activity_rows(model: *const Model) []const RecentActivityRow {
+        return model.recent_activity_rows_data;
+    }
+
+    pub fn history_search_text(model: *const Model) []const u8 {
+        return model.history_search_buffer.text();
+    }
+
+    pub fn history_showing_commands(model: *const Model) bool {
+        return !model.history_tab_is_audit;
+    }
+
+    pub fn history_showing_audit(model: *const Model) bool {
+        return model.history_tab_is_audit;
+    }
+
+    pub fn history_rows_empty(model: *const Model) bool {
+        return model.history_rows_data.len == 0;
+    }
+
+    pub fn audit_rows_empty(model: *const Model) bool {
+        return model.audit_rows_data.len == 0;
+    }
+
+    pub fn recent_activity_empty(model: *const Model) bool {
+        return model.recent_activity_rows_data.len == 0;
+    }
+
+    pub fn history_count(model: *const Model) u32 {
+        return @intCast(model.history_rows_data.len);
+    }
+
+    pub fn audit_count(model: *const Model) u32 {
+        return @intCast(model.audit_rows_data.len);
+    }
+
+    pub fn history_clear_label(model: *const Model) []const u8 {
+        if (model.history_confirm_clear) return "Confirm clear";
+        return if (model.history_tab_is_audit) "Clear audit" else "Clear history";
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -1718,6 +2034,7 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .is_monitor = slot.view == .monitor,
         .is_files = slot.view == .files,
         .is_logs = slot.view == .logs,
+        .is_history = slot.view == .history,
         .views_menu_shown = model.views_menu_pane_id == pane_id,
         .pane_menu_shown = model.pane_menu_pane_id == pane_id,
         .has_group_tabs = group.len > 1 and !focused,
@@ -1746,6 +2063,48 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .files_show_hidden = session.files_show_hidden,
         .files_hidden_label = if (session.files_show_hidden) "Hide dotfiles" else "Show hidden",
         .files_count = @intCast(session.files_rows.len),
+        .logs_loading = session.logs_loading,
+        .logs_has_error = session.logs_error_len > 0,
+        .logs_error_text = session.logsError(),
+        .logs_selected_path = session.logsSelectedPath(),
+        .logs_has_selected = session.logs_selected_path_len > 0,
+        .logs_sources_count = if (active) @intCast(model.logs_source_rows_data.len) else @intCast(session.logs_sources.rows.len),
+        .logs_lines_count = if (active) @intCast(model.logs_line_rows_data.len) else @intCast(session.logs_read_output.lines.len),
+        .logs_sources_empty = if (active) model.logs_source_rows_data.len == 0 else session.logs_sources.rows.len == 0,
+        .logs_sources_empty_text = if (session.state != .ready and session.logs_sources.rows.len == 0)
+            "Connect and click Scan to discover remote log files."
+        else if (session.logs_loading)
+            "Scanning log sources..."
+        else if (session.logs_sources.rows.len > 0)
+            "No log sources match the selected group."
+        else
+            "No log sources discovered yet.",
+        .logs_lines_empty = if (active) model.logs_line_rows_data.len == 0 else session.logs_read_output.lines.len == 0,
+        .logs_lines_empty_text = if (session.logs_selected_path_len == 0)
+            "Select a log source on the left to inspect its lines."
+        else if (session.logs_loading)
+            "Loading log lines..."
+        else if (session.logs_read_output.lines.len > 0)
+            "No lines match the active level or search filter."
+        else
+            "Log file is empty.",
+        .logs_binary = session.logs_read_output.binary,
+        .logs_limited = session.logs_read_output.limited,
+        .logs_following = session.logs_following,
+        .logs_follow_label = if (session.logs_following) "Following" else "Follow",
+        .logs_group_all = session.logs_group_filter == .all,
+        .logs_group_web = session.logs_group_filter == .web,
+        .logs_group_runtime = session.logs_group_filter == .runtime,
+        .logs_group_system = session.logs_group_filter == .system,
+        .logs_group_custom = session.logs_group_filter == .custom,
+        .logs_level_all = session.logs_level_filter == .all,
+        .logs_level_err = session.logs_level_filter == .err,
+        .logs_level_warn = session.logs_level_filter == .warn,
+        .logs_level_info = session.logs_level_filter == .info,
+        .logs_level_debug = session.logs_level_filter == .debug,
+        .logs_lines_200 = session.logs_line_count == 200,
+        .logs_lines_500 = session.logs_line_count == 500,
+        .logs_lines_1000 = session.logs_line_count == 1000,
     };
 }
 
@@ -1976,6 +2335,7 @@ fn rebuildFleetRows(model: *Model) void {
 }
 
 fn refreshShell(model: *Model) void {
+    syncActiveLogsView(model);
     rebuildTabs(model);
     rebuildFleetRows(model);
     rebuildWorkspaceSlots(model);
@@ -1994,7 +2354,11 @@ fn setSection(model: *Model, section: Section) void {
     model.active_tab = max_tabs;
     model.focused_pane_id = 0;
     model.palette_open = false;
+    model.history_confirm_clear = false;
     closeWorkspaceMenus(model);
+    if (section == .overview or section == .activity) {
+        rebuildHistoryAndAuditViews(model);
+    }
     refreshShell(model);
 }
 
@@ -2090,11 +2454,14 @@ fn activateTab(model: *Model, index: usize) void {
     model.selected = model.tabs[index].server_id;
     model.route = model.tabs[index].view;
     model.palette_open = false;
+    model.history_confirm_clear = false;
+    model.logs_search_buffer.set(model.tabs[index].session.logsSearchQuery());
     closeWorkspaceMenus(model);
     const pane_id = model.tabs[index].session.terminal_key;
     if (model.focused_pane_id != 0) model.focused_pane_id = pane_id;
     model.workspace_layout.activatePane(pane_id);
     model.workspace_page = model.workspace_layout.findPageForPane(pane_id);
+    if (model.tabs[index].view == .history) rebuildHistoryAndAuditViews(model);
     refreshShell(model);
 }
 
@@ -2113,6 +2480,7 @@ fn closeTab(model: *Model, index: usize) void {
     if (model.pane_menu_pane_id == key) model.pane_menu_pane_id = 0;
     if (model.files_dialog_pane_id == key) model.files_dialog_kind = .none;
     if (model.file_editor_pane_id == key) model.file_editor_open = false;
+    clearLogsViewRows(model);
     retireSessionConnection(model, session, "");
     session.deinit();
     releaseTerminalKey(model, key);
@@ -2151,6 +2519,16 @@ fn setViewForTab(model: *Model, index: usize, view: Route) void {
     }
     if (view == .files and model.tabs[index].session.state == .ready and !model.tabs[index].session.files_loaded) {
         requestSftpList(model, &model.tabs[index].session, model.tabs[index].session.filesPath());
+    }
+    if (view == .logs) {
+        model.logs_search_buffer.set(model.tabs[index].session.logsSearchQuery());
+        if (model.tabs[index].session.state == .ready and !model.tabs[index].session.logs_loaded and model.tabs[index].session.logs_pending_key == 0) {
+            requestLogsScan(model, &model.tabs[index].session);
+        }
+    }
+    if (view == .history) {
+        model.history_confirm_clear = false;
+        rebuildHistoryAndAuditViews(model);
     }
     refreshShell(model);
 }
@@ -2436,6 +2814,10 @@ const Connection = struct {
     sftp_request: ?sftp_ops.Request = null,
     sftp_response: ?sftp_ops.Response = null,
     sftp_next_key: u64 = 1,
+    logs_mutex: std.atomic.Mutex = .unlocked,
+    logs_request: ?logs_ops.Request = null,
+    logs_response: ?logs_ops.Response = null,
+    logs_next_key: u64 = 1,
 
     fn create(allocator: std.mem.Allocator) !*Connection {
         const self = try allocator.create(Connection);
@@ -2446,6 +2828,8 @@ const Connection = struct {
     fn destroy(self: *Connection) void {
         if (self.sftp_request) |*req| req.deinit(self.allocator);
         if (self.sftp_response) |*resp| resp.deinit(self.allocator);
+        if (self.logs_request) |*req| req.deinit(self.allocator);
+        if (self.logs_response) |*resp| resp.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -2507,6 +2891,86 @@ const Connection = struct {
         defer req.deinit(self.allocator);
         const resp = sftp_ops.execute(self.allocator, io, session, &self.stop, &req);
         self.setSftpResponse(resp);
+        return true;
+    }
+
+    fn sendLogs(
+        self: *Connection,
+        kind: logs_ops.OpKind,
+        path: []const u8,
+        query: []const u8,
+        lines: u32,
+        extra_paths: []const []const u8,
+        expected_size: u64,
+        expected_mtime: u64,
+        expected_mode: u32,
+    ) !u64 {
+        lockSpin(&self.logs_mutex);
+        defer self.logs_mutex.unlock();
+        if (self.logs_request != null or self.logs_response != null) return error.Busy;
+        const owned_path: []u8 = if (path.len > 0) try self.allocator.dupe(u8, path) else &.{};
+        errdefer if (owned_path.len > 0) self.allocator.free(owned_path);
+        const owned_query: []u8 = if (query.len > 0) try self.allocator.dupe(u8, query) else &.{};
+        errdefer if (owned_query.len > 0) self.allocator.free(owned_query);
+
+        var owned_extra: [][]u8 = &.{};
+        if (extra_paths.len > 0) {
+            owned_extra = try self.allocator.alloc([]u8, extra_paths.len);
+            var copied: usize = 0;
+            errdefer {
+                for (owned_extra[0..copied]) |item| self.allocator.free(item);
+                self.allocator.free(owned_extra);
+            }
+            for (extra_paths, 0..) |p, idx| {
+                owned_extra[idx] = try self.allocator.dupe(u8, p);
+                copied += 1;
+            }
+        }
+
+        const key = self.logs_next_key;
+        self.logs_next_key +%= 1;
+        self.logs_request = .{
+            .key = key,
+            .kind = kind,
+            .path = owned_path,
+            .query = owned_query,
+            .lines = lines,
+            .extra_paths = owned_extra,
+            .expected_size = expected_size,
+            .expected_mtime = expected_mtime,
+            .expected_mode = expected_mode,
+        };
+        return key;
+    }
+
+    fn takeLogsRequest(self: *Connection) ?logs_ops.Request {
+        lockSpin(&self.logs_mutex);
+        defer self.logs_mutex.unlock();
+        const req = self.logs_request orelse return null;
+        self.logs_request = null;
+        return req;
+    }
+
+    fn setLogsResponse(self: *Connection, response: logs_ops.Response) void {
+        lockSpin(&self.logs_mutex);
+        defer self.logs_mutex.unlock();
+        if (self.logs_response) |*old| old.deinit(self.allocator);
+        self.logs_response = response;
+    }
+
+    fn takeLogsResponse(self: *Connection) ?logs_ops.Response {
+        lockSpin(&self.logs_mutex);
+        defer self.logs_mutex.unlock();
+        const resp = self.logs_response orelse return null;
+        self.logs_response = null;
+        return resp;
+    }
+
+    fn processLogs(self: *Connection, io: std.Io, session: *ssh.Session) bool {
+        var req = self.takeLogsRequest() orelse return false;
+        defer req.deinit(self.allocator);
+        const resp = logs_ops.execute(self.allocator, io, session, &self.stop, &req);
+        self.setLogsResponse(resp);
         return true;
     }
 
@@ -2947,6 +3411,7 @@ const Connection = struct {
 
             self.processExec(io, &session);
             if (self.processSftp(io, &session)) worked = true;
+            if (self.processLogs(io, &session)) worked = true;
 
             if (self.takeResize()) |size| {
                 channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
@@ -3051,6 +3516,9 @@ fn retireSessionConnection(model: *Model, session: *Session, status: []const u8)
     if (app_handle) |app| app.feedTerminalExit(session.terminal_key);
     session.trust_shown = false;
     session.monitor_pending = false;
+    session.logs_pending_key = 0;
+    session.logs_loading = false;
+    session.logs_following = false;
     session.clearPendingCredential();
     if (status.len > 0) {
         session.setState(.offline, status);
@@ -3421,6 +3889,7 @@ fn dispatchSftp(
     };
     session.files_pending_key = key;
     session.files_pending_op = kind;
+    session.setFilesLastPath(path);
     session.files_loading = true;
     session.files_error_len = 0;
     return true;
@@ -3577,6 +4046,7 @@ fn handleSftpResponse(model: *Model, session: *Session, resp_value: sftp_ops.Res
                 model.file_editor_dirty = false;
                 model.file_editor_error_len = 0;
             }
+            recordAuditEvent(model, "sftp.save", findServerIdForSession(model, session), session.filesLastPath(), "ok", "Saved remote file");
             noticeSession(model, session, "File saved");
             showToast(model, "File saved");
             requestSftpList(model, session, session.filesPath());
@@ -3592,6 +4062,7 @@ fn handleSftpResponse(model: *Model, session: *Session, resp_value: sftp_ops.Res
             requestSftpList(model, session, session.filesPath());
         },
         .remove => {
+            recordAuditEvent(model, "sftp.delete", findServerIdForSession(model, session), session.filesLastPath(), "ok", "Deleted remote item");
             noticeSession(model, session, "Deleted");
             showToast(model, "Deleted");
             requestSftpList(model, session, session.filesPath());
@@ -3606,6 +4077,609 @@ fn handleSftpResponse(model: *Model, session: *Session, resp_value: sftp_ops.Res
             showToast(model, "Download complete");
             if (model.local_files_open) reloadLocalFiles(model);
         },
+    }
+}
+
+fn findServerIdForSession(model: *const Model, session: *const Session) []const u8 {
+    for (0..model.tabs_len) |i| {
+        if (model.tabs[i].session.terminal_key == session.terminal_key) return model.tabs[i].server_id;
+    }
+    return "";
+}
+
+fn clearLogsViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.logs_source_rows_data.len > 0) alloc.free(model.logs_source_rows_data);
+    model.logs_source_rows_data = &.{};
+    if (model.logs_line_rows_data.len > 0) alloc.free(model.logs_line_rows_data);
+    model.logs_line_rows_data = &.{};
+}
+
+fn syncActiveLogsView(model: *Model) void {
+    clearLogsViewRows(model);
+    const session = model.activeSession() orelse return;
+    const alloc = std.heap.page_allocator;
+
+    if (session.logs_sources.rows.len > 0) {
+        const matched = logs_ops.filterSources(alloc, session.logs_sources.rows, session.logs_group_filter, "") catch &.{};
+        defer if (matched.len > 0) alloc.free(matched);
+        if (matched.len > 0) {
+            if (alloc.alloc(LogSourceViewRow, matched.len)) |rows| {
+                const selected_path = session.logsSelectedPath();
+                for (matched, 0..) |src_idx, out_idx| {
+                    const src = &session.logs_sources.rows[src_idx];
+                    rows[out_idx] = .{
+                        .index = src_idx,
+                        .path = src.path,
+                        .name = src.name,
+                        .group = src.group,
+                        .size_text = src.sizeText(),
+                        .age_text = src.ageText(),
+                        .readable = src.readable,
+                        .selected = selected_path.len > 0 and std.mem.eql(u8, src.path, selected_path),
+                    };
+                }
+                model.logs_source_rows_data = rows;
+            } else |_| {}
+        }
+    }
+
+    if (session.logs_read_output.lines.len > 0 and !session.logs_read_output.binary) {
+        const query = std.mem.trim(u8, session.logsSearchQuery(), " \t\r\n");
+        const matched = logs_ops.filterLines(alloc, session.logs_read_output.lines, .{
+            .level = session.logs_level_filter,
+            .query = query,
+            .case_sensitive = false,
+        }) catch &.{};
+        defer if (matched.len > 0) alloc.free(matched);
+        if (matched.len > 0) {
+            if (alloc.alloc(LogLineViewRow, matched.len)) |rows| {
+                for (matched, 0..) |line_idx, out_idx| {
+                    const line = &session.logs_read_output.lines[line_idx];
+                    rows[out_idx] = .{
+                        .index = out_idx,
+                        .number = line.number,
+                        .text = line.text,
+                        .is_err = line.level == .err,
+                        .is_warn = line.level == .warn,
+                        .is_info = line.level == .info,
+                        .is_debug = line.level == .debug or line.level == .trace,
+                    };
+                }
+                model.logs_line_rows_data = rows;
+            } else |_| {}
+        }
+    }
+}
+
+fn dispatchLogs(
+    model: *Model,
+    session: *Session,
+    kind: logs_ops.OpKind,
+    path: []const u8,
+    query: []const u8,
+    lines: u32,
+    expected_size: u64,
+    expected_mtime: u64,
+    expected_mode: u32,
+) bool {
+    const connection = session.connection orelse {
+        session.setLogsError("Connect first to inspect remote logs");
+        noticeSession(model, session, "Connect first");
+        return false;
+    };
+    if (session.logs_pending_key != 0) {
+        noticeSession(model, session, "A log operation is already running");
+        return false;
+    }
+    var extra_buf: [64][]const u8 = undefined;
+    var extra_len: usize = 0;
+    if (kind == .scan) {
+        for (session.logs_custom_paths) |p| {
+            if (extra_len == extra_buf.len) break;
+            extra_buf[extra_len] = p;
+            extra_len += 1;
+        }
+    }
+    const key = connection.sendLogs(
+        kind,
+        path,
+        query,
+        lines,
+        extra_buf[0..extra_len],
+        expected_size,
+        expected_mtime,
+        expected_mode,
+    ) catch |err| {
+        const msg = if (err == error.Busy) "Logs worker is busy" else "Cannot start logs request";
+        session.setLogsError(msg);
+        noticeSession(model, session, msg);
+        return false;
+    };
+    session.logs_pending_key = key;
+    session.logs_pending_op = kind;
+    session.logs_loading = true;
+    session.logs_error_len = 0;
+    return true;
+}
+
+fn requestLogsScan(model: *Model, session: *Session) void {
+    _ = dispatchLogs(model, session, .scan, "", "", session.logs_line_count, 0, 0, 0);
+}
+
+fn requestLogsRead(model: *Model, session: *Session) void {
+    const path = session.logsSelectedPath();
+    if (path.len == 0) return;
+    const count = logs_ops.normalizeLineCount(session.logs_line_count);
+    _ = dispatchLogs(model, session, .read, path, "", count, 0, 0, 0);
+}
+
+fn requestLogsSearch(model: *Model, session: *Session, query: []const u8) void {
+    const path = session.logsSelectedPath();
+    if (path.len == 0) return;
+    const trimmed = std.mem.trim(u8, query, " \t\r\n");
+    if (trimmed.len == 0) {
+        requestLogsRead(model, session);
+        return;
+    }
+    _ = dispatchLogs(model, session, .search, path, trimmed, session.logs_line_count, 0, 0, 0);
+}
+
+fn requestLogsClear(model: *Model, session: *Session) void {
+    const src = session.selectedLogSource() orelse {
+        session.setLogsError("Select a scanned log source before clearing");
+        showToast(model, "Select a scanned log source first");
+        return;
+    };
+    if (!src.readable) {
+        session.setLogsError("Log file is not readable");
+        showToast(model, "Log file is not readable");
+        return;
+    }
+    _ = dispatchLogs(model, session, .clear, src.path, "", session.logs_line_count, src.size, src.mtime_epoch, src.mode);
+}
+
+fn handleLogsResponse(model: *Model, session: *Session, resp_value: logs_ops.Response) void {
+    var resp = resp_value;
+    const alloc = std.heap.page_allocator;
+    defer resp.deinit(alloc);
+
+    if (resp.key != session.logs_pending_key) return;
+    session.logs_pending_key = 0;
+    session.logs_loading = false;
+
+    if (!resp.ok) {
+        const err_msg = if (resp.error_text.len > 0) resp.error_text else "Log operation failed";
+        session.setLogsError(err_msg);
+        noticeSession(model, session, err_msg);
+        showToast(model, err_msg);
+        return;
+    }
+
+    switch (resp.kind) {
+        .scan => {
+            clearLogsViewRows(model);
+            session.logs_sources.deinit(alloc);
+            session.logs_sources = resp.sources;
+            resp.sources = .{};
+            session.logs_loaded = true;
+            session.logs_error_len = 0;
+            noticeSession(model, session, "Log sources discovered");
+            if (session.logs_selected_path_len == 0) {
+                for (session.logs_sources.rows) |*src| {
+                    if (src.readable) {
+                        session.setLogsSelectedPath(src.path);
+                        requestLogsRead(model, session);
+                        break;
+                    }
+                }
+            }
+        },
+        .read, .search => {
+            clearLogsViewRows(model);
+            session.logs_read_output.deinit(alloc);
+            session.logs_read_output = resp.read_output;
+            resp.read_output = .{};
+            session.logs_error_len = 0;
+            noticeSession(model, session, if (resp.kind == .search) "Log search complete" else "Log lines loaded");
+        },
+        .clear => {
+            recordAuditEvent(model, "logs.clear", findServerIdForSession(model, session), session.logsSelectedPath(), "ok", "Truncated remote log");
+            noticeSession(model, session, "Log file cleared");
+            showToast(model, "Log file cleared");
+            requestLogsRead(model, session);
+        },
+    }
+}
+
+pub fn initHistoryJournalForDir(io: std.Io, dir: []const u8) !void {
+    if (history_journal) |*j| j.deinit();
+    app_io = io;
+    history_io_ready = true;
+    const len = @min(dir.len, data_dir_storage.len);
+    @memcpy(data_dir_storage[0..len], dir[0..len]);
+    data_dir = data_dir_storage[0..len];
+    history_journal = try logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir);
+}
+
+pub fn deinitHistoryJournal() void {
+    if (history_journal) |*j| {
+        j.deinit();
+        history_journal = null;
+    }
+    history_io_ready = false;
+}
+
+fn clearHistoryViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.history_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.server_id.len > 0) alloc.free(row.server_id);
+        if (row.server_name.len > 0) alloc.free(row.server_name);
+        if (row.kind.len > 0) alloc.free(row.kind);
+        if (row.command.len > 0) alloc.free(row.command);
+        if (row.output_snippet.len > 0) alloc.free(row.output_snippet);
+        if (row.exit_text.len > 0) alloc.free(row.exit_text);
+        if (row.duration_text.len > 0) alloc.free(row.duration_text);
+        if (row.time_text.len > 0) alloc.free(row.time_text);
+    }
+    if (model.history_rows_data.len > 0) alloc.free(model.history_rows_data);
+    model.history_rows_data = &.{};
+}
+
+fn clearAuditViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.audit_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.action_type.len > 0) alloc.free(row.action_type);
+        if (row.target.len > 0) alloc.free(row.target);
+        if (row.commands.len > 0) alloc.free(row.commands);
+        if (row.result.len > 0) alloc.free(row.result);
+        if (row.detail.len > 0) alloc.free(row.detail);
+        if (row.time_text.len > 0) alloc.free(row.time_text);
+    }
+    if (model.audit_rows_data.len > 0) alloc.free(model.audit_rows_data);
+    model.audit_rows_data = &.{};
+}
+
+fn clearRecentActivityRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.recent_activity_rows_data) |row| {
+        if (row.title.len > 0) alloc.free(row.title);
+        if (row.subtitle.len > 0) alloc.free(row.subtitle);
+        if (row.badge.len > 0) alloc.free(row.badge);
+    }
+    if (model.recent_activity_rows_data.len > 0) alloc.free(model.recent_activity_rows_data);
+    model.recent_activity_rows_data = &.{};
+}
+
+pub fn deinitModelViews(model: *Model) void {
+    clearLogsViewRows(model);
+    clearHistoryViewRows(model);
+    clearAuditViewRows(model);
+    clearRecentActivityRows(model);
+    clearLocalRows(model);
+}
+
+fn formatTimestampRelative(io: std.Io, ts_ns: i64, buf: *[32]u8) []const u8 {
+    if (ts_ns <= 0) return "just now";
+    const now_ns: i128 = std.Io.Timestamp.now(io, .real).nanoseconds;
+    const entry_ns: i128 = ts_ns;
+    if (now_ns <= entry_ns) return "just now";
+    const diff_sec_i128 = @divTrunc(now_ns - entry_ns, std.time.ns_per_s);
+    if (diff_sec_i128 < 5) return "just now";
+    const diff_sec: u64 = @intCast(diff_sec_i128);
+    var age_buf: [24]u8 = undefined;
+    const age = logs_ops.formatAge(diff_sec, &age_buf);
+    const len = @min(age.len, buf.len);
+    @memcpy(buf[0..len], age[0..len]);
+    return buf[0..len];
+}
+
+fn resolveServerLabel(model: *const Model, server_id: []const u8) []const u8 {
+    if (server_id.len == 0) return "workspace";
+    const found = findServer(model, server_id);
+    if (found.id.len > 0) return found.name;
+    return server_id;
+}
+
+pub fn recordHistoryCommand(model: *Model, input: logs_ops.CommandRecordInput) void {
+    if (!history_io_ready) return;
+    const journal = &(history_journal orelse return);
+    _ = journal.recordCommand(app_io, input) catch return;
+    rebuildHistoryAndAuditViews(model);
+}
+
+pub fn recordAuditEvent(
+    model: *Model,
+    action_type: []const u8,
+    target: []const u8,
+    commands: []const u8,
+    result: []const u8,
+    detail: []const u8,
+) void {
+    if (!history_io_ready) return;
+    const journal = &(history_journal orelse return);
+    journal.recordAudit(app_io, .{
+        .action_type = action_type,
+        .target = target,
+        .commands = commands,
+        .result = result,
+        .detail = detail,
+    }) catch return;
+    rebuildHistoryAndAuditViews(model);
+}
+
+pub fn rebuildHistoryAndAuditViews(model: *Model) void {
+    clearHistoryViewRows(model);
+    clearAuditViewRows(model);
+    clearRecentActivityRows(model);
+
+    if (!history_io_ready) return;
+    const journal = &(history_journal orelse return);
+    const alloc = std.heap.page_allocator;
+
+    const scoped_server: ?[]const u8 = if (model.has_active_tab() and model.route == .history and model.selected.len > 0)
+        model.selected
+    else
+        null;
+    const query_trimmed = std.mem.trim(u8, model.history_search_buffer.text(), " \t\r\n");
+    const query: ?[]const u8 = if (query_trimmed.len > 0) query_trimmed else null;
+
+    if (journal.queryHistory(app_io, .{
+        .server_id = scoped_server,
+        .query = query,
+        .limit = 200,
+    })) |entries| {
+        defer logs_ops.freeHistoryEntries(alloc, entries);
+        var list: std.ArrayList(HistoryViewRow) = .empty;
+        for (entries, 0..) |entry, idx| {
+            var exit_buf: [24]u8 = undefined;
+            const exit_str = if (entry.exit) |code|
+                (std.fmt.bufPrint(&exit_buf, "exit {d}", .{code}) catch "")
+            else
+                "—";
+            var dur_buf: [24]u8 = undefined;
+            const dur_str = if (entry.duration_ms) |ms|
+                (std.fmt.bufPrint(&dur_buf, "{d}ms", .{ms}) catch "")
+            else
+                "";
+            var time_buf: [32]u8 = undefined;
+            const time_str = formatTimestampRelative(app_io, entry.ts, &time_buf);
+
+            list.append(alloc, .{
+                .index = idx,
+                .id = alloc.dupe(u8, entry.id) catch &.{},
+                .server_id = alloc.dupe(u8, entry.server_id) catch &.{},
+                .server_name = alloc.dupe(u8, resolveServerLabel(model, entry.server_id)) catch &.{},
+                .kind = alloc.dupe(u8, entry.kind) catch &.{},
+                .command = alloc.dupe(u8, entry.command) catch &.{},
+                .output_snippet = alloc.dupe(u8, entry.output_snippet) catch &.{},
+                .exit_text = alloc.dupe(u8, exit_str) catch &.{},
+                .duration_text = alloc.dupe(u8, dur_str) catch &.{},
+                .time_text = alloc.dupe(u8, time_str) catch &.{},
+                .has_snippet = entry.output_snippet.len > 0,
+                .exit_ok = if (entry.exit) |code| code == 0 else false,
+                .exit_failed = if (entry.exit) |code| code != 0 else false,
+                .redacted = entry.redacted,
+            }) catch {};
+        }
+        model.history_rows_data = list.toOwnedSlice(alloc) catch &.{};
+    } else |_| {}
+
+    if (journal.queryAudit(app_io, .{
+        .target = scoped_server,
+        .query = query,
+        .limit = 200,
+    })) |entries| {
+        defer logs_ops.freeAuditEntries(alloc, entries);
+        var list: std.ArrayList(AuditViewRow) = .empty;
+        for (entries, 0..) |entry, idx| {
+            var time_buf: [32]u8 = undefined;
+            const time_str = formatTimestampRelative(app_io, entry.ts, &time_buf);
+            const ok = std.ascii.eqlIgnoreCase(entry.result, "ok") or std.ascii.eqlIgnoreCase(entry.result, "success");
+            const failed = !ok and entry.result.len > 0;
+            list.append(alloc, .{
+                .index = idx,
+                .id = alloc.dupe(u8, entry.id) catch &.{},
+                .action_type = alloc.dupe(u8, entry.type) catch &.{},
+                .target = alloc.dupe(u8, resolveServerLabel(model, entry.target)) catch &.{},
+                .commands = alloc.dupe(u8, entry.commands) catch &.{},
+                .result = alloc.dupe(u8, entry.result) catch &.{},
+                .detail = alloc.dupe(u8, entry.detail) catch &.{},
+                .time_text = alloc.dupe(u8, time_str) catch &.{},
+                .has_detail = entry.detail.len > 0,
+                .has_commands = entry.commands.len > 0,
+                .result_ok = ok,
+                .result_failed = failed,
+            }) catch {};
+        }
+        model.audit_rows_data = list.toOwnedSlice(alloc) catch &.{};
+    } else |_| {}
+
+    // Build Overview Recent Activity rows (up to 6 most recent global audit + history items).
+    var recent: std.ArrayList(RecentActivityRow) = .empty;
+    if (journal.queryAudit(app_io, .{ .limit = 6 })) |audits| {
+        defer logs_ops.freeAuditEntries(alloc, audits);
+        for (audits) |entry| {
+            if (recent.items.len >= 6) break;
+            var time_buf: [32]u8 = undefined;
+            const time_str = formatTimestampRelative(app_io, entry.ts, &time_buf);
+            const sub = if (entry.detail.len > 0) entry.detail else resolveServerLabel(model, entry.target);
+            const ok = std.ascii.eqlIgnoreCase(entry.result, "ok") or std.ascii.eqlIgnoreCase(entry.result, "success");
+            recent.append(alloc, .{
+                .index = recent.items.len,
+                .title = alloc.dupe(u8, entry.type) catch &.{},
+                .subtitle = alloc.dupe(u8, sub) catch &.{},
+                .badge = alloc.dupe(u8, time_str) catch &.{},
+                .is_ok = ok,
+                .is_failed = !ok,
+            }) catch {};
+        }
+    } else |_| {}
+
+    if (recent.items.len < 6) {
+        if (journal.queryHistory(app_io, .{ .limit = 6 - recent.items.len })) |cmds| {
+            defer logs_ops.freeHistoryEntries(alloc, cmds);
+            for (cmds) |entry| {
+                if (recent.items.len >= 6) break;
+                var time_buf: [32]u8 = undefined;
+                const time_str = formatTimestampRelative(app_io, entry.ts, &time_buf);
+                recent.append(alloc, .{
+                    .index = recent.items.len,
+                    .title = alloc.dupe(u8, entry.command) catch &.{},
+                    .subtitle = alloc.dupe(u8, resolveServerLabel(model, entry.server_id)) catch &.{},
+                    .badge = alloc.dupe(u8, time_str) catch &.{},
+                    .is_ok = if (entry.exit) |c| c == 0 else true,
+                    .is_failed = if (entry.exit) |c| c != 0 else false,
+                }) catch {};
+            }
+        } else |_| {}
+    }
+    model.recent_activity_rows_data = recent.toOwnedSlice(alloc) catch &.{};
+}
+
+fn replayHistoryEntry(model: *Model, row_index: usize) void {
+    if (row_index >= model.history_rows_data.len) return;
+    if (!history_io_ready) {
+        showToast(model, "History journal is not ready");
+        return;
+    }
+    const journal = &(history_journal orelse {
+        showToast(model, "History journal is not ready");
+        return;
+    });
+    const alloc = std.heap.page_allocator;
+    const row = &model.history_rows_data[row_index];
+
+    var replay = (journal.buildReplay(app_io, row.id) catch null) orelse {
+        showToast(model, "History entry not found");
+        return;
+    };
+    defer replay.deinit(alloc);
+
+    if (replay.redacted) {
+        model.status_line = "Redacted command cannot auto-replay";
+        showToast(model, "Command contains masked secrets; review before running");
+        return;
+    }
+
+    var target_tab: ?usize = null;
+    if (model.has_active_tab()) {
+        const active_session = &model.tabs[model.active_tab].session;
+        if (active_session.state == .ready and active_session.connection != null) {
+            target_tab = model.active_tab;
+        }
+    }
+    if (target_tab == null and replay.server_id.len > 0) {
+        if (findTabIndex(model, replay.server_id)) |idx| {
+            if (model.tabs[idx].session.state == .ready and model.tabs[idx].session.connection != null) {
+                target_tab = idx;
+            }
+        }
+    }
+
+    const tab_idx = target_tab orelse {
+        model.status_line = "Connect to the server first to replay";
+        showToast(model, "Connect to the server first to replay commands");
+        return;
+    };
+    const session = &model.tabs[tab_idx].session;
+    const conn = session.connection orelse {
+        showToast(model, "Connect to the server first to replay commands");
+        return;
+    };
+
+    conn.pushInput(replay.command);
+    conn.pushInput("\r");
+    recordAuditEvent(model, "history.replay", model.tabs[tab_idx].server_id, replay.command, "ok", "Replayed command into terminal");
+    setViewForTab(model, tab_idx, .terminal);
+    model.status_line = "Command replayed to terminal";
+    showToast(model, "Command replayed to terminal");
+}
+
+fn exportHistoryOrAudit(model: *Model, format: logs_ops.ExportFormat) void {
+    if (!history_io_ready or data_dir.len == 0) {
+        showToast(model, "Journal storage unavailable");
+        return;
+    }
+    const journal = &(history_journal orelse {
+        showToast(model, "Journal storage unavailable");
+        return;
+    });
+
+    const kind_name = if (model.history_tab_is_audit) "audit" else "history";
+    const ext = if (format == .csv) "csv" else "json";
+    const ts_sec: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(app_io, .real).nanoseconds, std.time.ns_per_s));
+    var path_buf: [2048]u8 = undefined;
+    const export_path = std.fmt.bufPrint(&path_buf, "{s}/exports/{s}-{d}.{s}", .{ data_dir, kind_name, ts_sec, ext }) catch {
+        showToast(model, "Cannot build export path");
+        return;
+    };
+
+    const scoped_server: ?[]const u8 = if (model.has_active_tab() and model.route == .history and model.selected.len > 0)
+        model.selected
+    else
+        null;
+    const query_trimmed = std.mem.trim(u8, model.history_search_buffer.text(), " \t\r\n");
+    const query: ?[]const u8 = if (query_trimmed.len > 0) query_trimmed else null;
+
+    const count = if (model.history_tab_is_audit)
+        (journal.exportAudit(app_io, export_path, format, .{
+            .target = scoped_server,
+            .query = query,
+            .limit = 10_000,
+        }) catch {
+            showToast(model, "Export failed");
+            return;
+        })
+    else
+        (journal.exportHistory(app_io, export_path, format, .{
+            .server_id = scoped_server,
+            .query = query,
+            .limit = 10_000,
+        }) catch {
+            showToast(model, "Export failed");
+            return;
+        });
+
+    var msg_buf: [256]u8 = undefined;
+    const msg = std.fmt.bufPrint(&msg_buf, "Exported {d} rows to {s}", .{ count, export_path }) catch "Export saved";
+    model.status_line = "Export saved";
+    showToast(model, msg);
+}
+
+fn clearHistoryOrAudit(model: *Model) void {
+    if (!history_io_ready) {
+        showToast(model, "Journal storage unavailable");
+        return;
+    }
+    const journal = &(history_journal orelse {
+        showToast(model, "Journal storage unavailable");
+        return;
+    });
+    if (!model.history_confirm_clear) {
+        model.history_confirm_clear = true;
+        showToast(model, "Click Confirm clear to erase entries");
+        return;
+    }
+    model.history_confirm_clear = false;
+    if (model.history_tab_is_audit) {
+        journal.clearAudit(app_io) catch {
+            showToast(model, "Failed to clear audit trail");
+            return;
+        };
+        rebuildHistoryAndAuditViews(model);
+        model.status_line = "Audit trail cleared";
+        showToast(model, "Audit trail cleared");
+    } else {
+        journal.clearHistory(app_io) catch {
+            showToast(model, "Failed to clear history");
+            return;
+        };
+        rebuildHistoryAndAuditViews(model);
+        model.status_line = "Command history cleared";
+        showToast(model, "Command history cleared");
     }
 }
 
@@ -3766,6 +4840,7 @@ fn saveProfile(model: *Model) void {
     } else {
         model.selected = id;
     }
+    recordAuditEvent(model, "profile.save", id, "", "ok", name);
     resetEditor(model);
     model.status_line = "Profile saved";
     showToast(model, "Profile saved");
@@ -3783,6 +4858,7 @@ fn deleteProfile(model: *Model, confirm: bool) void {
         setEditorError(model, "Cannot delete the profile");
         return;
     };
+    recordAuditEvent(model, "profile.delete", id, "", "ok", "Deleted server profile");
     reloadProfiles(model);
     resetEditor(model);
     model.status_line = "Profile deleted";
@@ -3898,9 +4974,19 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         refresh_needed.* = true;
     }
 
+    if (connection.takeLogsResponse()) |logs_response| {
+        handleLogsResponse(model, session, logs_response);
+        refresh_needed.* = true;
+    }
+
     if (model.tabs[tab_index].view == .monitor and session.state == .ready and !session.monitor_pending) {
         session.monitor_ticks +%= 1;
         if (session.monitor_ticks % 125 == 0) requestMonitorForSession(model, session);
+    }
+
+    if (model.tabs[tab_index].view == .logs and session.state == .ready and session.logs_following and session.logs_pending_key == 0 and session.logs_selected_path_len > 0) {
+        session.logs_follow_ticks +%= 1;
+        if (session.logs_follow_ticks % 125 == 0) requestLogsRead(model, session);
     }
 
     var output: [8192]u8 = undefined;
@@ -3913,8 +4999,13 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         session.setState(.ready, "Connected");
         if (isActiveSession(model, session)) model.status_line = "Connected";
         showToast(model, "Connected");
+        const server = findServer(model, model.tabs[tab_index].server_id);
+        recordAuditEvent(model, "ssh.connect", model.tabs[tab_index].server_id, "", "ok", server.host);
         if (model.tabs[tab_index].view == .files and !session.files_loaded) {
             requestSftpList(model, session, session.filesPath());
+        }
+        if (model.tabs[tab_index].view == .logs and !session.logs_loaded and session.logs_pending_key == 0) {
+            requestLogsScan(model, session);
         }
         refresh_needed.* = true;
     }
@@ -3931,6 +5022,9 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         session.connection = null;
         session.trust_shown = false;
         session.monitor_pending = false;
+        session.logs_pending_key = 0;
+        session.logs_loading = false;
+        session.logs_following = false;
         session.clearPendingCredential();
         if (app_handle) |app| app.feedTerminalExit(session.terminal_key);
         if (model.trust_visible and model.trust_terminal_key == session.terminal_key) {
@@ -3938,6 +5032,14 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
             model.trust_terminal_key = 0;
         }
         session.setState(if (error_message.len > 0) .failed else .offline, note);
+        recordAuditEvent(
+            model,
+            "ssh.disconnect",
+            model.tabs[tab_index].server_id,
+            "",
+            if (error_message.len > 0) "error" else "ok",
+            note,
+        );
         if (isActiveSession(model, session)) model.status_line = note;
         if (connection.thread) |thread| thread.join();
         connection.destroy();
@@ -3975,7 +5077,9 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .credential_result => |result| handleCredentialResult(model, result),
         .disconnect_ssh => {
             if (model.activeSessionMut()) |session| {
+                const sid = findServerIdForSession(model, session);
                 retireSessionConnection(model, session, "Disconnected");
+                recordAuditEvent(model, "ssh.disconnect", sid, "", "ok", "User disconnected");
                 model.status_line = "Disconnected";
                 refreshShell(model);
             } else {
@@ -3985,7 +5089,9 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .disconnect_pane => |pane_id| {
             if (findTabByPaneId(model, pane_id)) |index| {
                 const session = &model.tabs[index].session;
+                const sid = model.tabs[index].server_id;
                 retireSessionConnection(model, session, "Disconnected");
+                recordAuditEvent(model, "ssh.disconnect", sid, "", "ok", "User disconnected");
                 if (index == model.active_tab) model.status_line = "Disconnected";
                 refreshShell(model);
             }
@@ -4245,6 +5351,236 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             reloadLocalFiles(model);
             refreshShell(model);
         },
+        .logs_scan_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                requestLogsScan(model, &model.tabs[index].session);
+                refreshShell(model);
+            }
+        },
+        .logs_refresh_pane => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                if (session.logs_selected_path_len > 0) {
+                    requestLogsRead(model, session);
+                } else {
+                    requestLogsScan(model, session);
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_select_source => |source_idx| {
+            if (model.activeSessionMut()) |session| {
+                if (source_idx < session.logs_sources.rows.len) {
+                    const src = &session.logs_sources.rows[source_idx];
+                    session.setLogsSelectedPath(src.path);
+                    session.logs_error_len = 0;
+                    if (session.connection != null and session.state == .ready) {
+                        requestLogsRead(model, session);
+                    }
+                    refreshShell(model);
+                }
+            }
+        },
+        .logs_group_all => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_group_filter = .all;
+                refreshShell(model);
+            }
+        },
+        .logs_group_web => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_group_filter = .web;
+                refreshShell(model);
+            }
+        },
+        .logs_group_runtime => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_group_filter = .runtime;
+                refreshShell(model);
+            }
+        },
+        .logs_group_system => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_group_filter = .system;
+                refreshShell(model);
+            }
+        },
+        .logs_group_custom => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_group_filter = .custom;
+                refreshShell(model);
+            }
+        },
+        .logs_custom_path_edit => |edit| model.logs_custom_path_buffer.apply(edit),
+        .logs_add_custom_path => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                const raw_path = std.mem.trim(u8, model.logs_custom_path_buffer.text(), " \t\r\n");
+                if (raw_path.len == 0) {
+                    session.setLogsError("Enter an absolute log path like /srv/app/error.log");
+                    refreshShell(model);
+                    return;
+                }
+                const added = session.addCustomLogPath(raw_path) catch |err| {
+                    session.setLogsError(switch (err) {
+                        error.RelativePath => "Custom log path must start with '/'",
+                        error.TrailingSlash => "Custom log path must not end with '/'",
+                        error.InvalidChar => "Custom log path contains invalid characters",
+                        else => "Cannot add custom log path",
+                    });
+                    refreshShell(model);
+                    return;
+                };
+                model.logs_custom_path_buffer.clear();
+                session.logs_error_len = 0;
+                session.setLogsSelectedPath(raw_path);
+                if (added) {
+                    showToast(model, "Custom log path added");
+                }
+                if (session.connection != null and session.state == .ready) {
+                    requestLogsScan(model, session);
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_search_edit => |edit| {
+            model.logs_search_buffer.apply(edit);
+            if (model.activeSessionMut()) |session| {
+                session.setLogsSearchQuery(model.logs_search_buffer.text());
+            }
+            refreshShell(model);
+        },
+        .logs_search_submit => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                session.setLogsSearchQuery(model.logs_search_buffer.text());
+                if (session.connection != null and session.state == .ready) {
+                    requestLogsSearch(model, session, model.logs_search_buffer.text());
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_level_all => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_level_filter = .all;
+                refreshShell(model);
+            }
+        },
+        .logs_level_err => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_level_filter = .err;
+                refreshShell(model);
+            }
+        },
+        .logs_level_warn => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_level_filter = .warn;
+                refreshShell(model);
+            }
+        },
+        .logs_level_info => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_level_filter = .info;
+                refreshShell(model);
+            }
+        },
+        .logs_level_debug => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                model.tabs[index].session.logs_level_filter = .debug;
+                refreshShell(model);
+            }
+        },
+        .logs_lines_200 => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                session.logs_line_count = 200;
+                if (session.connection != null and session.state == .ready and session.logs_selected_path_len > 0) {
+                    requestLogsRead(model, session);
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_lines_500 => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                session.logs_line_count = 500;
+                if (session.connection != null and session.state == .ready and session.logs_selected_path_len > 0) {
+                    requestLogsRead(model, session);
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_lines_1000 => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                session.logs_line_count = 1000;
+                if (session.connection != null and session.state == .ready and session.logs_selected_path_len > 0) {
+                    requestLogsRead(model, session);
+                }
+                refreshShell(model);
+            }
+        },
+        .logs_toggle_follow => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                const session = &model.tabs[index].session;
+                session.logs_following = !session.logs_following;
+                session.logs_follow_ticks = 0;
+                if (session.logs_following and session.connection != null and session.state == .ready and session.logs_selected_path_len > 0 and session.logs_pending_key == 0) {
+                    requestLogsRead(model, session);
+                }
+                showToast(model, if (session.logs_following) "Live follow enabled" else "Live follow paused");
+                refreshShell(model);
+            }
+        },
+        .logs_clear_source => |pane_id| {
+            if (findTabByPaneId(model, pane_id)) |index| {
+                activateTab(model, index);
+                requestLogsClear(model, &model.tabs[index].session);
+                refreshShell(model);
+            }
+        },
+        .history_tab_commands => {
+            model.history_tab_is_audit = false;
+            model.history_confirm_clear = false;
+            rebuildHistoryAndAuditViews(model);
+        },
+        .history_tab_audit => {
+            model.history_tab_is_audit = true;
+            model.history_confirm_clear = false;
+            rebuildHistoryAndAuditViews(model);
+        },
+        .history_search_edit => |edit| {
+            model.history_search_buffer.apply(edit);
+            model.history_confirm_clear = false;
+            rebuildHistoryAndAuditViews(model);
+        },
+        .history_refresh => {
+            model.history_confirm_clear = false;
+            rebuildHistoryAndAuditViews(model);
+            showToast(model, "Activity journal refreshed");
+        },
+        .history_replay => |row_index| replayHistoryEntry(model, row_index),
+        .history_export_csv => exportHistoryOrAudit(model, .csv),
+        .history_export_json => exportHistoryOrAudit(model, .json),
+        .history_clear => clearHistoryOrAudit(model),
         .open_add_profile => openAddProfile(model),
         .open_edit_profile => openEditProfile(model),
         .close_editor => resetEditor(model),
@@ -4275,6 +5611,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             if (findSessionByKey(model, key)) |session| {
                 if (session.connection) |connection| {
                     connection.decideTrust(true);
+                    recordAuditEvent(model, "host.trust_accept", findServerIdForSession(model, session), "", "ok", model.trust_host());
                     if (session.state == .attention) session.setState(.connecting, "Saving host key...");
                     if (isActiveSession(model, session)) model.status_line = "Saving host key...";
                     refreshShell(model);
@@ -4288,6 +5625,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             if (findSessionByKey(model, key)) |session| {
                 if (session.connection) |connection| {
                     connection.decideTrust(false);
+                    recordAuditEvent(model, "host.trust_reject", findServerIdForSession(model, session), "", "rejected", model.trust_host());
                     if (isActiveSession(model, session)) model.status_line = "Host key rejected";
                 }
             }
@@ -4560,13 +5898,19 @@ pub fn initialModel() Model {
 pub fn prepare(init: std.process.Init) void {
     resolveDataPaths(init);
     app_io = init.io;
+    history_io_ready = true;
     profile_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     profile_arena_ready = true;
     profile_store = .{ .allocator = profile_arena.allocator(), .path = servers_path };
+    if (data_dir.len > 0) {
+        if (history_journal) |*j| j.deinit();
+        history_journal = logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir) catch null;
+    }
 }
 
 pub fn loadInitialProfiles(model: *Model) void {
     reloadProfiles(model);
+    rebuildHistoryAndAuditViews(model);
 }
 
 pub fn setAppHandle(app: *OarsApp) void {
@@ -4596,12 +5940,13 @@ pub fn shutdown() void {
             session.deinit();
             model.tabs[index] = .{};
         }
-        clearLocalRows(model);
+        deinitModelViews(model);
         model.tabs_len = 0;
         model.active_tab = max_tabs;
         model.trust_visible = false;
         model.trust_terminal_key = 0;
     }
+    deinitHistoryJournal();
     reapRetiredConnections(true);
     transport_connections = [_]?*Connection{null} ** max_terminal_keys;
     app_handle = null;
@@ -4612,4 +5957,54 @@ pub fn releaseArena() void {
         profile_arena.deinit();
         profile_arena_ready = false;
     }
+}
+
+pub fn attachMockConnectionForTest(model: *Model, tab_index: usize) !void {
+    if (tab_index >= model.tabs_len) return error.InvalidTab;
+    const session = &model.tabs[tab_index].session;
+    const conn = try Connection.create(std.heap.page_allocator);
+    session.connection = conn;
+    session.state = .ready;
+    registerTransport(session.terminal_key, conn);
+    refreshShell(model);
+}
+
+pub fn takeMockConnectionInputForTest(model: *Model, tab_index: usize, out: []u8) []const u8 {
+    if (tab_index >= model.tabs_len) return "";
+    const conn = model.tabs[tab_index].session.connection orelse return "";
+    const n = conn.takeInput(out);
+    return out[0..n];
+}
+
+pub fn detachMockConnectionForTest(model: *Model, tab_index: usize) void {
+    if (tab_index >= model.tabs_len) return;
+    const session = &model.tabs[tab_index].session;
+    if (session.connection) |conn| {
+        unregisterTransport(session.terminal_key, conn);
+        session.connection = null;
+        conn.destroy();
+    }
+    session.state = .offline;
+}
+
+pub fn verifyLogsChannelQueueForTest() !void {
+    const conn = try Connection.create(std.heap.page_allocator);
+    defer conn.destroy();
+
+    const key = try conn.sendLogs(.scan, "", "", 200, &.{"/srv/app/logs"}, 0, 0, 0);
+    try std.testing.expectEqual(@as(u64, 1), key);
+    try std.testing.expectError(error.Busy, conn.sendLogs(.read, "/var/log/syslog", "", 200, &.{}, 0, 0, 0));
+
+    var req = conn.takeLogsRequest() orelse return error.MissingRequest;
+    defer req.deinit(conn.allocator);
+    try std.testing.expectEqual(key, req.key);
+    try std.testing.expectEqual(logs_ops.OpKind.scan, req.kind);
+    try std.testing.expectEqual(@as(usize, 1), req.extra_paths.len);
+    try std.testing.expectEqualStrings("/srv/app/logs", req.extra_paths[0]);
+
+    conn.setLogsResponse(.{ .key = key, .kind = .scan, .ok = true });
+    var resp = conn.takeLogsResponse() orelse return error.MissingResponse;
+    defer resp.deinit(conn.allocator);
+    try std.testing.expect(resp.ok);
+    try std.testing.expectEqual(key, resp.key);
 }

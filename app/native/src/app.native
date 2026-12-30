@@ -277,13 +277,274 @@
               </column>
             </if>
             <else>
-              <scroll grow="1">
-                <column gap="12" padding="20">
-                  <text foreground="accent">{p.route_title}</text>
-                  <text size="heading">{p.route_title}</text>
-                  <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, and monitor are live.</text>
+              <if test="{p.is_logs}">
+                <column grow="1" gap="8" padding="10">
+                  <if test="{p.logs_has_error}">
+                    <row padding="8" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
+                      <text foreground="destructive">{p.logs_error_text}</text>
+                    </row>
+                  </if>
+                  <row grow="1" gap="10">
+                    <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                      <row padding="12" gap="6" cross="center">
+                        <column grow="1" gap="0">
+                          <text foreground="accent">LOG SOURCES</text>
+                          <text foreground="text_muted">{p.logs_sources_count} sources</text>
+                        </column>
+                        <button size="sm" variant="secondary" icon="refresh-cw" on-press="logs_scan_pane:{p.pane_id}">Scan</button>
+                      </row>
+                      <row gap="2" padding="6" cross="center">
+                        <button size="sm" variant="ghost" selected="{p.logs_group_all}" on-press="logs_group_all:{p.pane_id}">All</button>
+                        <button size="sm" variant="ghost" selected="{p.logs_group_web}" on-press="logs_group_web:{p.pane_id}">Web</button>
+                        <button size="sm" variant="ghost" selected="{p.logs_group_runtime}" on-press="logs_group_runtime:{p.pane_id}">Runtime</button>
+                        <button size="sm" variant="ghost" selected="{p.logs_group_system}" on-press="logs_group_system:{p.pane_id}">System</button>
+                        <button size="sm" variant="ghost" selected="{p.logs_group_custom}" on-press="logs_group_custom:{p.pane_id}">Custom</button>
+                      </row>
+                      <row gap="6" padding="8" cross="center">
+                        <input text="{logs_custom_path_text}" label="Custom log path" placeholder="/var/log/app.log" on-input="logs_custom_path_edit" size="sm" grow="1" />
+                        <button size="sm" variant="secondary" icon="plus" on-press="logs_add_custom_path:{p.pane_id}">Add</button>
+                      </row>
+                      <separator />
+                      <scroll grow="1">
+                        <column gap="4" padding="8">
+                          <if test="{p.logs_sources_empty}">
+                            <column padding="12" gap="4">
+                              <text foreground="text_muted">{p.logs_sources_empty_text}</text>
+                            </column>
+                          </if>
+                          <else>
+                            <for each="logs_source_rows" key="index" as="src">
+                              <list-item selected="{src.selected}" label="{src.name}" height="48" on-press="logs_select_source:{src.index}">
+                                <row grow="1" gap="8" cross="center">
+                                  <if test="{src.readable}">
+                                    <text foreground="success">●</text>
+                                  </if>
+                                  <else>
+                                    <text foreground="warning">●</text>
+                                  </else>
+                                  <column grow="1" gap="0">
+                                    <text>{src.name}</text>
+                                    <text foreground="text_muted">{src.group} · {src.size_text} · {src.age_text}</text>
+                                  </column>
+                                </row>
+                              </list-item>
+                            </for>
+                          </else>
+                        </column>
+                      </scroll>
+                    </column>
+                    <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
+                      <row padding="10" gap="6" cross="center" background="surface_subtle" backdrop-blur="sm">
+                        <column grow="1" gap="0">
+                          <text foreground="accent">LOG STREAM</text>
+                          <if test="{p.logs_has_selected}">
+                            <text>{p.logs_selected_path}</text>
+                          </if>
+                          <else>
+                            <text foreground="text_muted">No log source selected</text>
+                          </else>
+                        </column>
+                        <if test="{p.logs_loading}">
+                          <text foreground="text_muted">Loading...</text>
+                        </if>
+                        <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2">
+                          <button size="sm" variant="ghost" selected="{p.logs_lines_200}" on-press="logs_lines_200:{p.pane_id}">200</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_lines_500}" on-press="logs_lines_500:{p.pane_id}">500</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_lines_1000}" on-press="logs_lines_1000:{p.pane_id}">1000</button>
+                        </row>
+                        <button size="sm" variant="secondary" selected="{p.logs_following}" icon="play" on-press="logs_toggle_follow:{p.pane_id}">{p.logs_follow_label}</button>
+                        <button size="sm" variant="ghost" icon="refresh-cw" on-press="logs_refresh_pane:{p.pane_id}">Refresh</button>
+                        <if test="{p.logs_has_selected}">
+                          <button size="sm" variant="ghost" on-press="logs_clear_source:{p.pane_id}">Clear</button>
+                        </if>
+                      </row>
+                      <row padding="8" gap="6" cross="center">
+                        <input text="{logs_search_text}" label="Search logs" placeholder="Filter or grep log lines..." on-input="logs_search_edit" size="sm" grow="1" />
+                        <button size="sm" variant="secondary" icon="search" on-press="logs_search_submit:{p.pane_id}">Search</button>
+                        <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                          <button size="sm" variant="ghost" selected="{p.logs_level_all}" on-press="logs_level_all:{p.pane_id}">All</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_level_err}" on-press="logs_level_err:{p.pane_id}">Error</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_level_warn}" on-press="logs_level_warn:{p.pane_id}">Warn</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_level_info}" on-press="logs_level_info:{p.pane_id}">Info</button>
+                          <button size="sm" variant="ghost" selected="{p.logs_level_debug}" on-press="logs_level_debug:{p.pane_id}">Debug</button>
+                        </row>
+                        <text foreground="text_muted">{p.logs_lines_count} lines</text>
+                      </row>
+                      <separator />
+                      <scroll grow="1">
+                        <column gap="2" padding="10">
+                          <if test="{p.logs_binary}">
+                            <column padding="16" gap="4">
+                              <text foreground="warning">Binary file detected</text>
+                              <text foreground="text_muted">This file contains binary data and cannot be displayed as text logs.</text>
+                            </column>
+                          </if>
+                          <else>
+                            <if test="{p.logs_lines_empty}">
+                              <column padding="16" gap="4">
+                                <text foreground="text_muted">{p.logs_lines_empty_text}</text>
+                              </column>
+                            </if>
+                            <else>
+                              <if test="{p.logs_limited}">
+                                <row padding="4">
+                                  <text foreground="warning">Output truncated to capture limit.</text>
+                                </row>
+                              </if>
+                              <for each="logs_line_rows" key="index" as="line">
+                                <row gap="8" padding="2" cross="center">
+                                  <column width="42">
+                                    <text foreground="text_muted">{line.number}</text>
+                                  </column>
+                                  <if test="{line.is_err}">
+                                    <text foreground="destructive" grow="1">{line.text}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{line.is_warn}">
+                                      <text foreground="warning" grow="1">{line.text}</text>
+                                    </if>
+                                    <else>
+                                      <if test="{line.is_info}">
+                                        <text foreground="info" grow="1">{line.text}</text>
+                                      </if>
+                                      <else>
+                                        <if test="{line.is_debug}">
+                                          <text foreground="text_muted" grow="1">{line.text}</text>
+                                        </if>
+                                        <else>
+                                          <text grow="1">{line.text}</text>
+                                        </else>
+                                      </else>
+                                    </else>
+                                  </else>
+                                </row>
+                              </for>
+                            </else>
+                          </else>
+                        </column>
+                      </scroll>
+                    </column>
+                  </row>
                 </column>
-              </scroll>
+              </if>
+              <else>
+                <if test="{p.is_history}">
+                  <column grow="1" gap="8" padding="10">
+                    <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                      <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                        <button size="sm" variant="ghost" selected="{history_showing_commands}" on-press="history_tab_commands">Commands ({history_count})</button>
+                        <button size="sm" variant="ghost" selected="{history_showing_audit}" on-press="history_tab_audit">Audit ({audit_count})</button>
+                      </row>
+                      <input text="{history_search_text}" label="Filter server history" placeholder="Search commands or audit..." on-input="history_search_edit" size="sm" grow="1" />
+                      <button size="sm" variant="secondary" icon="download" on-press="history_export_csv">Export CSV</button>
+                      <button size="sm" variant="secondary" icon="download" on-press="history_export_json">Export JSON</button>
+                      <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh history" on-press="history_refresh" />
+                      <button size="sm" variant="ghost" on-press="history_clear">{history_clear_label}</button>
+                    </row>
+                    <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
+                      <row padding="10" gap="8" cross="center" background="surface_subtle" backdrop-blur="sm">
+                        <if test="{history_showing_commands}">
+                          <text foreground="accent">COMMAND HISTORY</text>
+                          <text foreground="text_muted">Scoped to {p.name}</text>
+                        </if>
+                        <else>
+                          <text foreground="accent">AUDIT TRAIL</text>
+                          <text foreground="text_muted">Scoped to {p.name}</text>
+                        </else>
+                        <spacer grow="1" />
+                      </row>
+                      <separator />
+                      <scroll grow="1">
+                        <column gap="6" padding="10">
+                          <if test="{history_showing_commands}">
+                            <if test="{history_rows_empty}">
+                              <column padding="16" gap="4">
+                                <text foreground="text_muted">No recorded commands for this server yet.</text>
+                              </column>
+                            </if>
+                            <else>
+                              <for each="history_rows" key="index" as="h">
+                                <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column grow="1" gap="2">
+                                    <row gap="8" cross="center">
+                                      <text grow="1">{h.command}</text>
+                                      <if test="{h.redacted}">
+                                        <text foreground="warning">Redacted</text>
+                                      </if>
+                                    </row>
+                                    <if test="{h.has_snippet}">
+                                      <text foreground="text_muted">{h.output_snippet}</text>
+                                    </if>
+                                    <text foreground="text_muted">{h.kind} · {h.time_text} · {h.duration_text}</text>
+                                  </column>
+                                  <if test="{h.exit_ok}">
+                                    <text foreground="success">{h.exit_text}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{h.exit_failed}">
+                                      <text foreground="destructive">{h.exit_text}</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">{h.exit_text}</text>
+                                    </else>
+                                  </else>
+                                  <button size="sm" variant="secondary" icon="play" on-press="history_replay:{h.index}">Replay</button>
+                                </row>
+                              </for>
+                            </else>
+                          </if>
+                          <else>
+                            <if test="{audit_rows_empty}">
+                              <column padding="16" gap="4">
+                                <text foreground="text_muted">No audit events for this server yet.</text>
+                              </column>
+                            </if>
+                            <else>
+                              <for each="audit_rows" key="index" as="a">
+                                <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column grow="1" gap="2">
+                                    <row gap="8" cross="center">
+                                      <text foreground="accent">{a.action_type}</text>
+                                      <text foreground="text_muted">{a.target}</text>
+                                    </row>
+                                    <if test="{a.has_detail}">
+                                      <text>{a.detail}</text>
+                                    </if>
+                                    <if test="{a.has_commands}">
+                                      <text foreground="text_muted">{a.commands}</text>
+                                    </if>
+                                  </column>
+                                  <if test="{a.result_ok}">
+                                    <text foreground="success">{a.result}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{a.result_failed}">
+                                      <text foreground="destructive">{a.result}</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">{a.result}</text>
+                                    </else>
+                                  </else>
+                                  <text foreground="text_muted">{a.time_text}</text>
+                                </row>
+                              </for>
+                            </else>
+                          </else>
+                        </column>
+                      </scroll>
+                    </column>
+                  </column>
+                </if>
+                <else>
+                  <scroll grow="1">
+                    <column gap="12" padding="20">
+                      <text foreground="accent">{p.route_title}</text>
+                      <text size="heading">{p.route_title}</text>
+                      <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, and history are live.</text>
+                    </column>
+                  </scroll>
+                </else>
+              </else>
             </else>
           </else>
         </else>
@@ -685,11 +946,40 @@
                   </for>
                 </else>
               </column>
-              <column width="300" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
-                <text foreground="accent">RECENT ACTIVITY</text>
-                <text size="lg">Activity</text>
-                <text foreground="text_muted">No recent activity</text>
-                <text foreground="text_muted">Audit entries will appear here.</text>
+              <column width="340" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
+                <row cross="center">
+                  <column grow="1" gap="2">
+                    <text foreground="accent">RECENT ACTIVITY</text>
+                    <text size="lg">Activity</text>
+                  </column>
+                  <button size="sm" variant="ghost" on-press="show_activity">View all</button>
+                </row>
+                <if test="{recent_activity_empty}">
+                  <text foreground="text_muted">No recent activity</text>
+                  <text foreground="text_muted">Commands and audit entries will appear here.</text>
+                </if>
+                <else>
+                  <for each="recent_activity_rows" key="index" as="act">
+                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                      <if test="{act.is_ok}">
+                        <text foreground="success">●</text>
+                      </if>
+                      <else>
+                        <if test="{act.is_failed}">
+                          <text foreground="destructive">●</text>
+                        </if>
+                        <else>
+                          <text foreground="accent">●</text>
+                        </else>
+                      </else>
+                      <column grow="1" gap="0">
+                        <text>{act.title}</text>
+                        <text foreground="text_muted">{act.subtitle}</text>
+                      </column>
+                      <text foreground="text_muted">{act.badge}</text>
+                    </row>
+                  </for>
+                </else>
               </column>
             </row>
             <row background="accent" radius="xl" padding="20" gap="14" cross="center">
@@ -727,9 +1017,96 @@
             </if>
             <else>
               <if test="{is_activity}">
-                <column background="surface" radius="lg" padding="24" gap="8">
-                  <text size="lg">No activity recorded</text>
-                  <text foreground="text_muted">Commands, sessions, and system changes will be journaled here.</text>
+                <column gap="12">
+                  <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                    <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                      <button size="sm" variant="ghost" selected="{history_showing_commands}" on-press="history_tab_commands">Command History ({history_count})</button>
+                      <button size="sm" variant="ghost" selected="{history_showing_audit}" on-press="history_tab_audit">Audit Trail ({audit_count})</button>
+                    </row>
+                    <input text="{history_search_text}" label="Filter activity" placeholder="Search commands, servers, or audit events..." on-input="history_search_edit" size="sm" grow="1" />
+                    <button size="sm" variant="secondary" icon="download" on-press="history_export_csv">Export CSV</button>
+                    <button size="sm" variant="secondary" icon="download" on-press="history_export_json">Export JSON</button>
+                    <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh activity" on-press="history_refresh" />
+                    <button size="sm" variant="ghost" on-press="history_clear">{history_clear_label}</button>
+                  </row>
+                  <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                    <if test="{history_showing_commands}">
+                      <if test="{history_rows_empty}">
+                        <column padding="16" gap="6">
+                          <text size="lg">No command history recorded</text>
+                          <text foreground="text_muted">Executed commands are recorded locally with automatic secret redaction.</text>
+                        </column>
+                      </if>
+                      <else>
+                        <for each="history_rows" key="index" as="h">
+                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="2">
+                              <row gap="8" cross="center">
+                                <text grow="1">{h.command}</text>
+                                <if test="{h.redacted}">
+                                  <text foreground="warning">Redacted</text>
+                                </if>
+                              </row>
+                              <if test="{h.has_snippet}">
+                                <text foreground="text_muted">{h.output_snippet}</text>
+                              </if>
+                              <text foreground="text_muted">{h.server_name} · {h.kind} · {h.time_text} · {h.duration_text}</text>
+                            </column>
+                            <if test="{h.exit_ok}">
+                              <text foreground="success">{h.exit_text}</text>
+                            </if>
+                            <else>
+                              <if test="{h.exit_failed}">
+                                <text foreground="destructive">{h.exit_text}</text>
+                              </if>
+                              <else>
+                                <text foreground="text_muted">{h.exit_text}</text>
+                              </else>
+                            </else>
+                            <button size="sm" variant="secondary" icon="play" on-press="history_replay:{h.index}">Replay</button>
+                          </row>
+                        </for>
+                      </else>
+                    </if>
+                    <else>
+                      <if test="{audit_rows_empty}">
+                        <column padding="16" gap="6">
+                          <text size="lg">No audit events recorded</text>
+                          <text foreground="text_muted">Connections, host trust decisions, file saves, log clears, and replays appear here.</text>
+                        </column>
+                      </if>
+                      <else>
+                        <for each="audit_rows" key="index" as="a">
+                          <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                            <column grow="1" gap="2">
+                              <row gap="8" cross="center">
+                                <text foreground="accent">{a.action_type}</text>
+                                <text foreground="text_muted">{a.target}</text>
+                              </row>
+                              <if test="{a.has_detail}">
+                                <text>{a.detail}</text>
+                              </if>
+                              <if test="{a.has_commands}">
+                                <text foreground="text_muted">{a.commands}</text>
+                              </if>
+                            </column>
+                            <if test="{a.result_ok}">
+                              <text foreground="success">{a.result}</text>
+                            </if>
+                            <else>
+                              <if test="{a.result_failed}">
+                                <text foreground="destructive">{a.result}</text>
+                              </if>
+                              <else>
+                                <text foreground="text_muted">{a.result}</text>
+                              </else>
+                            </else>
+                            <text foreground="text_muted">{a.time_text}</text>
+                          </row>
+                        </for>
+                      </else>
+                    </else>
+                  </column>
                 </column>
               </if>
               <else>
@@ -798,6 +1175,7 @@
             <list-item height="30" padding="6" on-press="show_terminal">Terminal</list-item>
             <list-item height="30" padding="6" on-press="show_files">Files</list-item>
             <list-item height="30" padding="6" on-press="show_logs">Logs</list-item>
+            <list-item height="30" padding="6" on-press="show_history">History</list-item>
           </if>
           <if test="{fleet_empty}">
             <text foreground="text_muted">No servers yet.</text>

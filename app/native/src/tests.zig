@@ -802,3 +802,285 @@ test "the Oars SSH core connects to the dev sshd" {
     }
     try testing.expect(std.mem.indexOf(u8, output.items, "OARS_SSH_OK") != null);
 }
+
+test "logs view renders Liquid Glass workspace and supports group, level, line count, search, custom path, and follow" {
+    try app_module.verifyLogsChannelQueueForTest();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .set_pane_logs = 1 }, &fx);
+    try testing.expect(model.is_logs());
+    try testing.expect(model.slot_a0()[0].is_logs);
+
+    // Empty Logs view builds cleanly with zero markup errors.
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "LOG SOURCES");
+    _ = try expectByText(tree.root, .text, "LOG STREAM");
+
+    // Populate discovered sources and parsed log lines on tab 0's session.
+    const alloc = std.heap.page_allocator;
+    const raw_scan =
+        "%BEGIN_DATE%\n1754000200\n%BEGIN_SCAN%\n" ++
+        "/var/log/nginx/error.log\x00" ++ "4096\x00" ++ "1754000180\x00" ++ "640\x00" ++
+        "/home/app/.pm2/logs/api-err.log\x00" ++ "1024\x00" ++ "1754000190\x00" ++ "644\x00" ++
+        "/var/log/auth.log\x00" ++ "2048\x00" ++ "1754000100\x00" ++ "640\x00" ++
+        "/srv/custom/worker.log\x00" ++ "512\x00" ++ "1754000195\x00" ++ "644\x00";
+    model.tabs[0].session.logs_sources = try app_module.logs_ops.parseSources(alloc, raw_scan, "1\n1\n0\n1\n", 50);
+    const raw_lines =
+        "2026-01-01 INFO server listening on :8080\n" ++
+        "2026-01-01 WARN cache miss ratio elevated\n" ++
+        "2026-01-01 ERROR database pool exhausted\n" ++
+        "2026-01-01 DEBUG request trace id=42\n" ++
+        "plain startup line\n";
+    model.tabs[0].session.logs_read_output = try app_module.logs_ops.parseLines(alloc, "/var/log/nginx/error.log", raw_lines, false, 200);
+
+    // Select source 0 and verify view sync.
+    main.update(&model, .{ .logs_select_source = 0 }, &fx);
+    try testing.expectEqual(@as(usize, 4), model.logs_source_rows().len);
+    try testing.expectEqual(@as(usize, 5), model.logs_line_rows().len);
+    try testing.expect(model.slot_a0()[0].logs_has_selected);
+    try testing.expectEqualStrings("/var/log/nginx/error.log", model.slot_a0()[0].logs_selected_path);
+
+    // Group filtering pills.
+    main.update(&model, .{ .logs_group_web = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_source_rows().len);
+    try testing.expect(model.slot_a0()[0].logs_group_web);
+    main.update(&model, .{ .logs_group_runtime = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_source_rows().len);
+    main.update(&model, .{ .logs_group_system = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_source_rows().len);
+    main.update(&model, .{ .logs_group_custom = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_source_rows().len);
+    main.update(&model, .{ .logs_group_all = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 4), model.logs_source_rows().len);
+
+    // Level filtering pills.
+    main.update(&model, .{ .logs_level_err = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_line_rows().len);
+    try testing.expect(model.logs_line_rows()[0].is_err);
+    main.update(&model, .{ .logs_level_warn = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_line_rows().len);
+    try testing.expect(model.logs_line_rows()[0].is_warn);
+    main.update(&model, .{ .logs_level_info = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_line_rows().len);
+    try testing.expect(model.logs_line_rows()[0].is_info);
+    main.update(&model, .{ .logs_level_debug = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_line_rows().len);
+    try testing.expect(model.logs_line_rows()[0].is_debug);
+    main.update(&model, .{ .logs_level_all = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 5), model.logs_line_rows().len);
+
+    // Live search filter over loaded lines.
+    main.update(&model, .{ .logs_search_edit = .{ .insert_text = "database" } }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.logs_line_rows().len);
+    try testing.expect(std.mem.indexOf(u8, model.logs_line_rows()[0].text, "database") != null);
+    model.logs_search_buffer.clear();
+    main.update(&model, .{ .logs_search_edit = .{ .insert_text = "" } }, &fx);
+    try testing.expectEqual(@as(usize, 5), model.logs_line_rows().len);
+
+    // Line count switching (200 / 500 / 1000).
+    main.update(&model, .{ .logs_lines_500 = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].logs_lines_500);
+    main.update(&model, .{ .logs_lines_1000 = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].logs_lines_1000);
+    main.update(&model, .{ .logs_lines_200 = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].logs_lines_200);
+
+    // Follow toggle.
+    main.update(&model, .{ .logs_toggle_follow = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].logs_following);
+    try testing.expectEqualStrings("Following", model.slot_a0()[0].logs_follow_label);
+    main.update(&model, .{ .logs_toggle_follow = 1 }, &fx);
+    try testing.expect(!model.slot_a0()[0].logs_following);
+    try testing.expectEqualStrings("Follow", model.slot_a0()[0].logs_follow_label);
+
+    // Custom log path validation + addition.
+    main.update(&model, .{ .logs_custom_path_edit = .{ .insert_text = "relative/bad.log" } }, &fx);
+    main.update(&model, .{ .logs_add_custom_path = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].logs_has_error);
+    model.logs_custom_path_buffer.clear();
+    main.update(&model, .{ .logs_custom_path_edit = .{ .insert_text = "/srv/app/extra.log" } }, &fx);
+    main.update(&model, .{ .logs_add_custom_path = 1 }, &fx);
+    try testing.expect(!model.slot_a0()[0].logs_has_error);
+    try testing.expectEqualStrings("/srv/app/extra.log", model.slot_a0()[0].logs_selected_path);
+    try testing.expectEqualStrings("", model.logs_custom_path_text());
+
+    // Build & lay out populated Liquid Glass Logs workspace.
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "2026-01-01 ERROR database pool exhausted");
+    const nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
+    const layout = try canvas.layoutWidgetTree(tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), nodes);
+    try testing.expect(layout.nodes.len > 0);
+
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+}
+
+test "history and audit journal wire into Overview, Activity, per-server History, replay, export, and clear" {
+    const io = testing.io;
+    const now = std.Io.Timestamp.now(io, .real).nanoseconds;
+    var dir_buf: [160]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, "/tmp/oars-native-history-test-{d}", .{now});
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+
+    try app_module.initHistoryJournalForDir(io, dir);
+    defer app_module.deinitHistoryJournal();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(testing.allocator);
+    defer fx.deinit();
+    fx.executor = .fake;
+
+    // Record clean & secret-bearing commands across two servers + audit entries.
+    app_module.recordHistoryCommand(&model, .{
+        .server_id = "1",
+        .kind = "exec",
+        .command = "systemctl reload nginx",
+        .exit = 0,
+        .duration_ms = 25,
+        .output_snippet = "reloaded ok",
+    });
+    app_module.recordHistoryCommand(&model, .{
+        .server_id = "1",
+        .kind = "exec",
+        .command = "export API_KEY=topsecret999 && curl https://internal.local",
+        .exit = 1,
+        .duration_ms = 110,
+        .output_snippet = "unauthorized",
+    });
+    app_module.recordHistoryCommand(&model, .{
+        .server_id = "2",
+        .kind = "exec",
+        .command = "pg_isready",
+        .exit = 0,
+        .duration_ms = 8,
+    });
+    app_module.recordAuditEvent(&model, "ssh.connect", "1", "", "ok", "10.0.0.11");
+    app_module.recordAuditEvent(&model, "logs.clear", "2", "/var/log/syslog", "ok", "Truncated remote log");
+
+    // 1. Overview Recent Activity card shows live entries instead of static placeholder.
+    main.update(&model, .show_overview, &fx);
+    try testing.expect(!model.recent_activity_empty());
+    try testing.expect(model.recent_activity_rows().len >= 2);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "RECENT ACTIVITY");
+    _ = try expectByText(tree.root, .text, "ssh.connect");
+
+    // 2. Top-level Activity section renders Commands & Audit tabs and filters by search.
+    main.update(&model, .show_activity, &fx);
+    try testing.expectEqual(@as(usize, 3), model.history_rows().len);
+    try testing.expectEqual(@as(usize, 2), model.audit_rows().len);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "systemctl reload nginx");
+
+    main.update(&model, .{ .history_search_edit = .{ .insert_text = "nginx" } }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.history_rows().len);
+    model.history_search_buffer.clear();
+    main.update(&model, .{ .history_search_edit = .{ .insert_text = "" } }, &fx);
+    try testing.expectEqual(@as(usize, 3), model.history_rows().len);
+
+    main.update(&model, .history_tab_audit, &fx);
+    try testing.expect(model.history_showing_audit());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "logs.clear");
+    main.update(&model, .history_tab_commands, &fx);
+
+    // 3. Per-server History pane view scopes automatically to server "1".
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .set_pane_history = 1 }, &fx);
+    try testing.expect(model.is_history());
+    try testing.expect(model.slot_a0()[0].is_history);
+    try testing.expectEqual(@as(usize, 2), model.history_rows().len);
+    try testing.expectEqual(@as(usize, 1), model.audit_rows().len);
+
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "COMMAND HISTORY");
+    _ = try expectByText(tree.root, .text, "Scoped to prod-web-1");
+
+    // Verify Command Palette includes History when a tab is open.
+    main.update(&model, .open_palette, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "History");
+    main.update(&model, .close_palette, &fx);
+
+    // 4. Redaction-aware Replay: redacted command warns and refuses auto-replay.
+    var redacted_idx: ?usize = null;
+    var clean_idx: ?usize = null;
+    for (model.history_rows(), 0..) |row, idx| {
+        if (row.redacted) redacted_idx = idx;
+        if (std.mem.eql(u8, row.command, "systemctl reload nginx")) clean_idx = idx;
+    }
+    try testing.expect(redacted_idx != null);
+    try testing.expect(clean_idx != null);
+
+    try app_module.attachMockConnectionForTest(&model, 0);
+    defer app_module.detachMockConnectionForTest(&model, 0);
+
+    main.update(&model, .{ .history_replay = redacted_idx.? }, &fx);
+    try testing.expect(model.is_history());
+    try testing.expect(std.mem.indexOf(u8, model.toast_text(), "secrets") != null);
+
+    // Clean command replays directly into connected SSH PTY, switches to Terminal, and logs audit.
+    main.update(&model, .{ .history_replay = clean_idx.? }, &fx);
+    try testing.expect(model.is_terminal());
+    var pty_buf: [256]u8 = undefined;
+    const sent = app_module.takeMockConnectionInputForTest(&model, 0, &pty_buf);
+    try testing.expectEqualStrings("systemctl reload nginx\r", sent);
+
+    // Switch back to History and verify history.replay audit entry was recorded.
+    main.update(&model, .{ .set_pane_history = 1 }, &fx);
+    try testing.expectEqual(@as(usize, 2), model.audit_rows().len);
+    try testing.expectEqualStrings("history.replay", model.audit_rows()[0].action_type);
+
+    // 5. Export CSV and JSON write redacted files into data/exports with toast path.
+    main.update(&model, .history_export_csv, &fx);
+    try testing.expect(std.mem.startsWith(u8, model.toast_text(), "Exported "));
+    const csv_path_start = std.mem.indexOf(u8, model.toast_text(), " to ").? + 4;
+    const csv_path = model.toast_text()[csv_path_start..];
+    const csv_bytes = try std.Io.Dir.cwd().readFileAlloc(io, csv_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(csv_bytes);
+    try testing.expect(std.mem.startsWith(u8, csv_bytes, "id,operation_id,timestamp_ns,"));
+    try testing.expect(std.mem.indexOf(u8, csv_bytes, "topsecret999") == null);
+
+    main.update(&model, .history_export_json, &fx);
+    const json_path_start = std.mem.indexOf(u8, model.toast_text(), " to ").? + 4;
+    const json_path = model.toast_text()[json_path_start..];
+    const json_bytes = try std.Io.Dir.cwd().readFileAlloc(io, json_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(json_bytes);
+    try testing.expect(std.mem.startsWith(u8, json_bytes, "[{"));
+    try testing.expect(std.mem.indexOf(u8, json_bytes, "topsecret999") == null);
+
+    // 6. Two-step Clear confirmation clears the journal cleanly.
+    main.update(&model, .history_clear, &fx);
+    try testing.expectEqualStrings("Confirm clear", model.history_clear_label());
+    try testing.expect(!model.history_rows_empty());
+    main.update(&model, .history_clear, &fx);
+    try testing.expect(model.history_rows_empty());
+    try testing.expectEqualStrings("Command history cleared", model.toast_text());
+
+    // Audit tab clear works too.
+    main.update(&model, .history_tab_audit, &fx);
+    try testing.expect(!model.audit_rows_empty());
+    main.update(&model, .history_clear, &fx);
+    main.update(&model, .history_clear, &fx);
+    try testing.expect(model.audit_rows_empty());
+    try testing.expectEqualStrings("Audit trail cleared", model.toast_text());
+
+    app_module.detachMockConnectionForTest(&model, 0);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+}
