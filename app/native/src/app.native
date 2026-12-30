@@ -3292,8 +3292,8 @@
           </row>
           <separator />
           <row gap="8" cross="center">
-            <text grow="1" foreground="text_muted">Saved automatically</text>
-            <button variant="secondary" on-press="close_settings">Close</button>
+            <spacer grow="1" />
+            <button size="sm" variant="secondary" on-press="close_settings">Close</button>
           </row>
         </column>
       </dialog>
@@ -3301,71 +3301,79 @@
   </column>
   <if test="{editor_open}">
     <dialog text="Server profile" on-dismiss="close_editor">
-      <column width="520" height="540" gap="12" padding="16">
+      <column width="520" height="568" gap="12" padding="16">
         <spacer height="24" />
-        <text foreground="text_muted">CONNECTION</text>
-        <input text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
-        <input text="{editor_host_text}" placeholder="Host" label="Host" on-input="editor_host_edit" />
-        <row gap="8">
-          <input text="{editor_user_text}" placeholder="User" label="User" on-input="editor_user_edit" grow="1" />
-          <input text="{editor_port_text}" placeholder="Port" label="Port" width="96" on-input="editor_port_edit" />
-        </row>
-        <text foreground="text_muted">AUTHENTICATION</text>
-        <row gap="4">
-          <button selected="{editor_is_password}" on-press="editor_auth_password">Password</button>
-          <button selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
-          <button selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
-        </row>
-        <column height="76" gap="8">
-          <if test="{editor_is_key}">
-            <input text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
-            <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
-          </if>
-          <else>
-            <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
-              <if test="{editor_is_agent}">
-                <text>SSH agent forwarding</text>
-                <text size="sm" foreground="text_muted" wrap="true">Authenticates using identities loaded in your active SSH_AUTH_SOCK agent.</text>
-              </if>
-              <else>
-                <text>Password authentication</text>
-                <text size="sm" foreground="text_muted" wrap="true">Prompted on first connect and stored securely in your OS keychain.</text>
-              </else>
-            </column>
-          </else>
+        <column gap="8">
+          <text size="sm" foreground="text_muted">CONNECTION</text>
+          <input size="sm" text="{editor_name_text}" placeholder="Name" label="Name" on-input="editor_name_edit" />
+          <input size="sm" text="{editor_host_text}" placeholder="Host" label="Host" on-input="editor_host_edit" />
+          <row gap="8">
+            <input size="sm" text="{editor_user_text}" placeholder="User" label="User" on-input="editor_user_edit" grow="1" />
+            <input size="sm" text="{editor_port_text}" placeholder="Port" label="Port" width="96" on-input="editor_port_edit" />
+          </row>
         </column>
-        <text foreground="text_muted">JUMP HOST (BASTION)</text>
-        <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8">
-          <column grow="1" gap="0">
-            <text>{editor_via_label}</text>
-            <text foreground="text_muted">Route SSH through a bastion profile (ProxyJump)</text>
+        <column gap="8">
+          <text size="sm" foreground="text_muted">AUTHENTICATION</text>
+          <row gap="4">
+            <button size="sm" selected="{editor_is_password}" on-press="editor_auth_password">Password</button>
+            <button size="sm" selected="{editor_is_key}" on-press="editor_auth_key">Key</button>
+            <button size="sm" selected="{editor_is_agent}" on-press="editor_auth_agent">Agent</button>
+          </row>
+          <column height="72" gap="8">
+            <if test="{editor_is_key}">
+              <input size="sm" text="{editor_key_text}" placeholder="~/.ssh/id_ed25519" label="Private key path" on-input="editor_key_edit" />
+              <switch checked="{editor_key_has_passphrase}" on-toggle="editor_toggle_passphrase">Key has a passphrase</switch>
+            </if>
+            <else>
+              <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="4">
+                <if test="{editor_is_agent}">
+                  <text>SSH agent forwarding</text>
+                  <text size="sm" foreground="text_muted" wrap="true">Authenticates using identities loaded in your active SSH_AUTH_SOCK agent.</text>
+                </if>
+                <else>
+                  <text>Password authentication</text>
+                  <text size="sm" foreground="text_muted" wrap="true">Prompted on first connect and stored securely in your OS keychain.</text>
+                </else>
+              </column>
+            </else>
           </column>
-          <button size="sm" variant="secondary" icon="git-branch" on-press="editor_cycle_via">Cycle jump host</button>
-          <if test="{editor_has_via}">
-            <button size="sm" variant="ghost" on-press="editor_clear_via">Clear</button>
-          </if>
-        </row>
-        <text foreground="text_muted">GROUP AND TAGS</text>
-        <row gap="8">
-          <input text="{editor_group_text}" placeholder="production or production/api" label="Group" on-input="editor_group_edit" grow="1" />
-          <input text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />
-        </row>
+        </column>
+        <column gap="4">
+          <text size="sm" foreground="text_muted">JUMP HOST (BASTION)</text>
+          <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8">
+            <column grow="1" gap="0">
+              <text>{editor_via_label}</text>
+              <text size="sm" foreground="text_muted">Route SSH through a bastion profile (ProxyJump)</text>
+            </column>
+            <button size="sm" variant="secondary" icon="git-branch" on-press="editor_cycle_via">Cycle jump host</button>
+            <if test="{editor_has_via}">
+              <button size="sm" variant="ghost" on-press="editor_clear_via">Clear</button>
+            </if>
+          </row>
+        </column>
+        <column gap="4">
+          <text size="sm" foreground="text_muted">GROUP AND TAGS</text>
+          <row gap="8">
+            <input size="sm" text="{editor_group_text}" placeholder="production or production/api" label="Group" on-input="editor_group_edit" grow="1" />
+            <input size="sm" text="{editor_tags_text}" placeholder="web, edge" label="Tags" on-input="editor_tags_edit" grow="1" />
+          </row>
+        </column>
         <if test="{editor_has_error}">
-          <text foreground="destructive">{editor_error}</text>
+          <text size="sm" foreground="destructive">{editor_error}</text>
         </if>
         <spacer grow="1" />
         <row gap="8">
           <if test="{editor_editing}">
             <if test="{editor_confirm_delete}">
-              <button variant="destructive" on-press="confirm_delete_profile">Confirm delete</button>
+              <button size="sm" variant="destructive" on-press="confirm_delete_profile">Confirm delete</button>
             </if>
             <else>
-              <button variant="destructive" on-press="delete_profile">Delete</button>
+              <button size="sm" variant="destructive" on-press="delete_profile">Delete</button>
             </else>
           </if>
           <spacer grow="1" />
-          <button variant="secondary" on-press="close_editor">Cancel</button>
-          <button variant="primary" on-press="save_profile">Save profile</button>
+          <button size="sm" variant="secondary" on-press="close_editor">Cancel</button>
+          <button size="sm" variant="primary" on-press="save_profile">Save profile</button>
         </row>
       </column>
     </dialog>

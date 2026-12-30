@@ -15368,12 +15368,12 @@ const Palette = struct {
     scrim: canvas.Color,
 };
 
-// Apple Liquid Glass — Dark obsidian material (opaque surfaces prevent dirty-rect alpha double-blending)
+// Apple Liquid Glass — Dark obsidian material (opaque surfaces prevent hover/press alpha bleed)
 const dark_palette = Palette{
     .background = canvas.Color.rgb8(0x0b, 0x0f, 0x17),
     .surface = canvas.Color.rgb8(0x18, 0x20, 0x2e),
     .surface_subtle = canvas.Color.rgb8(0x12, 0x18, 0x24),
-    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1c),
+    .surface_pressed = canvas.Color.rgb8(0x24, 0x2f, 0x42),
     .text = canvas.Color.rgb8(0xf5, 0xf8, 0xfd),
     .text_muted = canvas.Color.rgb8(0x94, 0xa3, 0xb8),
     .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x20),
@@ -15387,12 +15387,12 @@ const dark_palette = Palette{
     .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x64),
 };
 
-// Apple Liquid Glass — Light porcelain material (opaque surfaces prevent dirty-rect alpha double-blending)
+// Apple Liquid Glass — Light porcelain material (opaque surfaces prevent hover/press alpha bleed)
 const light_palette = Palette{
     .background = canvas.Color.rgb8(0xe5, 0xeb, 0xf3),
     .surface = canvas.Color.rgb8(0xfc, 0xfd, 0xff),
     .surface_subtle = canvas.Color.rgb8(0xf0, 0xf4, 0xfa),
-    .surface_pressed = canvas.Color.rgba8(0xcf, 0xdb, 0xed, 0x88),
+    .surface_pressed = canvas.Color.rgb8(0xdc, 0xe5, 0xf2),
     .text = canvas.Color.rgb8(0x0b, 0x12, 0x20),
     .text_muted = canvas.Color.rgb8(0x4b, 0x59, 0x6e),
     .border = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
@@ -15426,6 +15426,23 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.shadow = palette.shadow;
     tokens.colors.scrim = palette.scrim;
     tokens.radius = .{ .none = 0, .sm = 6, .md = 10, .lg = 14, .xl = 18 };
+    // Keep modal dialogs and cards solid across rest, hover, and press states (never shift shade/opacity on pointer interaction).
+    tokens.controls.dialog = .{
+        .background = palette.surface,
+        .hover_background = palette.surface,
+        .active_background = palette.surface,
+        .pressed_background = palette.surface,
+        .border = palette.border,
+        .radius = tokens.radius.xl,
+    };
+    tokens.controls.card = .{
+        .background = palette.surface,
+        .hover_background = palette.surface,
+        .active_background = palette.surface,
+        .pressed_background = palette.surface,
+        .border = palette.border,
+        .radius = tokens.radius.lg,
+    };
     // Disable CPU vImageBoxConvolve scrim/backdrop blur so modal scrolling stays 60-120 FPS and avoids ~48 MB transient blur buffers.
     tokens.blur = .{ .none = 0, .sm = 0, .md = 0, .scrim = 0 };
     tokens.shadow = .{

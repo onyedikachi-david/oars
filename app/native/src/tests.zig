@@ -2276,10 +2276,14 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     var fx = Effects.init(arena);
     fx.executor = .fake;
 
-    // 1. Opaque surface/surface_subtle in both themes (prevents dirty-rect alpha double-blending) + scrim blur disabled for fluid modal scroll.
+    // 1. Opaque surface/surface_subtle/surface_pressed + pinned dialog control tokens in both themes (prevents hover/click translucency bleed) + scrim blur disabled.
     const light_tokens = app_module.appTokens(&model);
     try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface_subtle.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface_pressed.a, 0.001);
+    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.background.?);
+    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.hover_background.?);
+    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.pressed_background.?);
     try testing.expectApproxEqAbs(@as(f32, 0.0), light_tokens.blur.scrim, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 0.14), light_tokens.scroll.deceleration_per_second, 0.001);
 
@@ -2287,6 +2291,8 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     const dark_tokens = app_module.appTokens(&model);
     try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface_subtle.a, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface_pressed.a, 0.001);
+    try testing.expectEqualDeep(dark_tokens.colors.surface, dark_tokens.controls.dialog.pressed_background.?);
     try testing.expectApproxEqAbs(@as(f32, 0.0), dark_tokens.blur.scrim, 0.001);
     main.update(&model, .theme_light, &fx);
 
@@ -2296,7 +2302,7 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     try testing.expectApproxEqAbs(@as(f32, 76.0), model.sidebar_width(), 0.01);
     main.update(&model, .toggle_sidebar, &fx);
 
-    // 3. Server profile dialog keeps identical height across Password -> Key -> Agent (zero vertical jump).
+    // 3. Server profile dialog keeps identical height across Password -> Key -> Agent AND keeps Save/Cancel strictly inside the dialog frame.
     const layout_nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
     const viewport = native_sdk.geometry.RectF.init(0, 0, app_module.window_width, app_module.window_height);
 
@@ -2304,27 +2310,29 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     const pw_tree = try buildTree(arena, &model);
     const pw_layout = try canvas.layoutWidgetTree(pw_tree.root, viewport, layout_nodes);
     var pw_dialog_rect: ?native_sdk.geometry.RectF = null;
+    var pw_save_rect: ?native_sdk.geometry.RectF = null;
     for (pw_layout.nodes) |node| {
-        if (node.widget.kind == .dialog) {
-            pw_dialog_rect = node.frame;
-            break;
-        }
+        if (node.widget.kind == .dialog and pw_dialog_rect == null) pw_dialog_rect = node.frame;
+        if (node.widget.kind == .button and std.mem.eql(u8, node.widget.text, "Save profile")) pw_save_rect = node.frame;
     }
     try testing.expect(pw_dialog_rect != null);
+    try testing.expect(pw_save_rect != null);
+    try testing.expect(pw_save_rect.?.y + pw_save_rect.?.height <= pw_dialog_rect.?.y + pw_dialog_rect.?.height - 8.0);
 
     main.update(&model, .editor_auth_key, &fx);
     const key_tree = try buildTree(arena, &model);
     const key_layout = try canvas.layoutWidgetTree(key_tree.root, viewport, layout_nodes);
     var key_dialog_rect: ?native_sdk.geometry.RectF = null;
+    var key_save_rect: ?native_sdk.geometry.RectF = null;
     for (key_layout.nodes) |node| {
-        if (node.widget.kind == .dialog) {
-            key_dialog_rect = node.frame;
-            break;
-        }
+        if (node.widget.kind == .dialog and key_dialog_rect == null) key_dialog_rect = node.frame;
+        if (node.widget.kind == .button and std.mem.eql(u8, node.widget.text, "Save profile")) key_save_rect = node.frame;
     }
     try testing.expect(key_dialog_rect != null);
+    try testing.expect(key_save_rect != null);
     try testing.expectApproxEqAbs(pw_dialog_rect.?.y, key_dialog_rect.?.y, 0.5);
     try testing.expectApproxEqAbs(pw_dialog_rect.?.height, key_dialog_rect.?.height, 0.5);
+    try testing.expect(key_save_rect.?.y + key_save_rect.?.height <= key_dialog_rect.?.y + key_dialog_rect.?.height - 8.0);
     main.update(&model, .close_editor, &fx);
 
     // 4. Settings dialog keeps identical height across Appearance -> AI & Exa tabs.
