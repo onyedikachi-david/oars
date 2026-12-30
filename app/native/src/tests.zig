@@ -1157,3 +1157,389 @@ test "ops_cmd channel, scripts CRUD, broadcast, deploy profiles, and automation 
     tree = try buildTree(arena, &model);
     _ = try expectByText(tree.root, .text, "api-web");
 }
+
+test "Slice 3.3: SSH Keys and Access Management wire into Keys pane and Security section with reviewed plans and export" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initSecurityStoresForDir(io, dir_path);
+    defer app_module.deinitSecurityStores();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+
+    // 1. Open server tab, switch to Keys pane, and verify Command Palette has Keys & Backups.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .open_palette, &fx);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "Keys");
+    _ = try expectByText(tree.root, .list_item, "Backups");
+    main.update(&model, .close_palette, &fx);
+
+    main.update(&model, .{ .set_pane_keys = 1 }, &fx);
+    try testing.expect(model.is_keys());
+    try testing.expect(model.slot_a0()[0].is_keys);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "AUTHORIZED KEYS");
+
+    // 2. Attach mock connection and scan authorized_keys over .keys_op.
+    try app_module.attachMockConnectionForTest(&model, 0);
+    defer app_module.detachMockConnectionForTest(&model, 0);
+
+    main.update(&model, .{ .keys_scan_pane = 1 }, &fx);
+    var scan_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer scan_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.keys_op, scan_req.tag);
+    try testing.expectEqualStrings("read_keys", scan_req.item_id);
+
+    const sample_ak =
+        "# managed\n" ++
+        "restrict,command=\"internal-sftp -R\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBs5Tnge2MIGi6Zcyo04aosYAQ+iwk4hKYUNpIHkyMQt alice@laptop\n" ++
+        "bad-key-line\n";
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, scan_req.key, .keys_op, "read_keys", true, 0, sample_ak, "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expectEqual(@as(usize, 2), model.keys_rows().len);
+    try testing.expectEqualStrings("ssh-ed25519", model.keys_rows()[0].key_type);
+    try testing.expectEqualStrings("alice@laptop", model.keys_rows()[0].comment);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "alice@laptop");
+
+    // 3. Generate local Ed25519 keypair, build Add Key plan, and apply over .keys_op.
+    main.update(&model, .{ .keys_comment_edit = .{ .insert_text = "ops@oars-test" } }, &fx);
+    main.update(&model, .keys_generate_ed25519, &fx);
+    try testing.expect(std.mem.startsWith(u8, model.keys_pubkey_text(), "ssh-ed25519 "));
+    try testing.expect(std.mem.indexOf(u8, model.toast_text(), "SHA256:") != null);
+
+    main.update(&model, .keys_plan_add, &fx);
+    try testing.expect(model.keys_plan_visible());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "REVIEWED KEY MUTATION PLAN");
+
+    main.update(&model, .keys_apply_plan, &fx);
+    var add_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer add_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.keys_op, add_req.tag);
+    try testing.expectEqualStrings("apply_add", add_req.item_id);
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, add_req.key, .keys_op, "apply_add", true, 0, "", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expect(!model.keys_plan_visible());
+    try testing.expectEqual(@as(usize, 3), model.keys_rows().len);
+
+    // 4. Plan revoke and rotate previews cleanly.
+    main.update(&model, .{ .keys_plan_revoke = 0 }, &fx);
+    try testing.expect(model.keys_plan_visible());
+    main.update(&model, .keys_cancel_plan, &fx);
+    try testing.expect(!model.keys_plan_visible());
+
+    main.update(&model, .{ .keys_plan_rotate = 0 }, &fx);
+    try testing.expect(model.keys_plan_visible());
+    main.update(&model, .keys_cancel_plan, &fx);
+
+    // 5. Switch to Access & SSHD tab, audit access, parse users & sshd posture, harden SSHD, and export CSV/JSON.
+    main.update(&model, .security_tab_access, &fx);
+    try testing.expect(model.security_showing_access());
+    main.update(&model, .{ .access_audit_pane = 1 }, &fx);
+    var audit_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer audit_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.access_op, audit_req.tag);
+    try testing.expectEqualStrings("probe", audit_req.item_id);
+
+    const probe_out =
+        "%BEGIN_PASSWD%\n" ++
+        "root:x:0:0:root:/root:/bin/bash\n" ++
+        "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" ++
+        "deploy:x:1000:1000:Deploy:/home/deploy:/bin/bash\n" ++
+        "%BEGIN_SUDO%\n" ++
+        "User deploy may run:\n" ++
+        " (ALL : ALL) NOPASSWD: ALL\n" ++
+        "%BEGIN_SSHD%\n" ++
+        "permitrootlogin yes\n" ++
+        "passwordauthentication yes\n" ++
+        "pubkeyauthentication yes\n" ++
+        "authorizedkeysfile .ssh/authorized_keys\n";
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, audit_req.key, .access_op, "probe", true, 0, probe_out, "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+
+    try testing.expectEqual(@as(usize, 2), model.access_user_rows().len);
+    try testing.expectEqualStrings("yes", model.access_permit_root_text());
+    try testing.expectEqualStrings("yes", model.access_password_auth_text());
+    try testing.expect(model.access_has_sshd_warnings());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "SSHD AUDIT POSTURE");
+    _ = try expectByText(tree.root, .text, "deploy");
+
+    // Reviewed Harden SSHD plan preview + apply.
+    main.update(&model, .access_plan_harden, &fx);
+    try testing.expect(model.access_plan_visible());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "REVIEWED ACCESS PLAN");
+    main.update(&model, .access_apply_plan, &fx);
+    for (0..3) |step_i| {
+        var step_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+        defer step_req.deinit(std.heap.page_allocator);
+        var id_buf: [24]u8 = undefined;
+        const expected_id = try std.fmt.bufPrint(&id_buf, "plan_step:{d}", .{step_i});
+        try testing.expectEqualStrings(expected_id, step_req.item_id);
+        try app_module.completeMockConnectionOpsCmdForTest(&model, 0, step_req.key, .access_op, expected_id, true, 0, "", "");
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(!model.access_plan_visible());
+
+    // CSV & JSON access map export write valid files.
+    main.update(&model, .access_export_csv, &fx);
+    try testing.expect(std.mem.startsWith(u8, model.toast_text(), "Exported access map to "));
+    const csv_path = model.toast_text()["Exported access map to ".len..];
+    const csv_bytes = try std.Io.Dir.cwd().readFileAlloc(io, csv_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(csv_bytes);
+    try testing.expect(csv_bytes.len > 0);
+
+    main.update(&model, .access_export_json, &fx);
+    const json_path = model.toast_text()["Exported access map to ".len..];
+    const json_bytes = try std.Io.Dir.cwd().readFileAlloc(io, json_path, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(json_bytes);
+    try testing.expect(json_bytes.len > 0);
+
+    // 6. Top-level Security section renders cleanly on both tabs.
+    app_module.detachMockConnectionForTest(&model, 0);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    main.update(&model, .show_security, &fx);
+    try testing.expect(model.is_security());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "SSHD AUDIT POSTURE");
+    main.update(&model, .security_tab_keys, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "AUTHORIZED KEYS");
+}
+
+test "Slice 3.3: Backups CRUD, modal, rclone probe/run/verify/restore, and Backups views render cleanly" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initSecurityStoresForDir(io, dir_path);
+    defer app_module.deinitSecurityStores();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+
+    // 1. Open server tab and switch to Backups pane.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .set_pane_backups = 1 }, &fx);
+    try testing.expect(model.is_backups());
+    try testing.expect(model.slot_a0()[0].is_backups);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "BACKUPS (RCLONE)");
+
+    // 2. Create a backup job through the modal dialog.
+    main.update(&model, .backup_open_new, &fx);
+    try testing.expect(model.backup_editor_visible());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .dialog, "Backup job");
+    main.update(&model, .{ .backup_editor_name_edit = .{ .insert_text = "nightly-pg" } }, &fx);
+    model.backup_editor_source.clear();
+    main.update(&model, .{ .backup_editor_source_edit = .{ .insert_text = "/var/backups/pg" } }, &fx);
+    main.update(&model, .backup_editor_provider_s3, &fx);
+    main.update(&model, .{ .backup_editor_bucket_edit = .{ .insert_text = "acme-pg-backups" } }, &fx);
+    main.update(&model, .backup_editor_schedule_daily, &fx);
+    main.update(&model, .backup_editor_save, &fx);
+    try testing.expect(!model.backup_editor_visible());
+    try testing.expectEqual(@as(usize, 1), model.backup_job_rows().len);
+    try testing.expectEqualStrings("nightly-pg", model.backup_job_rows()[0].name);
+    try testing.expectEqualStrings("Daily", model.backup_job_rows()[0].schedule_label);
+
+    // 3. Probe rclone, run backup, verify, and restore over mock .backup_op.
+    try app_module.attachMockConnectionForTest(&model, 0);
+    defer app_module.detachMockConnectionForTest(&model, 0);
+
+    main.update(&model, .{ .backup_probe_pane = 1 }, &fx);
+    var probe_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer probe_req.deinit(std.heap.page_allocator);
+    try testing.expectEqual(app_module.OpsCmdTag.backup_op, probe_req.tag);
+    try testing.expectEqualStrings("probe", probe_req.item_id);
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, probe_req.key, .backup_op, "probe", true, 0, "%BEGIN_RCLONE%\nrclone v1.67.0\n%BEGIN_CRON%\n%BEGIN_CONF%\nPRESENT\n", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expect(std.mem.indexOf(u8, model.backup_probe_status_text(), "rclone v1.67.0") != null);
+
+    main.update(&model, .backup_run_now, &fx);
+    var run_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer run_req.deinit(std.heap.page_allocator);
+    try testing.expectEqualStrings("run", run_req.item_id);
+    const rclone_stats = "{\"level\":\"notice\",\"msg\":\"stats\",\"stats\":{\"bytes\":512,\"totalBytes\":1024,\"speed\":256.5,\"eta\":2,\"transfers\":1,\"totalTransfers\":2,\"errors\":0}}\n";
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, run_req.key, .backup_op, "run", true, 0, rclone_stats, "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    try testing.expectEqual(@as(u32, 50), model.backup_progress_pct());
+    try testing.expectEqualStrings("50% (1/2 files)", model.backup_progress_status_text());
+
+    main.update(&model, .backup_verify, &fx);
+    var ver_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer ver_req.deinit(std.heap.page_allocator);
+    try testing.expectEqualStrings("verify", ver_req.item_id);
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, ver_req.key, .backup_op, "verify", true, 0, "", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+
+    main.update(&model, .backup_restore, &fx);
+    var rst_req = app_module.takeMockConnectionOpsCmdForTest(&model, 0) orelse return error.MissingRequest;
+    defer rst_req.deinit(std.heap.page_allocator);
+    try testing.expectEqualStrings("restore", rst_req.item_id);
+    try app_module.completeMockConnectionOpsCmdForTest(&model, 0, rst_req.key, .backup_op, "restore", true, 0, "", "");
+    main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+
+    // 4. Top-level Backups section renders configured jobs cleanly.
+    app_module.detachMockConnectionForTest(&model, 0);
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    main.update(&model, .show_backups_section, &fx);
+    try testing.expect(model.is_backups_section());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "FLEET BACKUP JOBS");
+    _ = try expectByText(tree.root, .text, "nightly-pg");
+
+    // 5. Two-step delete backup job from editor.
+    main.update(&model, .backup_open_edit, &fx);
+    main.update(&model, .backup_editor_delete, &fx);
+    try testing.expect(model.backup_editor_confirm_delete_shown());
+    main.update(&model, .backup_editor_confirm_delete, &fx);
+    try testing.expectEqual(@as(usize, 0), model.backup_job_rows().len);
+}
+
+test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check, and Overview/Servers Fleet Rollups" {
+    const io = testing.io;
+    var src_tmp = testing.tmpDir(.{});
+    defer src_tmp.cleanup();
+    var dst_tmp = testing.tmpDir(.{});
+    defer dst_tmp.cleanup();
+    const src_dir = try src_tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(src_dir);
+    const dst_dir = try dst_tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dst_dir);
+
+    // Seed source servers.json for vault export.
+    const src_servers = try std.fs.path.join(testing.allocator, &.{ src_dir, "servers.json" });
+    defer testing.allocator.free(src_servers);
+    try std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = src_servers,
+        .data = "[{\"id\":\"v1\",\"host\":\"10.10.0.5\",\"port\":22,\"user\":\"ops\",\"auth_method\":\"key\"}]",
+    });
+
+    try app_module.initHistoryJournalForDir(io, src_dir);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initSecurityStoresForDir(io, src_dir);
+    defer app_module.deinitSecurityStores();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const grouped_servers = [_]servers.Server{
+        .{ .id = "p1", .name = "prod-api-1", .host = "10.0.1.1", .user = "deploy", .group = "production" },
+        .{ .id = "p2", .name = "prod-api-2", .host = "10.0.1.2", .user = "deploy", .group = "production" },
+        .{ .id = "st1", .name = "staging-web", .host = "10.0.2.1", .user = "ops", .group = "staging" },
+        .{ .id = "u1", .name = "sandbox", .host = "10.0.9.1", .user = "dev", .group = "" },
+    };
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &grouped_servers;
+    var fx = Effects.init(arena);
+
+    // 1. Fleet Group Rollups on Overview & Servers.
+    main.update(&model, .{ .open_server = "p1" }, &fx);
+    model.tabs[0].session.state = .ready;
+    main.update(&model, .{ .open_server = "p2" }, &fx);
+    model.tabs[1].session.state = .failed;
+    main.update(&model, .show_overview, &fx);
+    try testing.expectEqual(@as(usize, 3), model.group_rollup_rows().len);
+    try testing.expectEqualStrings("production", model.group_rollup_rows()[0].name);
+    try testing.expectEqual(@as(u32, 2), model.group_rollup_rows()[0].total);
+    try testing.expectEqual(@as(u32, 1), model.group_rollup_rows()[0].connected);
+    try testing.expectEqual(@as(u32, 1), model.group_rollup_rows()[0].failed);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "FLEET GROUPS");
+    _ = try expectByText(tree.root, .text, "Group health rollups");
+
+    // Clicking production rollup filters Servers view to production group.
+    main.update(&model, .{ .overview_filter_group = 0 }, &fx);
+    try testing.expect(model.is_servers());
+    try testing.expect(model.servers_group_filter_active());
+    try testing.expectEqual(@as(usize, 2), model.servers_list_rows().len);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "prod-api-1");
+    main.update(&model, .servers_clear_group_filter, &fx);
+    try testing.expectEqual(@as(usize, 4), model.servers_list_rows().len);
+
+    // 2. Settings -> Updates release check (up-to-date and update-available).
+    main.update(&model, .open_settings, &fx);
+    main.update(&model, .settings_updates, &fx);
+    try testing.expectEqualStrings("0.1.0", model.updates_current_version());
+    main.update(&model, .updates_check_now, &fx);
+    try testing.expect(!model.updates_has_available());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .button, "Check for updates");
+
+    const feed_path = try std.fs.path.join(testing.allocator, &.{ src_dir, "release-feed.json" });
+    defer testing.allocator.free(feed_path);
+    try std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = feed_path,
+        .data = "{\"schema_version\":1,\"version\":\"0.4.0\"}",
+    });
+    main.update(&model, .updates_check_now, &fx);
+    try testing.expect(model.updates_has_available());
+    try testing.expectEqualStrings("0.4.0", model.updates_latest_version_text());
+    main.update(&model, .updates_channel_beta, &fx);
+    try testing.expect(model.updates_is_beta());
+    main.update(&model, .updates_toggle_auto_check, &fx);
+    try testing.expect(!model.updates_auto_check_enabled());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "v0.4.0 (Available)");
+
+    // 3. Settings -> Data Encrypted Vault export -> preview -> import round-trip.
+    main.update(&model, .settings_data, &fx);
+    const vault_file = try std.fs.path.join(testing.allocator, &.{ dst_dir, "roundtrip.oarsvault" });
+    defer testing.allocator.free(vault_file);
+    model.vault_path_buf.set(vault_file);
+    model.vault_password_buf.set("correct horse battery staple");
+    main.update(&model, .vault_export, &fx);
+    try testing.expect(!model.vault_has_error());
+    try testing.expect(std.mem.indexOf(u8, model.vault_status_text(), "Exported") != null);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "Encrypted Vault (.oarsvault)");
+
+    // Switch target data dir to dst_dir, preview import, render preview, then apply import.
+    try app_module.initSecurityStoresForDir(io, dst_dir);
+    main.update(&model, .vault_preview_import, &fx);
+    try testing.expect(model.vault_has_preview());
+    try testing.expect(model.vault_preview_rows().len > 0);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "VAULT IMPORT PREVIEW");
+
+    main.update(&model, .vault_apply_import, &fx);
+    try testing.expect(!model.vault_has_preview());
+    try testing.expectEqualStrings("", model.vault_password_text());
+    const imported_servers = try std.fs.path.join(testing.allocator, &.{ dst_dir, "servers.json" });
+    defer testing.allocator.free(imported_servers);
+    const imported_bytes = try std.Io.Dir.cwd().readFileAlloc(io, imported_servers, testing.allocator, .limited(64 * 1024));
+    defer testing.allocator.free(imported_bytes);
+    try testing.expect(std.mem.indexOf(u8, imported_bytes, "10.10.0.5") != null);
+
+    main.update(&model, .close_settings, &fx);
+}

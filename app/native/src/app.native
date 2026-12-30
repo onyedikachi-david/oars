@@ -875,13 +875,356 @@
                       </column>
                     </if>
                     <else>
-                      <scroll grow="1">
-                        <column gap="12" padding="20">
-                          <text foreground="accent">{p.route_title}</text>
-                          <text size="heading">{p.route_title}</text>
-                          <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, and deploy are live.</text>
+                      <if test="{p.is_keys}">
+                        <column grow="1" gap="8" padding="10">
+                          <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                            <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                              <button size="sm" variant="ghost" selected="{security_showing_keys}" on-press="security_tab_keys">SSH Keys ({keys_count})</button>
+                              <button size="sm" variant="ghost" selected="{security_showing_access}" on-press="security_tab_access">Access &amp; SSHD ({access_users_count})</button>
+                            </row>
+                            <spacer grow="1" />
+                            <if test="{security_showing_keys}">
+                              <button size="sm" variant="secondary" icon="refresh-cw" on-press="keys_scan_pane:{p.pane_id}">Scan keys</button>
+                              <button size="sm" variant="primary" icon="plus" on-press="keys_generate_ed25519">Generate Ed25519 key</button>
+                            </if>
+                            <else>
+                              <button size="sm" variant="secondary" icon="refresh-cw" on-press="access_audit_pane:{p.pane_id}">Audit access</button>
+                              <button size="sm" variant="secondary" icon="download" on-press="access_export_csv">Export CSV</button>
+                              <button size="sm" variant="secondary" icon="download" on-press="access_export_json">Export JSON</button>
+                            </else>
+                          </row>
+                          <if test="{security_showing_keys}">
+                            <scroll grow="1">
+                              <column gap="10">
+                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <row gap="8" cross="center">
+                                    <text foreground="accent">AUTHORIZED KEYS</text>
+                                    <spacer grow="1" />
+                                    <if test="{keys_is_scanning}">
+                                      <text foreground="warning">Scanning...</text>
+                                    </if>
+                                    <else>
+                                      <if test="{keys_is_applying}">
+                                        <text foreground="warning">Applying...</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{keys_status_text}</text>
+                                      </else>
+                                    </else>
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <input text="{keys_source_path_text}" label="Authorized keys path" placeholder="/root/.ssh/authorized_keys" on-input="keys_source_path_edit" size="sm" grow="1" />
+                                    <button size="sm" variant="secondary" icon="refresh-cw" on-press="keys_scan_pane:{p.pane_id}">Scan</button>
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <input text="{keys_comment_text}" label="Key comment" placeholder="Comment (e.g. alice@laptop)" on-input="keys_comment_edit" size="sm" grow="1" />
+                                    <input text="{keys_options_text}" label="Key options" placeholder="Optional prefix (e.g. no-port-forwarding)" on-input="keys_options_edit" size="sm" grow="1" />
+                                  </row>
+                                  <row gap="8" cross="center">
+                                    <input text="{keys_pubkey_text}" label="SSH public key" placeholder="ssh-ed25519 AAAA... or click Generate Ed25519 key" on-input="keys_pubkey_edit" size="sm" grow="1" />
+                                    <button size="sm" variant="primary" icon="plus" on-press="keys_plan_add">Add key</button>
+                                  </row>
+                                  <if test="{keys_has_error}">
+                                    <text foreground="destructive">{keys_error_text}</text>
+                                  </if>
+                                </column>
+                                <if test="{keys_plan_visible}">
+                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                    <row gap="8" cross="center">
+                                      <text foreground="accent">REVIEWED KEY MUTATION PLAN</text>
+                                      <spacer grow="1" />
+                                      <button size="sm" variant="secondary" on-press="keys_cancel_plan">Cancel</button>
+                                      <button size="sm" variant="primary" icon="check-circle" on-press="keys_apply_plan">Apply plan</button>
+                                    </row>
+                                    <text size="lg">{keys_plan_summary}</text>
+                                    <text foreground="text_muted">Fingerprint: {keys_plan_fingerprint}</text>
+                                    <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <text foreground="text_muted">{keys_plan_command}</text>
+                                    </column>
+                                  </column>
+                                </if>
+                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <text foreground="accent">KEY INVENTORY ({keys_count})</text>
+                                  <if test="{keys_empty}">
+                                    <text foreground="text_muted">No keys loaded yet. Click Scan keys on a connected server.</text>
+                                  </if>
+                                  <else>
+                                    <for each="keys_rows" key="index" as="k">
+                                      <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                        <column grow="1" gap="2">
+                                          <row gap="8" cross="center">
+                                            <text>{k.comment}</text>
+                                            <text foreground="accent">{k.key_type}</text>
+                                            <text foreground="text_muted">{k.bits_text}</text>
+                                            <if test="{k.is_strong}">
+                                              <text foreground="success">{k.policy_level}</text>
+                                            </if>
+                                            <else>
+                                              <if test="{k.is_weak}">
+                                                <text foreground="warning">{k.policy_level}</text>
+                                              </if>
+                                              <else>
+                                                <text foreground="text_muted">{k.policy_level}</text>
+                                              </else>
+                                            </else>
+                                          </row>
+                                          <text foreground="text_muted">{k.fingerprint}</text>
+                                          <if test="{k.has_options}">
+                                            <text foreground="text_muted">Options: {k.options}</text>
+                                          </if>
+                                          <text foreground="text_muted">{k.policy_detail}</text>
+                                        </column>
+                                        <if test="{k.parsed}">
+                                          <button size="sm" variant="secondary" on-press="keys_plan_rotate:{k.index}">Rotate key</button>
+                                          <button size="sm" variant="destructive" on-press="keys_plan_revoke:{k.index}">Revoke key</button>
+                                        </if>
+                                      </row>
+                                    </for>
+                                  </else>
+                                </column>
+                              </column>
+                            </scroll>
+                          </if>
+                          <else>
+                            <scroll grow="1">
+                              <column gap="10">
+                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <row gap="8" cross="center">
+                                    <text foreground="accent">SSHD AUDIT POSTURE</text>
+                                    <spacer grow="1" />
+                                    <if test="{access_is_auditing}">
+                                      <text foreground="warning">Auditing...</text>
+                                    </if>
+                                    <else>
+                                      <if test="{access_is_applying}">
+                                        <text foreground="warning">Applying plan...</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{access_status_text}</text>
+                                      </else>
+                                    </else>
+                                  </row>
+                                  <row gap="10">
+                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <text foreground="text_muted">PermitRootLogin</text>
+                                      <text size="lg">{access_permit_root_text}</text>
+                                    </column>
+                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <text foreground="text_muted">PasswordAuthentication</text>
+                                      <text size="lg">{access_password_auth_text}</text>
+                                    </column>
+                                    <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <text foreground="text_muted">PubkeyAuthentication</text>
+                                      <text size="lg">{access_pubkey_auth_text}</text>
+                                    </column>
+                                  </row>
+                                  <if test="{access_has_sshd_warnings}">
+                                    <column gap="4">
+                                      <for each="access_sshd_warning_rows" key="index" as="sw">
+                                        <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                          <text foreground="warning">●</text>
+                                          <text grow="1">{sw.text}</text>
+                                        </row>
+                                      </for>
+                                    </column>
+                                  </if>
+                                  <if test="{access_has_error}">
+                                    <text foreground="destructive">{access_error_text}</text>
+                                  </if>
+                                </column>
+                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <text foreground="accent">REMOTE LOGIN ACCOUNTS ({access_users_count})</text>
+                                  <if test="{access_users_empty}">
+                                    <text foreground="text_muted">Click Audit access to enumerate remote login users and sudo policies.</text>
+                                  </if>
+                                  <else>
+                                    <for each="access_user_rows" key="index" as="u">
+                                      <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                        <column grow="1" gap="2">
+                                          <row gap="8" cross="center">
+                                            <text>{u.name}</text>
+                                            <text foreground="text_muted">{u.uid_text}</text>
+                                            <text foreground="text_muted">{u.shell}</text>
+                                          </row>
+                                          <text foreground="text_muted">{u.home}</text>
+                                        </column>
+                                        <if test="{u.is_sudo_full}">
+                                          <text foreground="warning">sudo: {u.sudo}</text>
+                                        </if>
+                                        <else>
+                                          <if test="{u.is_sudo_limited}">
+                                            <text foreground="info">sudo: {u.sudo}</text>
+                                          </if>
+                                          <else>
+                                            <if test="{u.is_sudo_none}">
+                                              <text foreground="success">sudo: {u.sudo}</text>
+                                            </if>
+                                            <else>
+                                              <text foreground="text_muted">sudo: {u.sudo}</text>
+                                            </else>
+                                          </else>
+                                        </else>
+                                      </row>
+                                    </for>
+                                  </else>
+                                </column>
+                                <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                  <text foreground="accent">ONBOARD · OFFBOARD · HARDEN SSHD</text>
+                                  <row gap="8" cross="center">
+                                    <input text="{access_username_text}" label="Target username" placeholder="Username (e.g. deploy)" on-input="access_username_edit" size="sm" width="180" />
+                                    <input text="{access_pubkey_text}" label="Onboard public key" placeholder="Public key for onboarding" on-input="access_pubkey_edit" size="sm" grow="1" />
+                                  </row>
+                                  <row gap="10" cross="center">
+                                    <switch checked="{access_is_readonly_sftp}" on-toggle="access_toggle_readonly_sftp">Read-only SFTP</switch>
+                                    <switch checked="{access_is_create_user}" on-toggle="access_toggle_create_user">Create user if missing</switch>
+                                    <spacer grow="1" />
+                                    <button size="sm" variant="primary" on-press="access_plan_onboard">Onboard user</button>
+                                  </row>
+                                  <separator />
+                                  <row gap="8" cross="center">
+                                    <input text="{access_offboard_fp_text}" label="Offboard fingerprint" placeholder="SHA256:... fingerprint to revoke" on-input="access_offboard_fp_edit" size="sm" grow="1" />
+                                    <switch checked="{access_is_lock_account}" on-toggle="access_toggle_lock_account">Lock account</switch>
+                                    <button size="sm" variant="destructive" on-press="access_plan_offboard">Offboard user</button>
+                                  </row>
+                                  <separator />
+                                  <row gap="10" cross="center">
+                                    <switch checked="{access_is_harden_password}" on-toggle="access_toggle_harden_password">No passwords</switch>
+                                    <switch checked="{access_is_harden_root}" on-toggle="access_toggle_harden_root">Prohibit root password</switch>
+                                    <switch checked="{access_is_harden_max_tries}" on-toggle="access_toggle_harden_max_tries">MaxAuthTries 3</switch>
+                                    <spacer grow="1" />
+                                    <button size="sm" variant="secondary" on-press="access_plan_harden">Harden SSHD</button>
+                                  </row>
+                                </column>
+                                <if test="{access_plan_visible}">
+                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="md">
+                                    <row gap="8" cross="center">
+                                      <text foreground="accent">REVIEWED ACCESS PLAN</text>
+                                      <if test="{access_plan_requires_root}">
+                                        <text foreground="warning">Requires root/sudo</text>
+                                      </if>
+                                      <spacer grow="1" />
+                                      <button size="sm" variant="secondary" on-press="access_cancel_plan">Cancel</button>
+                                      <button size="sm" variant="primary" icon="check-circle" on-press="access_apply_plan">Apply access plan</button>
+                                    </row>
+                                    <text size="lg">{access_plan_summary}</text>
+                                    <for each="access_plan_effect_rows" key="index" as="ef">
+                                      <text foreground="text_muted">• {ef.text}</text>
+                                    </for>
+                                    <if test="{access_plan_has_warnings}">
+                                      <for each="access_plan_warning_rows" key="index" as="pw">
+                                        <text foreground="warning">! {pw.text}</text>
+                                      </for>
+                                    </if>
+                                    <for each="access_plan_command_rows" key="index" as="pc">
+                                      <column background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                        <text foreground="text_muted">{pc.text}</text>
+                                      </column>
+                                    </for>
+                                  </column>
+                                </if>
+                              </column>
+                            </scroll>
+                          </else>
                         </column>
-                      </scroll>
+                      </if>
+                      <else>
+                        <if test="{p.is_backups}">
+                          <column grow="1" gap="8" padding="10">
+                            <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                              <column grow="1" gap="0">
+                                <text foreground="accent">BACKUPS (RCLONE)</text>
+                                <text foreground="text_muted">{backup_jobs_count} jobs on {p.name} · Encrypted remote copy, verify, and restore</text>
+                              </column>
+                              <button size="sm" variant="secondary" icon="refresh-cw" on-press="backup_probe_pane:{p.pane_id}">Probe rclone</button>
+                              <button size="sm" variant="secondary" icon="plus" on-press="backup_open_new">New Job</button>
+                              <if test="{selected_backup_present}">
+                                <button size="sm" variant="ghost" on-press="backup_open_edit">Edit</button>
+                                <button size="sm" variant="primary" icon="play" on-press="backup_run_now">Run backup now</button>
+                                <button size="sm" variant="secondary" icon="check-circle" on-press="backup_verify">Verify backup</button>
+                              </if>
+                            </row>
+                            <row grow="1" gap="10">
+                              <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                                <row padding="12" gap="6" cross="center">
+                                  <text grow="1" foreground="accent">BACKUP JOBS</text>
+                                  <text foreground="text_muted">{backup_jobs_count}</text>
+                                </row>
+                                <separator />
+                                <scroll grow="1">
+                                  <column gap="4" padding="8">
+                                    <if test="{backup_jobs_empty}">
+                                      <column padding="12" gap="6">
+                                        <text foreground="text_muted">No backup jobs for {p.name} yet.</text>
+                                        <button size="sm" variant="primary" icon="plus" on-press="backup_open_new">Create job</button>
+                                      </column>
+                                    </if>
+                                    <else>
+                                      <for each="backup_job_rows" key="index" as="bj">
+                                        <list-item selected="{bj.selected}" label="{bj.name}" height="58" on-press="backup_select:{bj.index}">
+                                          <column grow="1" gap="0">
+                                            <row gap="6" cross="center">
+                                              <text grow="1">{bj.name}</text>
+                                              <text foreground="accent">{bj.provider_label}</text>
+                                            </row>
+                                            <text foreground="text_muted">{bj.source_path}</text>
+                                            <text foreground="text_muted">{bj.destination_text} · {bj.schedule_label}</text>
+                                          </column>
+                                        </list-item>
+                                      </for>
+                                    </else>
+                                  </column>
+                                </scroll>
+                              </column>
+                              <scroll grow="1">
+                                <column gap="10">
+                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                                    <text foreground="accent">RCLONE ENVIRONMENT</text>
+                                    <text foreground="text_muted">{backup_probe_status_text}</text>
+                                  </column>
+                                  <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                    <row gap="8" cross="center">
+                                      <column grow="1" gap="2">
+                                        <text foreground="accent">SELECTED BACKUP JOB</text>
+                                        <text size="lg">{selected_backup_name}</text>
+                                        <text foreground="text_muted">{selected_backup_meta}</text>
+                                      </column>
+                                      <if test="{backup_is_running}">
+                                        <text foreground="warning">Running...</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{backup_progress_pct}% · {backup_progress_status_text}</text>
+                                      </else>
+                                    </row>
+                                    <if test="{selected_backup_present}">
+                                      <row gap="8" cross="center">
+                                        <input text="{backup_restore_dir_text}" label="Restore target directory" placeholder="/tmp/oars-restore" on-input="backup_restore_dir_edit" size="sm" grow="1" />
+                                        <button size="sm" variant="secondary" icon="download" on-press="backup_restore">Restore</button>
+                                      </row>
+                                    </if>
+                                    <if test="{backup_has_error}">
+                                      <text foreground="destructive">{backup_error_text}</text>
+                                    </if>
+                                    <if test="{backup_has_output}">
+                                      <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                        <text>{backup_output_text}</text>
+                                      </column>
+                                    </if>
+                                  </column>
+                                </column>
+                              </scroll>
+                            </row>
+                          </column>
+                        </if>
+                        <else>
+                          <scroll grow="1">
+                            <column gap="12" padding="20">
+                              <text foreground="accent">{p.route_title}</text>
+                              <text size="heading">{p.route_title}</text>
+                              <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, deploy, keys, and backups are live.</text>
+                            </column>
+                          </scroll>
+                        </else>
+                      </else>
                     </else>
                   </else>
                 </else>
@@ -1263,6 +1606,39 @@
                 <text>{fleet_count}</text><text foreground="text_muted">profiles</text>
               </row>
             </row>
+            <if test="{group_rollups_empty}">
+              <column background="surface" border-color="border" radius="xl" padding="16" gap="4" backdrop-blur="sm">
+                <text foreground="accent">FLEET GROUPS</text>
+                <text foreground="text_muted">Assign groups to servers to see per-group fleet health rollups.</text>
+              </column>
+            </if>
+            <else>
+              <column background="surface" border-color="border" radius="xl" padding="18" gap="10" backdrop-blur="sm">
+                <row cross="center">
+                  <column grow="1" gap="2">
+                    <text foreground="accent">FLEET GROUPS</text>
+                    <text size="lg">Group health rollups</text>
+                  </column>
+                  <button size="sm" variant="ghost" on-press="show_servers">Open servers</button>
+                </row>
+                <for each="group_rollup_rows" key="index" as="g">
+                  <list-item selected="{g.is_active}" label="{g.name}" height="46" on-press="overview_filter_group:{g.index}">
+                    <row grow="1" gap="10" cross="center">
+                      <text grow="1">{g.name}</text>
+                      <text foreground="text_muted">{g.total} total</text>
+                      <text foreground="success">● {g.connected} connected</text>
+                      <text foreground="text_muted">● {g.offline} offline</text>
+                      <if test="{g.has_attention}">
+                        <text foreground="warning">● {g.attention} attention</text>
+                      </if>
+                      <if test="{g.has_failed}">
+                        <text foreground="destructive">● {g.failed} failed</text>
+                      </if>
+                    </row>
+                  </list-item>
+                </for>
+              </column>
+            </else>
             <row gap="14">
               <column grow="1" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
                 <row cross="center">
@@ -1335,25 +1711,57 @@
           </if>
           <else>
             <if test="{is_servers}">
-              <column background="surface" radius="lg" padding="0" gap="0">
-                <row padding="18" cross="center">
-                  <text grow="1" size="lg">All connection profiles</text>
-                  <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
-                </row>
-                <for each="servers" key="id" as="s">
-                  <list-item label="{s.name}" on-press="open_server:{s.id}" height="46">
-                    <row grow="1" gap="10" cross="center">
-                      <text grow="1">{s.name}</text>
-                      <text foreground="text_muted">{s.user}@{s.host}:{s.port}</text>
-                    </row>
-                  </list-item>
-                </for>
-                <if test="{fleet_empty}">
-                  <column padding="24" gap="8">
-                    <text size="lg">No servers yet</text>
-                    <text foreground="text_muted">Add a server to start a secure SSH session.</text>
-                  </column>
+              <column gap="12">
+                <if test="{group_rollups_empty}">
+                  <row padding="0" />
                 </if>
+                <else>
+                  <row padding="12" gap="6" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                    <text foreground="accent">GROUPS</text>
+                    <button size="sm" variant="ghost" on-press="servers_clear_group_filter">All ({fleet_count})</button>
+                    <for each="group_rollup_rows" key="index" as="g">
+                      <button size="sm" variant="secondary" selected="{g.is_active}" on-press="overview_filter_group:{g.index}">{g.name} ({g.connected}/{g.total})</button>
+                    </for>
+                    <spacer grow="1" />
+                    <if test="{servers_group_filter_active}">
+                      <text foreground="text_muted">Filtered: {servers_group_filter_text}</text>
+                    </if>
+                  </row>
+                </else>
+                <column background="surface" border-color="border" radius="xl" padding="0" gap="0" backdrop-blur="sm">
+                  <row padding="18" cross="center">
+                    <text grow="1" size="lg">All connection profiles</text>
+                    <text foreground="text_muted">{fleet_count} {fleet_count_text}</text>
+                  </row>
+                  <for each="servers_list_rows" key="index" as="s">
+                    <list-item label="{s.name}" on-press="open_server:{s.id}" height="48">
+                      <row grow="1" gap="10" cross="center">
+                        <if test="{s.is_ready}"><text foreground="success">●</text></if>
+                        <else>
+                          <if test="{s.is_attention}"><text foreground="warning">●</text></if>
+                          <else>
+                            <if test="{s.is_failed}"><text foreground="destructive">●</text></if>
+                            <else><text foreground="text_muted">●</text></else>
+                          </else>
+                        </else>
+                        <text grow="1">{s.name}</text>
+                        <if test="{s.has_group}">
+                          <row background="surface_subtle" border-color="border" radius="md" padding="4">
+                            <text foreground="accent">{s.group_name}</text>
+                          </row>
+                        </if>
+                        <text foreground="text_muted">{s.status_label}</text>
+                        <text foreground="text_muted">{s.user}@{s.host}:{s.port}</text>
+                      </row>
+                    </list-item>
+                  </for>
+                  <if test="{fleet_empty}">
+                    <column padding="24" gap="8">
+                      <text size="lg">No servers yet</text>
+                      <text foreground="text_muted">Add a server to start a secure SSH session.</text>
+                    </column>
+                  </if>
+                </column>
               </column>
             </if>
             <else>
@@ -1673,16 +2081,248 @@
                 </if>
                 <else>
                   <if test="{is_security}">
-                    <column background="surface" radius="lg" padding="24" gap="8">
-                      <text size="lg">No servers</text>
-                      <text foreground="text_muted">Add a server to manage authorized keys and roles.</text>
+                    <column gap="12">
+                      <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                        <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                          <button size="sm" variant="ghost" selected="{security_showing_keys}" on-press="security_tab_keys">SSH Keys ({keys_count})</button>
+                          <button size="sm" variant="ghost" selected="{security_showing_access}" on-press="security_tab_access">Access &amp; SSHD ({access_users_count})</button>
+                        </row>
+                        <spacer grow="1" />
+                        <if test="{security_showing_keys}">
+                          <button size="sm" variant="secondary" icon="refresh-cw" on-press="keys_scan_selected">Scan keys</button>
+                          <button size="sm" variant="primary" icon="plus" on-press="keys_generate_ed25519">Generate Ed25519 key</button>
+                        </if>
+                        <else>
+                          <button size="sm" variant="secondary" icon="refresh-cw" on-press="access_audit_selected">Audit access</button>
+                          <button size="sm" variant="secondary" icon="download" on-press="access_export_csv">Export CSV</button>
+                          <button size="sm" variant="secondary" icon="download" on-press="access_export_json">Export JSON</button>
+                        </else>
+                      </row>
+                      <if test="{security_showing_keys}">
+                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <row gap="8" cross="center">
+                            <text foreground="accent">AUTHORIZED KEYS</text>
+                            <spacer grow="1" />
+                            <text foreground="text_muted">{keys_status_text}</text>
+                          </row>
+                          <row gap="8" cross="center">
+                            <input text="{keys_source_path_text}" label="Authorized keys path" placeholder="/root/.ssh/authorized_keys" on-input="keys_source_path_edit" size="sm" grow="1" />
+                            <button size="sm" variant="secondary" icon="refresh-cw" on-press="keys_scan_selected">Scan</button>
+                          </row>
+                          <row gap="8" cross="center">
+                            <input text="{keys_comment_text}" label="Key comment" placeholder="Comment (e.g. alice@laptop)" on-input="keys_comment_edit" size="sm" grow="1" />
+                            <input text="{keys_options_text}" label="Key options" placeholder="Optional prefix (e.g. no-port-forwarding)" on-input="keys_options_edit" size="sm" grow="1" />
+                          </row>
+                          <row gap="8" cross="center">
+                            <input text="{keys_pubkey_text}" label="SSH public key" placeholder="ssh-ed25519 AAAA... or generate locally" on-input="keys_pubkey_edit" size="sm" grow="1" />
+                            <button size="sm" variant="primary" icon="plus" on-press="keys_plan_add">Add key</button>
+                          </row>
+                          <if test="{keys_has_error}">
+                            <text foreground="destructive">{keys_error_text}</text>
+                          </if>
+                        </column>
+                        <if test="{keys_plan_visible}">
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="md">
+                            <row gap="8" cross="center">
+                              <text foreground="accent">REVIEWED KEY MUTATION PLAN</text>
+                              <spacer grow="1" />
+                              <button size="sm" variant="secondary" on-press="keys_cancel_plan">Cancel</button>
+                              <button size="sm" variant="primary" icon="check-circle" on-press="keys_apply_plan">Apply plan</button>
+                            </row>
+                            <text size="lg">{keys_plan_summary}</text>
+                            <text foreground="text_muted">Fingerprint: {keys_plan_fingerprint}</text>
+                            <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                              <text foreground="text_muted">{keys_plan_command}</text>
+                            </column>
+                          </column>
+                        </if>
+                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <text foreground="accent">KEY INVENTORY ({keys_count})</text>
+                          <if test="{keys_empty}">
+                            <text foreground="text_muted">Connect to a server and click Scan keys to inspect authorized SSH keys.</text>
+                          </if>
+                          <else>
+                            <for each="keys_rows" key="index" as="k">
+                              <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                <column grow="1" gap="2">
+                                  <row gap="8" cross="center">
+                                    <text>{k.comment}</text>
+                                    <text foreground="accent">{k.key_type}</text>
+                                    <text foreground="text_muted">{k.bits_text}</text>
+                                    <text foreground="text_muted">{k.policy_level}</text>
+                                  </row>
+                                  <text foreground="text_muted">{k.fingerprint}</text>
+                                  <if test="{k.has_options}">
+                                    <text foreground="text_muted">Options: {k.options}</text>
+                                  </if>
+                                </column>
+                                <if test="{k.parsed}">
+                                  <button size="sm" variant="secondary" on-press="keys_plan_rotate:{k.index}">Rotate key</button>
+                                  <button size="sm" variant="destructive" on-press="keys_plan_revoke:{k.index}">Revoke key</button>
+                                </if>
+                              </row>
+                            </for>
+                          </else>
+                        </column>
+                      </if>
+                      <else>
+                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <row gap="8" cross="center">
+                            <text foreground="accent">SSHD AUDIT POSTURE</text>
+                            <spacer grow="1" />
+                            <text foreground="text_muted">{access_status_text}</text>
+                          </row>
+                          <row gap="10">
+                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                              <text foreground="text_muted">PermitRootLogin</text>
+                              <text size="lg">{access_permit_root_text}</text>
+                            </column>
+                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                              <text foreground="text_muted">PasswordAuthentication</text>
+                              <text size="lg">{access_password_auth_text}</text>
+                            </column>
+                            <column grow="1" gap="2" background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                              <text foreground="text_muted">PubkeyAuthentication</text>
+                              <text size="lg">{access_pubkey_auth_text}</text>
+                            </column>
+                          </row>
+                          <if test="{access_has_sshd_warnings}">
+                            <for each="access_sshd_warning_rows" key="index" as="sw">
+                              <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                <text foreground="warning">●</text>
+                                <text grow="1">{sw.text}</text>
+                              </row>
+                            </for>
+                          </if>
+                          <if test="{access_has_error}">
+                            <text foreground="destructive">{access_error_text}</text>
+                          </if>
+                        </column>
+                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <text foreground="accent">REMOTE LOGIN ACCOUNTS ({access_users_count})</text>
+                          <if test="{access_users_empty}">
+                            <text foreground="text_muted">Click Audit access on a connected server to inspect users and sudo roles.</text>
+                          </if>
+                          <else>
+                            <for each="access_user_rows" key="index" as="u">
+                              <row gap="10" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                <column grow="1" gap="2">
+                                  <row gap="8" cross="center">
+                                    <text>{u.name}</text>
+                                    <text foreground="text_muted">{u.uid_text}</text>
+                                    <text foreground="text_muted">{u.shell}</text>
+                                  </row>
+                                  <text foreground="text_muted">{u.home}</text>
+                                </column>
+                                <text foreground="accent">sudo: {u.sudo}</text>
+                              </row>
+                            </for>
+                          </else>
+                        </column>
+                        <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <text foreground="accent">ONBOARD · OFFBOARD · HARDEN SSHD</text>
+                          <row gap="8" cross="center">
+                            <input text="{access_username_text}" label="Target username" placeholder="Username (e.g. deploy)" on-input="access_username_edit" size="sm" width="180" />
+                            <input text="{access_pubkey_text}" label="Onboard public key" placeholder="Public key for onboarding" on-input="access_pubkey_edit" size="sm" grow="1" />
+                            <button size="sm" variant="primary" on-press="access_plan_onboard">Onboard user</button>
+                          </row>
+                          <row gap="8" cross="center">
+                            <input text="{access_offboard_fp_text}" label="Offboard fingerprint" placeholder="SHA256:... fingerprint to revoke" on-input="access_offboard_fp_edit" size="sm" grow="1" />
+                            <button size="sm" variant="destructive" on-press="access_plan_offboard">Offboard user</button>
+                            <button size="sm" variant="secondary" on-press="access_plan_harden">Harden SSHD</button>
+                          </row>
+                        </column>
+                        <if test="{access_plan_visible}">
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="md">
+                            <row gap="8" cross="center">
+                              <text foreground="accent">REVIEWED ACCESS PLAN</text>
+                              <spacer grow="1" />
+                              <button size="sm" variant="secondary" on-press="access_cancel_plan">Cancel</button>
+                              <button size="sm" variant="primary" icon="check-circle" on-press="access_apply_plan">Apply access plan</button>
+                            </row>
+                            <text size="lg">{access_plan_summary}</text>
+                            <for each="access_plan_effect_rows" key="index" as="ef">
+                              <text foreground="text_muted">• {ef.text}</text>
+                            </for>
+                            <for each="access_plan_command_rows" key="index" as="pc">
+                              <column background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                <text foreground="text_muted">{pc.text}</text>
+                              </column>
+                            </for>
+                          </column>
+                        </if>
+                      </else>
                     </column>
                   </if>
                   <else>
                     <if test="{is_backups_section}">
-                      <column background="surface" radius="lg" padding="24" gap="8">
-                        <text size="lg">No backup jobs</text>
-                        <text foreground="text_muted">Backup jobs and recent runs will appear here.</text>
+                      <column gap="12">
+                        <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                          <column grow="1" gap="0">
+                            <text foreground="accent">FLEET BACKUP JOBS</text>
+                            <text foreground="text_muted">{backup_jobs_count} jobs configured · rclone copy, verify, and restore</text>
+                          </column>
+                          <button size="sm" variant="secondary" icon="refresh-cw" on-press="backup_probe_selected">Probe rclone</button>
+                          <button size="sm" variant="secondary" icon="plus" on-press="backup_open_new">New Job</button>
+                          <if test="{selected_backup_present}">
+                            <button size="sm" variant="ghost" on-press="backup_open_edit">Edit</button>
+                            <button size="sm" variant="primary" icon="play" on-press="backup_run_now">Run backup now</button>
+                            <button size="sm" variant="secondary" icon="check-circle" on-press="backup_verify">Verify backup</button>
+                          </if>
+                        </row>
+                        <row gap="12">
+                          <column width="320" background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                            <text foreground="accent">CONFIGURED JOBS ({backup_jobs_count})</text>
+                            <if test="{backup_jobs_empty}">
+                              <text foreground="text_muted">No backup jobs yet. Create a job to schedule or run rclone backups.</text>
+                              <button size="sm" variant="primary" icon="plus" on-press="backup_open_new">New backup job</button>
+                            </if>
+                            <else>
+                              <for each="backup_job_rows" key="index" as="bj">
+                                <list-item selected="{bj.selected}" label="{bj.name}" height="62" on-press="backup_select:{bj.index}">
+                                  <column grow="1" gap="0">
+                                    <row gap="6" cross="center">
+                                      <text grow="1">{bj.name}</text>
+                                      <text foreground="accent">{bj.provider_label}</text>
+                                    </row>
+                                    <text foreground="text_muted">{bj.server_name} · {bj.source_path}</text>
+                                    <text foreground="text_muted">{bj.destination_text} · {bj.schedule_label} · {bj.transfer_label}</text>
+                                  </column>
+                                </list-item>
+                              </for>
+                            </else>
+                          </column>
+                          <column grow="1" gap="10">
+                            <column background="surface" border-color="border" radius="xl" padding="16" gap="6" backdrop-blur="sm">
+                              <text foreground="accent">RCLONE PROBE</text>
+                              <text foreground="text_muted">{backup_probe_status_text}</text>
+                            </column>
+                            <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                              <row gap="8" cross="center">
+                                <column grow="1" gap="2">
+                                  <text foreground="accent">SELECTED BACKUP JOB</text>
+                                  <text size="lg">{selected_backup_name}</text>
+                                  <text foreground="text_muted">{selected_backup_meta}</text>
+                                </column>
+                                <text foreground="text_muted">{backup_progress_pct}% · {backup_progress_status_text}</text>
+                              </row>
+                              <if test="{selected_backup_present}">
+                                <row gap="8" cross="center">
+                                  <input text="{backup_restore_dir_text}" label="Restore target directory" placeholder="/tmp/oars-restore" on-input="backup_restore_dir_edit" size="sm" grow="1" />
+                                  <button size="sm" variant="secondary" icon="download" on-press="backup_restore">Restore</button>
+                                </row>
+                              </if>
+                              <if test="{backup_has_error}">
+                                <text foreground="destructive">{backup_error_text}</text>
+                              </if>
+                              <if test="{backup_has_output}">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <text>{backup_output_text}</text>
+                                </column>
+                              </if>
+                            </column>
+                          </column>
+                        </row>
                       </column>
                     </if>
                     <else>
@@ -1732,6 +2372,8 @@
             <list-item height="30" padding="6" on-press="show_logs">Logs</list-item>
             <list-item height="30" padding="6" on-press="show_scripts">Scripts</list-item>
             <list-item height="30" padding="6" on-press="show_deploy">Deploy</list-item>
+            <list-item height="30" padding="6" on-press="show_keys">Keys</list-item>
+            <list-item height="30" padding="6" on-press="show_backups_view">Backups</list-item>
             <list-item height="30" padding="6" on-press="show_history">History</list-item>
           </if>
           <if test="{fleet_empty}">
@@ -1781,15 +2423,76 @@
                 </if>
                 <else>
                   <if test="{settings_is_updates}">
-                    <text size="lg">Updates</text>
-                    <text foreground="text_muted">Oars checks for updates while it is open.</text>
-                    <text foreground="text_muted">Version 0.1.0</text>
+                    <column gap="10">
+                      <text size="lg">Updates</text>
+                      <column background="surface_subtle" border-color="border" radius="lg" padding="12" gap="6" backdrop-blur="sm">
+                        <row gap="8" cross="center">
+                          <text foreground="text_muted">Installed version</text>
+                          <spacer grow="1" />
+                          <text>v{updates_current_version}</text>
+                        </row>
+                        <row gap="8" cross="center">
+                          <text foreground="text_muted">Latest release</text>
+                          <spacer grow="1" />
+                          <if test="{updates_has_available}">
+                            <text foreground="accent">v{updates_latest_version_text} (Available)</text>
+                          </if>
+                          <else>
+                            <text foreground="success">v{updates_latest_version_text}</text>
+                          </else>
+                        </row>
+                      </column>
+                      <text foreground="text_muted">RELEASE CHANNEL</text>
+                      <row gap="8" cross="center">
+                        <button size="sm" selected="{updates_is_stable}" on-press="updates_channel_stable">Stable</button>
+                        <button size="sm" selected="{updates_is_beta}" on-press="updates_channel_beta">Beta</button>
+                        <spacer grow="1" />
+                        <button size="sm" variant="primary" icon="refresh-cw" on-press="updates_check_now">Check for updates</button>
+                      </row>
+                      <switch checked="{updates_auto_check_enabled}" on-toggle="updates_toggle_auto_check">Automatically check for updates</switch>
+                      <text foreground="text_muted">{updates_status_text}</text>
+                      <if test="{updates_has_notes}">
+                        <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                          <text foreground="text_muted">{updates_notes_text}</text>
+                        </column>
+                      </if>
+                    </column>
                   </if>
                   <else>
                     <if test="{settings_is_data}">
-                      <text size="lg">Data</text>
-                      <text foreground="text_muted">Local profiles stay on this device.</text>
-                      <text foreground="text_muted">Export and import arrive with the data migration slice.</text>
+                      <column gap="10">
+                        <text size="lg">Encrypted Vault (.oarsvault)</text>
+                        <text foreground="text_muted">Export or import configuration archives sealed with AES-256-GCM. OS keychain credentials are strictly excluded.</text>
+                        <input text="{vault_path_text}" label="Vault file path" placeholder="/path/to/oars-backup.oarsvault" on-input="vault_path_edit" size="sm" />
+                        <input text="{vault_password_text}" label="Vault password" placeholder="Passphrase (min 12 characters)" on-input="vault_password_edit" size="sm" />
+                        <row gap="8" cross="center">
+                          <button size="sm" variant="primary" icon="download" on-press="vault_export">Export encrypted vault</button>
+                          <button size="sm" variant="secondary" on-press="vault_preview_import">Preview vault import</button>
+                          <if test="{vault_has_preview}">
+                            <button size="sm" variant="primary" icon="check-circle" on-press="vault_apply_import">Apply import</button>
+                          </if>
+                        </row>
+                        <text foreground="text_muted">{vault_status_text}</text>
+                        <if test="{vault_has_error}">
+                          <text foreground="destructive">{vault_error_text}</text>
+                        </if>
+                        <if test="{vault_has_preview}">
+                          <column background="surface_subtle" border-color="border" radius="lg" padding="10" gap="4" backdrop-blur="sm">
+                            <text foreground="accent">VAULT IMPORT PREVIEW</text>
+                            <for each="vault_preview_rows" key="index" as="vr">
+                              <row gap="8" cross="center">
+                                <text grow="1">{vr.name}</text>
+                                <if test="{vr.has_conflicts}">
+                                  <text foreground="warning">{vr.summary_text}</text>
+                                </if>
+                                <else>
+                                  <text foreground="text_muted">{vr.summary_text}</text>
+                                </else>
+                              </row>
+                            </for>
+                          </column>
+                        </if>
+                      </column>
                     </if>
                     <else>
                       <text size="lg">Credentials</text>
@@ -2003,6 +2706,48 @@
           <spacer grow="1" />
           <button variant="secondary" on-press="deploy_editor_close">Cancel</button>
           <button variant="primary" on-press="deploy_editor_save">Save app</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{backup_editor_visible}">
+    <dialog text="Backup job" on-dismiss="backup_editor_close">
+      <column width="580" gap="10" padding="16">
+        <spacer height="24" />
+        <text foreground="text_muted">BACKUP JOB</text>
+        <input text="{backup_editor_name_text}" label="Job name" placeholder="e.g. nightly-postgres" on-input="backup_editor_name_edit" />
+        <input text="{backup_editor_source_text}" label="Remote source path" placeholder="/var/backups/pg" on-input="backup_editor_source_edit" />
+        <text foreground="text_muted">PROVIDER</text>
+        <row gap="6" cross="center">
+          <button size="sm" selected="{backup_editor_is_s3}" on-press="backup_editor_provider_s3">S3</button>
+          <button size="sm" selected="{backup_editor_is_b2}" on-press="backup_editor_provider_b2">B2</button>
+          <button size="sm" selected="{backup_editor_is_sftp}" on-press="backup_editor_provider_sftp">SFTP / R2</button>
+          <button size="sm" selected="{backup_editor_is_local}" on-press="backup_editor_provider_local">Local / MinIO</button>
+        </row>
+        <text foreground="text_muted">DESTINATION &amp; SCHEDULE</text>
+        <input text="{backup_editor_bucket_text}" label="Bucket or destination" placeholder="acme-backups" on-input="backup_editor_bucket_edit" />
+        <input text="{backup_editor_endpoint_text}" label="Endpoint URL (optional)" placeholder="https://s3.us-west-004.backblazeb2.com" on-input="backup_editor_endpoint_edit" />
+        <row gap="6" cross="center">
+          <text foreground="text_muted">Schedule</text>
+          <button size="sm" selected="{backup_editor_is_manual}" on-press="backup_editor_schedule_manual">Manual</button>
+          <button size="sm" selected="{backup_editor_is_daily}" on-press="backup_editor_schedule_daily">Daily</button>
+          <button size="sm" selected="{backup_editor_is_weekly}" on-press="backup_editor_schedule_weekly">Weekly</button>
+        </row>
+        <if test="{backup_editor_has_error}">
+          <text foreground="destructive">{backup_editor_error}</text>
+        </if>
+        <row gap="8">
+          <if test="{backup_editor_editing}">
+            <if test="{backup_editor_confirm_delete_shown}">
+              <button variant="destructive" on-press="backup_editor_confirm_delete">Confirm delete</button>
+            </if>
+            <else>
+              <button variant="destructive" on-press="backup_editor_delete">Delete job</button>
+            </else>
+          </if>
+          <spacer grow="1" />
+          <button variant="secondary" on-press="backup_editor_close">Cancel</button>
+          <button variant="primary" on-press="backup_editor_save">Save job</button>
         </row>
       </column>
     </dialog>

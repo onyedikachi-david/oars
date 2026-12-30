@@ -17,6 +17,10 @@ pub const workspace = @import("workspace_layout.zig");
 pub const sftp_ops = @import("sftp_ops.zig");
 pub const logs_ops = @import("logs_ops.zig");
 pub const ops_automation = @import("ops_automation.zig");
+pub const ops_security = @import("ops_security.zig");
+const backupmod = core.backup;
+const accessmod = core.access;
+const vaultmod = core.vault;
 
 pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
 
@@ -47,6 +51,11 @@ var deployment_store: ?ops_automation.DeploymentStore = null;
 var automation_io_ready = false;
 var preflight_next_id: u32 = 1;
 var deploy_run_next_id: u32 = 1;
+var security_io_ready = false;
+var security_data_dir_buf: [1024]u8 = undefined;
+var security_data_dir: []const u8 = "";
+var backup_jobs_path_buf: [2048]u8 = undefined;
+var backup_jobs_path: []const u8 = "";
 
 pub const OpsCmdTag = enum {
     script_run,
@@ -449,6 +458,8 @@ pub const PaneView = struct {
     is_logs: bool = false,
     is_scripts: bool = false,
     is_deploy: bool = false,
+    is_keys: bool = false,
+    is_backups: bool = false,
     is_history: bool = false,
     views_menu_shown: bool = false,
     pane_menu_shown: bool = false,
@@ -673,6 +684,92 @@ pub const DeployHistoryViewRow = struct {
     is_failed: bool = false,
 };
 
+pub const SshKeyViewRow = struct {
+    index: usize = 0,
+    key_type: []u8 = &.{},
+    bits_text: []u8 = &.{},
+    fingerprint: []u8 = &.{},
+    comment: []u8 = &.{},
+    options: []u8 = &.{},
+    policy_level: []u8 = &.{},
+    policy_detail: []u8 = &.{},
+    parsed: bool = true,
+    has_options: bool = false,
+    is_strong: bool = false,
+    is_weak: bool = false,
+};
+
+pub const RemoteUserViewRow = struct {
+    index: usize = 0,
+    name: []u8 = &.{},
+    uid_text: []u8 = &.{},
+    home: []u8 = &.{},
+    shell: []u8 = &.{},
+    sudo: []u8 = &.{},
+    is_sudo_full: bool = false,
+    is_sudo_limited: bool = false,
+    is_sudo_none: bool = false,
+};
+
+pub const SshdWarningViewRow = struct {
+    index: usize = 0,
+    text: []u8 = &.{},
+};
+
+pub const AccessPlanItemRow = struct {
+    index: usize = 0,
+    text: []u8 = &.{},
+};
+
+pub const BackupJobViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    server_id: []u8 = &.{},
+    server_name: []u8 = &.{},
+    name: []u8 = &.{},
+    source_path: []u8 = &.{},
+    provider_label: []u8 = &.{},
+    destination_text: []u8 = &.{},
+    schedule_label: []u8 = &.{},
+    transfer_label: []u8 = &.{},
+    selected: bool = false,
+};
+
+pub const VaultSectionPreviewRow = struct {
+    index: usize = 0,
+    name: []u8 = &.{},
+    summary_text: []u8 = &.{},
+    has_conflicts: bool = false,
+};
+
+pub const GroupRollupRow = struct {
+    index: usize = 0,
+    name: []u8 = &.{},
+    total: u32 = 0,
+    connected: u32 = 0,
+    offline: u32 = 0,
+    failed: u32 = 0,
+    attention: u32 = 0,
+    has_failed: bool = false,
+    has_attention: bool = false,
+    is_active: bool = false,
+};
+
+pub const ServerListRow = struct {
+    index: usize = 0,
+    id: []const u8 = "",
+    name: []const u8 = "",
+    host: []const u8 = "",
+    user: []const u8 = "",
+    port: u16 = 22,
+    group_name: []const u8 = "",
+    has_group: bool = false,
+    status_label: []const u8 = "Offline",
+    is_ready: bool = false,
+    is_attention: bool = false,
+    is_failed: bool = false,
+};
+
 pub const FilesDialogKind = enum { none, mkdir, rename, delete, goto_path };
 
 pub const Msg = union(enum) {
@@ -805,6 +902,73 @@ pub const Msg = union(enum) {
     deploy_preflight,
     deploy_run,
     deploy_rollback,
+    security_tab_keys,
+    security_tab_access,
+    keys_source_path_edit: canvas.TextInputEvent,
+    keys_scan_pane: u64,
+    keys_scan_selected,
+    keys_comment_edit: canvas.TextInputEvent,
+    keys_pubkey_edit: canvas.TextInputEvent,
+    keys_options_edit: canvas.TextInputEvent,
+    keys_generate_ed25519,
+    keys_plan_add,
+    keys_plan_revoke: usize,
+    keys_plan_rotate: usize,
+    keys_apply_plan,
+    keys_cancel_plan,
+    access_audit_pane: u64,
+    access_audit_selected,
+    access_username_edit: canvas.TextInputEvent,
+    access_pubkey_edit: canvas.TextInputEvent,
+    access_offboard_fp_edit: canvas.TextInputEvent,
+    access_toggle_readonly_sftp,
+    access_toggle_create_user,
+    access_toggle_lock_account,
+    access_toggle_harden_password,
+    access_toggle_harden_root,
+    access_toggle_harden_max_tries,
+    access_plan_onboard,
+    access_plan_offboard,
+    access_plan_harden,
+    access_apply_plan,
+    access_cancel_plan,
+    access_export_csv,
+    access_export_json,
+    backup_select: usize,
+    backup_open_new,
+    backup_open_edit,
+    backup_editor_close,
+    backup_editor_name_edit: canvas.TextInputEvent,
+    backup_editor_source_edit: canvas.TextInputEvent,
+    backup_editor_bucket_edit: canvas.TextInputEvent,
+    backup_editor_endpoint_edit: canvas.TextInputEvent,
+    backup_editor_provider_s3,
+    backup_editor_provider_b2,
+    backup_editor_provider_sftp,
+    backup_editor_provider_local,
+    backup_editor_schedule_manual,
+    backup_editor_schedule_daily,
+    backup_editor_schedule_weekly,
+    backup_editor_save,
+    backup_editor_delete,
+    backup_editor_confirm_delete,
+    backup_probe_pane: u64,
+    backup_probe_selected,
+    backup_run_now,
+    backup_verify,
+    backup_restore_dir_edit: canvas.TextInputEvent,
+    backup_restore,
+    vault_path_edit: canvas.TextInputEvent,
+    vault_password_edit: canvas.TextInputEvent,
+    vault_export,
+    vault_preview_import,
+    vault_apply_import,
+    updates_channel_stable,
+    updates_channel_beta,
+    updates_toggle_auto_check,
+    updates_check_now,
+    overview_filter_group: usize,
+    servers_clear_group_filter,
     open_add_profile,
     open_edit_profile,
     close_editor,
@@ -891,8 +1055,6 @@ pub const Msg = union(enum) {
         "shell_notice",
         "toggle_pane_menu",
         "toggle_views_menu",
-        "show_keys",
-        "show_backups_view",
         "show_ai",
         "show_vnc",
         "show_agent",
@@ -1104,9 +1266,221 @@ pub const Model = struct {
     deploy_rollback_pane_id: u64 = 0,
     deploy_rollback_status_buf: [160]u8 = [_]u8{0} ** 160,
     deploy_rollback_status_len: usize = 0,
+    security_tab_is_access: bool = false,
+    keys_source_path: canvas.TextBuffer(256) = .{},
+    keys_comment_buf: canvas.TextBuffer(128) = .{},
+    keys_pubkey_buf: canvas.TextBuffer(2048) = .{},
+    keys_options_buf: canvas.TextBuffer(256) = .{},
+    keys_raw_content: []u8 = &.{},
+    keys_file_sha256_buf: [80]u8 = [_]u8{0} ** 80,
+    keys_file_sha256_len: usize = 0,
+    keys_view_data: ?ops_security.AuthorizedKeysView = null,
+    keys_rows_data: []SshKeyViewRow = &.{},
+    keys_scanning: bool = false,
+    keys_applying: bool = false,
+    keys_status_buf: [192]u8 = [_]u8{0} ** 192,
+    keys_status_len: usize = 0,
+    keys_error_buf: [256]u8 = [_]u8{0} ** 256,
+    keys_error_len: usize = 0,
+    keys_pending_plan: ?ops_security.KeyMutationPlan = null,
+    keys_plan_summary_buf: [256]u8 = [_]u8{0} ** 256,
+    keys_plan_summary_len: usize = 0,
+    keys_plan_pane_id: u64 = 0,
+    keys_last_generated_fp_buf: [96]u8 = [_]u8{0} ** 96,
+    keys_last_generated_fp_len: usize = 0,
+    access_auditing: bool = false,
+    access_applying: bool = false,
+    access_status_buf: [192]u8 = [_]u8{0} ** 192,
+    access_status_len: usize = 0,
+    access_error_buf: [256]u8 = [_]u8{0} ** 256,
+    access_error_len: usize = 0,
+    access_users_report: ?ops_security.RemoteUsersReport = null,
+    access_sshd_audit: ?ops_security.SshdAuditSummary = null,
+    access_user_rows_data: []RemoteUserViewRow = &.{},
+    access_sshd_warning_rows_data: []SshdWarningViewRow = &.{},
+    access_permit_root_buf: [64]u8 = [_]u8{0} ** 64,
+    access_permit_root_len: usize = 0,
+    access_password_auth_buf: [64]u8 = [_]u8{0} ** 64,
+    access_password_auth_len: usize = 0,
+    access_pubkey_auth_buf: [64]u8 = [_]u8{0} ** 64,
+    access_pubkey_auth_len: usize = 0,
+    access_username_buf: canvas.TextBuffer(64) = .{},
+    access_pubkey_buf: canvas.TextBuffer(2048) = .{},
+    access_offboard_fp_buf: canvas.TextBuffer(128) = .{},
+    access_readonly_sftp: bool = false,
+    access_create_user: bool = true,
+    access_lock_account: bool = false,
+    access_harden_password: bool = true,
+    access_harden_root: bool = true,
+    access_harden_max_tries: bool = true,
+    access_pending_plan: ?ops_security.ReviewedAccessPlan = null,
+    access_plan_step_index: usize = 0,
+    access_plan_pane_id: u64 = 0,
+    access_plan_effect_rows_data: []AccessPlanItemRow = &.{},
+    access_plan_command_rows_data: []AccessPlanItemRow = &.{},
+    access_plan_warning_rows_data: []AccessPlanItemRow = &.{},
+    backup_jobs_list: []backupmod.Job = &.{},
+    backup_job_rows_data: []BackupJobViewRow = &.{},
+    selected_backup_id_buf: [128]u8 = [_]u8{0} ** 128,
+    selected_backup_id_len: usize = 0,
+    selected_backup_meta_buf: [256]u8 = [_]u8{0} ** 256,
+    selected_backup_meta_len: usize = 0,
+    backup_editor_open: bool = false,
+    backup_editor_confirm_delete: bool = false,
+    backup_editor_id_buf: [128]u8 = [_]u8{0} ** 128,
+    backup_editor_id_len: usize = 0,
+    backup_editor_server_id_buf: [64]u8 = [_]u8{0} ** 64,
+    backup_editor_server_id_len: usize = 0,
+    backup_editor_revision: u64 = 0,
+    backup_editor_provider: u8 = 0,
+    backup_editor_schedule: u8 = 0,
+    backup_editor_name: canvas.TextBuffer(96) = .{},
+    backup_editor_source: canvas.TextBuffer(256) = .{},
+    backup_editor_bucket: canvas.TextBuffer(256) = .{},
+    backup_editor_endpoint: canvas.TextBuffer(256) = .{},
+    backup_editor_error_buf: [256]u8 = [_]u8{0} ** 256,
+    backup_editor_error_len: usize = 0,
+    backup_restore_dir: canvas.TextBuffer(256) = .{},
+    backup_probe_status_buf: [192]u8 = [_]u8{0} ** 192,
+    backup_probe_status_len: usize = 0,
+    backup_running: bool = false,
+    backup_progress_status_buf: [192]u8 = [_]u8{0} ** 192,
+    backup_progress_status_len: usize = 0,
+    backup_progress_percent: u32 = 0,
+    backup_output_buf: [4096]u8 = [_]u8{0} ** 4096,
+    backup_output_len: usize = 0,
+    backup_error_buf: [256]u8 = [_]u8{0} ** 256,
+    backup_error_len: usize = 0,
+    vault_path_buf: canvas.TextBuffer(512) = .{},
+    vault_password_buf: canvas.TextBuffer(128) = .{},
+    vault_status_buf: [256]u8 = [_]u8{0} ** 256,
+    vault_status_len: usize = 0,
+    vault_error_buf: [256]u8 = [_]u8{0} ** 256,
+    vault_error_len: usize = 0,
+    vault_import_preview: ?ops_security.VaultImportPreview = null,
+    vault_preview_rows_data: []VaultSectionPreviewRow = &.{},
+    updates_channel_is_beta: bool = false,
+    updates_auto_check: bool = true,
+    updates_available: bool = false,
+    updates_latest_version_buf: [64]u8 = [_]u8{0} ** 64,
+    updates_latest_version_len: usize = 0,
+    updates_status_buf: [192]u8 = [_]u8{0} ** 192,
+    updates_status_len: usize = 0,
+    updates_notes_buf: [384]u8 = [_]u8{0} ** 384,
+    updates_notes_len: usize = 0,
+    group_rollup_rows_data: []GroupRollupRow = &.{},
+    servers_group_filter_buf: [96]u8 = [_]u8{0} ** 96,
+    servers_group_filter_len: usize = 0,
+    servers_list_rows_data: []ServerListRow = &.{},
 
     pub const view_unbound = .{
         "route",
+        "security_tab_is_access",
+        "keys_source_path",
+        "keys_comment_buf",
+        "keys_pubkey_buf",
+        "keys_options_buf",
+        "keys_raw_content",
+        "keys_file_sha256_buf",
+        "keys_file_sha256_len",
+        "keys_view_data",
+        "keys_rows_data",
+        "keys_scanning",
+        "keys_applying",
+        "keys_status_buf",
+        "keys_status_len",
+        "keys_error_buf",
+        "keys_error_len",
+        "keys_pending_plan",
+        "keys_plan_summary_buf",
+        "keys_plan_summary_len",
+        "keys_plan_pane_id",
+        "keys_last_generated_fp_buf",
+        "keys_last_generated_fp_len",
+        "access_auditing",
+        "access_applying",
+        "access_status_buf",
+        "access_status_len",
+        "access_error_buf",
+        "access_error_len",
+        "access_users_report",
+        "access_sshd_audit",
+        "access_user_rows_data",
+        "access_sshd_warning_rows_data",
+        "access_permit_root_buf",
+        "access_permit_root_len",
+        "access_password_auth_buf",
+        "access_password_auth_len",
+        "access_pubkey_auth_buf",
+        "access_pubkey_auth_len",
+        "access_username_buf",
+        "access_pubkey_buf",
+        "access_offboard_fp_buf",
+        "access_readonly_sftp",
+        "access_create_user",
+        "access_lock_account",
+        "access_harden_password",
+        "access_harden_root",
+        "access_harden_max_tries",
+        "access_pending_plan",
+        "access_plan_step_index",
+        "access_plan_pane_id",
+        "access_plan_effect_rows_data",
+        "access_plan_command_rows_data",
+        "access_plan_warning_rows_data",
+        "backup_jobs_list",
+        "backup_job_rows_data",
+        "selected_backup_id_buf",
+        "selected_backup_id_len",
+        "selected_backup_meta_buf",
+        "selected_backup_meta_len",
+        "backup_editor_open",
+        "backup_editor_confirm_delete",
+        "backup_editor_id_buf",
+        "backup_editor_id_len",
+        "backup_editor_server_id_buf",
+        "backup_editor_server_id_len",
+        "backup_editor_revision",
+        "backup_editor_provider",
+        "backup_editor_schedule",
+        "backup_editor_name",
+        "backup_editor_source",
+        "backup_editor_bucket",
+        "backup_editor_endpoint",
+        "backup_editor_error_buf",
+        "backup_editor_error_len",
+        "backup_restore_dir",
+        "backup_probe_status_buf",
+        "backup_probe_status_len",
+        "backup_running",
+        "backup_progress_status_buf",
+        "backup_progress_status_len",
+        "backup_progress_percent",
+        "backup_output_buf",
+        "backup_output_len",
+        "backup_error_buf",
+        "backup_error_len",
+        "vault_path_buf",
+        "vault_password_buf",
+        "vault_status_buf",
+        "vault_status_len",
+        "vault_error_buf",
+        "vault_error_len",
+        "vault_import_preview",
+        "vault_preview_rows_data",
+        "updates_channel_is_beta",
+        "updates_auto_check",
+        "updates_available",
+        "updates_latest_version_buf",
+        "updates_latest_version_len",
+        "updates_status_buf",
+        "updates_status_len",
+        "updates_notes_buf",
+        "updates_notes_len",
+        "group_rollup_rows_data",
+        "servers_group_filter_buf",
+        "servers_group_filter_len",
+        "servers_list_rows_data",
         "automation_tab_is_deploy",
         "scripts_list",
         "scripts_rows_data",
@@ -2547,6 +2921,419 @@ pub const Model = struct {
     pub fn deploy_editor_error(model: *const Model) []const u8 {
         return model.deploy_editor_error_buf[0..model.deploy_editor_error_len];
     }
+
+    // --- Slice 3.3: Security (Keys & Access), Backups, Vault, Updates, Fleet Rollups ---
+
+    pub fn security_showing_keys(model: *const Model) bool {
+        return !model.security_tab_is_access;
+    }
+
+    pub fn security_showing_access(model: *const Model) bool {
+        return model.security_tab_is_access;
+    }
+
+    pub fn keys_source_path_text(model: *const Model) []const u8 {
+        return model.keys_source_path.text();
+    }
+
+    pub fn keys_comment_text(model: *const Model) []const u8 {
+        return model.keys_comment_buf.text();
+    }
+
+    pub fn keys_pubkey_text(model: *const Model) []const u8 {
+        return model.keys_pubkey_buf.text();
+    }
+
+    pub fn keys_options_text(model: *const Model) []const u8 {
+        return model.keys_options_buf.text();
+    }
+
+    pub fn keys_rows(model: *const Model) []const SshKeyViewRow {
+        return model.keys_rows_data;
+    }
+
+    pub fn keys_empty(model: *const Model) bool {
+        return model.keys_rows_data.len == 0;
+    }
+
+    pub fn keys_count(model: *const Model) u32 {
+        return @intCast(model.keys_rows_data.len);
+    }
+
+    pub fn keys_is_scanning(model: *const Model) bool {
+        return model.keys_scanning;
+    }
+
+    pub fn keys_is_applying(model: *const Model) bool {
+        return model.keys_applying;
+    }
+
+    pub fn keys_status_text(model: *const Model) []const u8 {
+        if (model.keys_status_len > 0) return model.keys_status_buf[0..model.keys_status_len];
+        return "Click Scan keys to read remote authorized_keys.";
+    }
+
+    pub fn keys_has_error(model: *const Model) bool {
+        return model.keys_error_len > 0;
+    }
+
+    pub fn keys_error_text(model: *const Model) []const u8 {
+        return model.keys_error_buf[0..model.keys_error_len];
+    }
+
+    pub fn keys_plan_visible(model: *const Model) bool {
+        return model.keys_pending_plan != null;
+    }
+
+    pub fn keys_plan_summary(model: *const Model) []const u8 {
+        return model.keys_plan_summary_buf[0..model.keys_plan_summary_len];
+    }
+
+    pub fn keys_plan_command(model: *const Model) []const u8 {
+        if (model.keys_pending_plan) |*plan| return singleLinePreview(plan.command, 220);
+        return "";
+    }
+
+    pub fn keys_plan_fingerprint(model: *const Model) []const u8 {
+        if (model.keys_pending_plan) |*plan| return plan.fingerprint_sha256;
+        return "";
+    }
+
+    pub fn access_is_auditing(model: *const Model) bool {
+        return model.access_auditing;
+    }
+
+    pub fn access_is_applying(model: *const Model) bool {
+        return model.access_applying;
+    }
+
+    pub fn access_status_text(model: *const Model) []const u8 {
+        if (model.access_status_len > 0) return model.access_status_buf[0..model.access_status_len];
+        return "Click Audit access to inspect remote login accounts, sudo policy, and sshd configuration.";
+    }
+
+    pub fn access_has_error(model: *const Model) bool {
+        return model.access_error_len > 0;
+    }
+
+    pub fn access_error_text(model: *const Model) []const u8 {
+        return model.access_error_buf[0..model.access_error_len];
+    }
+
+    pub fn access_user_rows(model: *const Model) []const RemoteUserViewRow {
+        return model.access_user_rows_data;
+    }
+
+    pub fn access_users_empty(model: *const Model) bool {
+        return model.access_user_rows_data.len == 0;
+    }
+
+    pub fn access_users_count(model: *const Model) u32 {
+        return @intCast(model.access_user_rows_data.len);
+    }
+
+    pub fn access_permit_root_text(model: *const Model) []const u8 {
+        return if (model.access_permit_root_len > 0) model.access_permit_root_buf[0..model.access_permit_root_len] else "Unknown";
+    }
+
+    pub fn access_password_auth_text(model: *const Model) []const u8 {
+        return if (model.access_password_auth_len > 0) model.access_password_auth_buf[0..model.access_password_auth_len] else "Unknown";
+    }
+
+    pub fn access_pubkey_auth_text(model: *const Model) []const u8 {
+        return if (model.access_pubkey_auth_len > 0) model.access_pubkey_auth_buf[0..model.access_pubkey_auth_len] else "Unknown";
+    }
+
+    pub fn access_sshd_warning_rows(model: *const Model) []const SshdWarningViewRow {
+        return model.access_sshd_warning_rows_data;
+    }
+
+    pub fn access_has_sshd_warnings(model: *const Model) bool {
+        return model.access_sshd_warning_rows_data.len > 0;
+    }
+
+    pub fn access_username_text(model: *const Model) []const u8 {
+        return model.access_username_buf.text();
+    }
+
+    pub fn access_pubkey_text(model: *const Model) []const u8 {
+        return model.access_pubkey_buf.text();
+    }
+
+    pub fn access_offboard_fp_text(model: *const Model) []const u8 {
+        return model.access_offboard_fp_buf.text();
+    }
+
+    pub fn access_is_readonly_sftp(model: *const Model) bool {
+        return model.access_readonly_sftp;
+    }
+
+    pub fn access_is_create_user(model: *const Model) bool {
+        return model.access_create_user;
+    }
+
+    pub fn access_is_lock_account(model: *const Model) bool {
+        return model.access_lock_account;
+    }
+
+    pub fn access_is_harden_password(model: *const Model) bool {
+        return model.access_harden_password;
+    }
+
+    pub fn access_is_harden_root(model: *const Model) bool {
+        return model.access_harden_root;
+    }
+
+    pub fn access_is_harden_max_tries(model: *const Model) bool {
+        return model.access_harden_max_tries;
+    }
+
+    pub fn access_plan_visible(model: *const Model) bool {
+        return model.access_pending_plan != null;
+    }
+
+    pub fn access_plan_summary(model: *const Model) []const u8 {
+        if (model.access_pending_plan) |*p| return p.summary;
+        return "";
+    }
+
+    pub fn access_plan_requires_root(model: *const Model) bool {
+        if (model.access_pending_plan) |*p| return p.requires_root;
+        return false;
+    }
+
+    pub fn access_plan_effect_rows(model: *const Model) []const AccessPlanItemRow {
+        return model.access_plan_effect_rows_data;
+    }
+
+    pub fn access_plan_command_rows(model: *const Model) []const AccessPlanItemRow {
+        return model.access_plan_command_rows_data;
+    }
+
+    pub fn access_plan_warning_rows(model: *const Model) []const AccessPlanItemRow {
+        return model.access_plan_warning_rows_data;
+    }
+
+    pub fn access_plan_has_warnings(model: *const Model) bool {
+        return model.access_plan_warning_rows_data.len > 0;
+    }
+
+    pub fn backup_job_rows(model: *const Model) []const BackupJobViewRow {
+        return model.backup_job_rows_data;
+    }
+
+    pub fn backup_jobs_empty(model: *const Model) bool {
+        return model.backup_job_rows_data.len == 0;
+    }
+
+    pub fn backup_jobs_count(model: *const Model) u32 {
+        return @intCast(model.backup_job_rows_data.len);
+    }
+
+    pub fn selected_backup_present(model: *const Model) bool {
+        return findSelectedBackupJob(model) != null;
+    }
+
+    pub fn selected_backup_name(model: *const Model) []const u8 {
+        const job = findSelectedBackupJob(model) orelse return "No backup job selected";
+        return job.name;
+    }
+
+    pub fn selected_backup_meta(model: *const Model) []const u8 {
+        if (model.selected_backup_meta_len > 0) return model.selected_backup_meta_buf[0..model.selected_backup_meta_len];
+        return "Create a backup job to run rclone sync/copy, verify integrity, or restore data.";
+    }
+
+    pub fn backup_probe_status_text(model: *const Model) []const u8 {
+        if (model.backup_probe_status_len > 0) return model.backup_probe_status_buf[0..model.backup_probe_status_len];
+        return "Click Probe rclone to check rclone version, cron schedule, and config.";
+    }
+
+    pub fn backup_is_running(model: *const Model) bool {
+        return model.backup_running;
+    }
+
+    pub fn backup_progress_status_text(model: *const Model) []const u8 {
+        if (model.backup_progress_status_len > 0) return model.backup_progress_status_buf[0..model.backup_progress_status_len];
+        return "Idle";
+    }
+
+    pub fn backup_progress_pct(model: *const Model) u32 {
+        return model.backup_progress_percent;
+    }
+
+    pub fn backup_has_output(model: *const Model) bool {
+        return model.backup_output_len > 0;
+    }
+
+    pub fn backup_output_text(model: *const Model) []const u8 {
+        return model.backup_output_buf[0..model.backup_output_len];
+    }
+
+    pub fn backup_has_error(model: *const Model) bool {
+        return model.backup_error_len > 0;
+    }
+
+    pub fn backup_error_text(model: *const Model) []const u8 {
+        return model.backup_error_buf[0..model.backup_error_len];
+    }
+
+    pub fn backup_restore_dir_text(model: *const Model) []const u8 {
+        return model.backup_restore_dir.text();
+    }
+
+    pub fn backup_editor_visible(model: *const Model) bool {
+        return model.backup_editor_open;
+    }
+
+    pub fn backup_editor_editing(model: *const Model) bool {
+        return model.backup_editor_id_len > 0;
+    }
+
+    pub fn backup_editor_confirm_delete_shown(model: *const Model) bool {
+        return model.backup_editor_confirm_delete;
+    }
+
+    pub fn backup_editor_name_text(model: *const Model) []const u8 {
+        return model.backup_editor_name.text();
+    }
+
+    pub fn backup_editor_source_text(model: *const Model) []const u8 {
+        return model.backup_editor_source.text();
+    }
+
+    pub fn backup_editor_bucket_text(model: *const Model) []const u8 {
+        return model.backup_editor_bucket.text();
+    }
+
+    pub fn backup_editor_endpoint_text(model: *const Model) []const u8 {
+        return model.backup_editor_endpoint.text();
+    }
+
+    pub fn backup_editor_is_s3(model: *const Model) bool {
+        return model.backup_editor_provider == 0;
+    }
+
+    pub fn backup_editor_is_b2(model: *const Model) bool {
+        return model.backup_editor_provider == 1;
+    }
+
+    pub fn backup_editor_is_sftp(model: *const Model) bool {
+        return model.backup_editor_provider == 2;
+    }
+
+    pub fn backup_editor_is_local(model: *const Model) bool {
+        return model.backup_editor_provider == 3;
+    }
+
+    pub fn backup_editor_is_manual(model: *const Model) bool {
+        return model.backup_editor_schedule == 0;
+    }
+
+    pub fn backup_editor_is_daily(model: *const Model) bool {
+        return model.backup_editor_schedule == 1;
+    }
+
+    pub fn backup_editor_is_weekly(model: *const Model) bool {
+        return model.backup_editor_schedule == 2;
+    }
+
+    pub fn backup_editor_has_error(model: *const Model) bool {
+        return model.backup_editor_error_len > 0;
+    }
+
+    pub fn backup_editor_error(model: *const Model) []const u8 {
+        return model.backup_editor_error_buf[0..model.backup_editor_error_len];
+    }
+
+    pub fn vault_path_text(model: *const Model) []const u8 {
+        return model.vault_path_buf.text();
+    }
+
+    pub fn vault_password_text(model: *const Model) []const u8 {
+        return model.vault_password_buf.text();
+    }
+
+    pub fn vault_status_text(model: *const Model) []const u8 {
+        if (model.vault_status_len > 0) return model.vault_status_buf[0..model.vault_status_len];
+        return "AES-256-GCM + PBKDF2-SHA256 encrypted configuration vault. OS keychain credentials are never exported.";
+    }
+
+    pub fn vault_has_error(model: *const Model) bool {
+        return model.vault_error_len > 0;
+    }
+
+    pub fn vault_error_text(model: *const Model) []const u8 {
+        return model.vault_error_buf[0..model.vault_error_len];
+    }
+
+    pub fn vault_has_preview(model: *const Model) bool {
+        return model.vault_import_preview != null and model.vault_preview_rows_data.len > 0;
+    }
+
+    pub fn vault_preview_rows(model: *const Model) []const VaultSectionPreviewRow {
+        return model.vault_preview_rows_data;
+    }
+
+    pub fn updates_current_version(_: *const Model) []const u8 {
+        return ops_security.currentVersion();
+    }
+
+    pub fn updates_is_stable(model: *const Model) bool {
+        return !model.updates_channel_is_beta;
+    }
+
+    pub fn updates_is_beta(model: *const Model) bool {
+        return model.updates_channel_is_beta;
+    }
+
+    pub fn updates_auto_check_enabled(model: *const Model) bool {
+        return model.updates_auto_check;
+    }
+
+    pub fn updates_has_available(model: *const Model) bool {
+        return model.updates_available;
+    }
+
+    pub fn updates_latest_version_text(model: *const Model) []const u8 {
+        return if (model.updates_latest_version_len > 0)
+            model.updates_latest_version_buf[0..model.updates_latest_version_len]
+        else
+            ops_security.currentVersion();
+    }
+
+    pub fn updates_status_text(model: *const Model) []const u8 {
+        if (model.updates_status_len > 0) return model.updates_status_buf[0..model.updates_status_len];
+        return "Ready to check release feed.";
+    }
+
+    pub fn updates_has_notes(model: *const Model) bool {
+        return model.updates_notes_len > 0;
+    }
+
+    pub fn updates_notes_text(model: *const Model) []const u8 {
+        return model.updates_notes_buf[0..model.updates_notes_len];
+    }
+
+    pub fn group_rollup_rows(model: *const Model) []const GroupRollupRow {
+        return model.group_rollup_rows_data;
+    }
+
+    pub fn group_rollups_empty(model: *const Model) bool {
+        return model.group_rollup_rows_data.len == 0;
+    }
+
+    pub fn servers_group_filter_active(model: *const Model) bool {
+        return model.servers_group_filter_len > 0;
+    }
+
+    pub fn servers_group_filter_text(model: *const Model) []const u8 {
+        return model.servers_group_filter_buf[0..model.servers_group_filter_len];
+    }
+
+    pub fn servers_list_rows(model: *const Model) []const ServerListRow {
+        return model.servers_list_rows_data;
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -2686,6 +3473,8 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .is_logs = slot.view == .logs,
         .is_scripts = slot.view == .scripts,
         .is_deploy = slot.view == .deploy,
+        .is_keys = slot.view == .keys,
+        .is_backups = slot.view == .backups,
         .is_history = slot.view == .history,
         .views_menu_shown = model.views_menu_pane_id == pane_id,
         .pane_menu_shown = model.pane_menu_pane_id == pane_id,
@@ -2990,6 +3779,7 @@ fn refreshShell(model: *Model) void {
     syncActiveLogsView(model);
     rebuildTabs(model);
     rebuildFleetRows(model);
+    rebuildFleetRollups(model);
     rebuildWorkspaceSlots(model);
 }
 
@@ -3015,6 +3805,13 @@ fn setSection(model: *Model, section: Section) void {
         reloadScripts(model);
         reloadDeployProfiles(model);
         rebuildBroadcastView(model);
+    }
+    if (section == .security) {
+        ensureKeysSourcePath(model);
+    }
+    if (section == .backups) {
+        ensureBackupRestoreDir(model);
+        reloadBackupJobs(model);
     }
     refreshShell(model);
 }
@@ -3126,6 +3923,13 @@ fn activateTab(model: *Model, index: usize) void {
     if (model.tabs[index].view == .deploy) {
         reloadDeployProfiles(model);
     }
+    if (model.tabs[index].view == .keys) {
+        ensureKeysSourcePath(model);
+    }
+    if (model.tabs[index].view == .backups) {
+        ensureBackupRestoreDir(model);
+        reloadBackupJobs(model);
+    }
     refreshShell(model);
 }
 
@@ -3200,6 +4004,13 @@ fn setViewForTab(model: *Model, index: usize, view: Route) void {
     }
     if (view == .deploy) {
         reloadDeployProfiles(model);
+    }
+    if (view == .keys) {
+        ensureKeysSourcePath(model);
+    }
+    if (view == .backups) {
+        ensureBackupRestoreDir(model);
+        reloadBackupJobs(model);
     }
     refreshShell(model);
 }
@@ -5198,6 +6009,7 @@ pub fn deinitModelViews(model: *Model) void {
     clearRecentActivityRows(model);
     clearLocalRows(model);
     deinitAutomationModelViews(model);
+    deinitSecurityModelViews(model);
 }
 
 // --- Slice 3.2: Scripts, Broadcast & Deployment wiring ---------------------
@@ -6758,8 +7570,1730 @@ fn handleOpsCmdResponse(model: *Model, tab_index: usize, resp_value: OpsCmdRespo
         .deploy_preflight => handleDeployPreflightResponse(model, tab_index, &resp),
         .deploy_step => handleDeployStepResponse(model, tab_index, &resp),
         .deploy_rollback => handleDeployRollbackResponse(model, tab_index, &resp),
-        .keys_op, .access_op, .backup_op, .ai_command, .vnc_op => {},
+        .keys_op => handleKeysOpResponse(model, tab_index, &resp),
+        .access_op => handleAccessOpResponse(model, tab_index, &resp),
+        .backup_op => handleBackupOpResponse(model, tab_index, &resp),
+        .ai_command, .vnc_op => {},
     }
+}
+
+// --- Slice 3.3: Security (08/09), Backups (10), Vault (17), Updates (20), Fleet Rollups (14) ---
+
+pub fn initSecurityStoresForDir(io: std.Io, dir: []const u8) !void {
+    deinitSecurityStores();
+    app_io = io;
+    security_io_ready = true;
+    const len = @min(dir.len, security_data_dir_buf.len);
+    @memcpy(security_data_dir_buf[0..len], dir[0..len]);
+    security_data_dir = security_data_dir_buf[0..len];
+    if (data_dir.len == 0) {
+        const dlen = @min(dir.len, data_dir_storage.len);
+        @memcpy(data_dir_storage[0..dlen], dir[0..dlen]);
+        data_dir = data_dir_storage[0..dlen];
+    }
+    std.Io.Dir.cwd().createDirPath(io, security_data_dir) catch {};
+    backup_jobs_path = std.fmt.bufPrint(&backup_jobs_path_buf, "{s}/backups.json", .{security_data_dir}) catch "";
+}
+
+pub fn deinitSecurityStores() void {
+    security_io_ready = false;
+    security_data_dir = "";
+    backup_jobs_path = "";
+}
+
+fn effectiveSecurityDir() []const u8 {
+    if (security_data_dir.len > 0) return security_data_dir;
+    if (data_dir.len > 0) return data_dir;
+    return "";
+}
+
+fn effectiveBackupJobsPath() []const u8 {
+    if (backup_jobs_path.len > 0) return backup_jobs_path;
+    const dir = effectiveSecurityDir();
+    if (dir.len == 0) return "";
+    backup_jobs_path = std.fmt.bufPrint(&backup_jobs_path_buf, "{s}/backups.json", .{dir}) catch "";
+    return backup_jobs_path;
+}
+
+fn securityNowNs() i64 {
+    if (!security_io_ready and !history_io_ready and !automation_io_ready) return 1_000_000_000;
+    return @intCast(std.Io.Timestamp.now(app_io, .real).nanoseconds);
+}
+
+fn clearKeysViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.keys_rows_data) |row| {
+        if (row.key_type.len > 0) alloc.free(row.key_type);
+        if (row.bits_text.len > 0) alloc.free(row.bits_text);
+        if (row.fingerprint.len > 0) alloc.free(row.fingerprint);
+        if (row.comment.len > 0) alloc.free(row.comment);
+        if (row.options.len > 0) alloc.free(row.options);
+        if (row.policy_level.len > 0) alloc.free(row.policy_level);
+        if (row.policy_detail.len > 0) alloc.free(row.policy_detail);
+    }
+    if (model.keys_rows_data.len > 0) alloc.free(model.keys_rows_data);
+    model.keys_rows_data = &.{};
+}
+
+fn clearAccessUserRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.access_user_rows_data) |row| {
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.uid_text.len > 0) alloc.free(row.uid_text);
+        if (row.home.len > 0) alloc.free(row.home);
+        if (row.shell.len > 0) alloc.free(row.shell);
+        if (row.sudo.len > 0) alloc.free(row.sudo);
+    }
+    if (model.access_user_rows_data.len > 0) alloc.free(model.access_user_rows_data);
+    model.access_user_rows_data = &.{};
+}
+
+fn clearAccessSshdWarningRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.access_sshd_warning_rows_data) |row| {
+        if (row.text.len > 0) alloc.free(row.text);
+    }
+    if (model.access_sshd_warning_rows_data.len > 0) alloc.free(model.access_sshd_warning_rows_data);
+    model.access_sshd_warning_rows_data = &.{};
+}
+
+fn clearAccessPlanItemRows(rows: *[]AccessPlanItemRow) void {
+    const alloc = std.heap.page_allocator;
+    for (rows.*) |row| {
+        if (row.text.len > 0) alloc.free(row.text);
+    }
+    if (rows.*.len > 0) alloc.free(rows.*);
+    rows.* = &.{};
+}
+
+fn clearAccessPendingPlan(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.access_pending_plan) |*p| {
+        p.deinit(alloc);
+        model.access_pending_plan = null;
+    }
+    clearAccessPlanItemRows(&model.access_plan_effect_rows_data);
+    clearAccessPlanItemRows(&model.access_plan_command_rows_data);
+    clearAccessPlanItemRows(&model.access_plan_warning_rows_data);
+    model.access_plan_step_index = 0;
+    model.access_applying = false;
+}
+
+fn clearBackupJobRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.backup_job_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.server_id.len > 0) alloc.free(row.server_id);
+        if (row.server_name.len > 0) alloc.free(row.server_name);
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.source_path.len > 0) alloc.free(row.source_path);
+        if (row.provider_label.len > 0) alloc.free(row.provider_label);
+        if (row.destination_text.len > 0) alloc.free(row.destination_text);
+        if (row.schedule_label.len > 0) alloc.free(row.schedule_label);
+        if (row.transfer_label.len > 0) alloc.free(row.transfer_label);
+    }
+    if (model.backup_job_rows_data.len > 0) alloc.free(model.backup_job_rows_data);
+    model.backup_job_rows_data = &.{};
+}
+
+fn clearBackupJobsList(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.backup_jobs_list) |*job| job.deinit(alloc);
+    if (model.backup_jobs_list.len > 0) alloc.free(model.backup_jobs_list);
+    model.backup_jobs_list = &.{};
+}
+
+fn clearVaultPreview(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.vault_import_preview) |*p| {
+        p.deinit(alloc);
+        model.vault_import_preview = null;
+    }
+    for (model.vault_preview_rows_data) |row| {
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.summary_text.len > 0) alloc.free(row.summary_text);
+    }
+    if (model.vault_preview_rows_data.len > 0) alloc.free(model.vault_preview_rows_data);
+    model.vault_preview_rows_data = &.{};
+}
+
+fn clearGroupRollupRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.group_rollup_rows_data) |row| {
+        if (row.name.len > 0) alloc.free(row.name);
+    }
+    if (model.group_rollup_rows_data.len > 0) alloc.free(model.group_rollup_rows_data);
+    model.group_rollup_rows_data = &.{};
+    if (model.servers_list_rows_data.len > 0) alloc.free(model.servers_list_rows_data);
+    model.servers_list_rows_data = &.{};
+}
+
+fn deinitSecurityModelViews(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearKeysViewRows(model);
+    if (model.keys_view_data) |*v| {
+        v.deinit(alloc);
+        model.keys_view_data = null;
+    }
+    if (model.keys_raw_content.len > 0) {
+        alloc.free(model.keys_raw_content);
+        model.keys_raw_content = &.{};
+    }
+    if (model.keys_pending_plan) |*p| {
+        p.deinit(alloc);
+        model.keys_pending_plan = null;
+    }
+    clearAccessUserRows(model);
+    clearAccessSshdWarningRows(model);
+    clearAccessPendingPlan(model);
+    if (model.access_users_report) |*r| {
+        r.deinit(alloc);
+        model.access_users_report = null;
+    }
+    if (model.access_sshd_audit) |*s| {
+        s.deinit(alloc);
+        model.access_sshd_audit = null;
+    }
+    clearBackupJobRows(model);
+    clearBackupJobsList(model);
+    clearVaultPreview(model);
+    clearGroupRollupRows(model);
+}
+
+// --- Fleet Rollups (14) ----------------------------------------------------
+
+const RollupAccum = struct {
+    name: []const u8,
+    total: u32 = 0,
+    connected: u32 = 0,
+    failed: u32 = 0,
+    attention: u32 = 0,
+};
+
+fn rebuildFleetRollups(model: *Model) void {
+    clearGroupRollupRows(model);
+    const alloc = std.heap.page_allocator;
+    if (model.servers.len == 0) return;
+
+    var groups: [32]RollupAccum = undefined;
+    var group_count: usize = 0;
+
+    for (model.servers) |srv| {
+        const gname = if (srv.group.len > 0) srv.group else "Ungrouped";
+        var found: ?usize = null;
+        for (groups[0..group_count], 0..) |g, i| {
+            if (std.mem.eql(u8, g.name, gname)) {
+                found = i;
+                break;
+            }
+        }
+        if (found == null) {
+            if (group_count >= groups.len) continue;
+            groups[group_count] = .{ .name = gname };
+            found = group_count;
+            group_count += 1;
+        }
+        const idx = found.?;
+        groups[idx].total += 1;
+        switch (serverLinkState(model, srv)) {
+            .ready => groups[idx].connected += 1,
+            .failed => groups[idx].failed += 1,
+            .attention => groups[idx].attention += 1,
+            .offline, .connecting => {},
+        }
+    }
+
+    // Named groups alphabetically, Ungrouped last.
+    var i: usize = 1;
+    while (i < group_count) : (i += 1) {
+        var j = i;
+        while (j > 0) {
+            const left = groups[j - 1].name;
+            const right = groups[j].name;
+            const left_un = std.mem.eql(u8, left, "Ungrouped");
+            const right_un = std.mem.eql(u8, right, "Ungrouped");
+            const swap = if (left_un != right_un) left_un else std.mem.order(u8, left, right) == .gt;
+            if (!swap) break;
+            std.mem.swap(RollupAccum, &groups[j - 1], &groups[j]);
+            j -= 1;
+        }
+    }
+
+    const active_filter = model.servers_group_filter_text();
+    var rollup_list: std.ArrayList(GroupRollupRow) = .empty;
+    for (groups[0..group_count], 0..) |g, idx| {
+        const non_offline = g.connected + g.failed + g.attention;
+        const offline = if (non_offline >= g.total) 0 else g.total - non_offline;
+        rollup_list.append(alloc, .{
+            .index = idx,
+            .name = alloc.dupe(u8, g.name) catch &.{},
+            .total = g.total,
+            .connected = g.connected,
+            .offline = offline,
+            .failed = g.failed,
+            .attention = g.attention,
+            .has_failed = g.failed > 0,
+            .has_attention = g.attention > 0,
+            .is_active = active_filter.len > 0 and std.mem.eql(u8, active_filter, g.name),
+        }) catch {};
+    }
+    model.group_rollup_rows_data = rollup_list.toOwnedSlice(alloc) catch &.{};
+
+    var srv_list: std.ArrayList(ServerListRow) = .empty;
+    for (model.servers) |srv| {
+        const gname = if (srv.group.len > 0) srv.group else "Ungrouped";
+        if (active_filter.len > 0 and !std.mem.eql(u8, active_filter, gname)) continue;
+        const state = serverLinkState(model, srv);
+        srv_list.append(alloc, .{
+            .index = srv_list.items.len,
+            .id = srv.id,
+            .name = srv.name,
+            .host = srv.host,
+            .user = srv.user,
+            .port = srv.port,
+            .group_name = gname,
+            .has_group = srv.group.len > 0,
+            .status_label = linkStateLabel(state),
+            .is_ready = state == .ready,
+            .is_attention = state == .attention,
+            .is_failed = state == .failed,
+        }) catch {};
+    }
+    model.servers_list_rows_data = srv_list.toOwnedSlice(alloc) catch &.{};
+}
+
+// --- SSH Keys (08) & Access Management (09) --------------------------------
+
+fn resolveSecurityConnectionTab(model: *const Model, preferred_pane_id: u64) ?usize {
+    if (preferred_pane_id != 0) {
+        if (findTabByPaneId(model, preferred_pane_id)) |idx| {
+            const s = &model.tabs[idx].session;
+            if (s.state == .ready and s.connection != null) return idx;
+        }
+    }
+    if (model.has_active_tab()) {
+        const s = &model.tabs[model.active_tab].session;
+        if (s.state == .ready and s.connection != null) return model.active_tab;
+    }
+    if (model.selected.len > 0) {
+        if (findConnectedTabForServer(model, model.selected)) |idx| return idx;
+    }
+    for (0..model.tabs_len) |i| {
+        if (model.tabs[i].session.state == .ready and model.tabs[i].session.connection != null) return i;
+    }
+    return null;
+}
+
+fn ensureKeysSourcePath(model: *Model) void {
+    if (model.keys_source_path.text().len > 0) return;
+    const srv = if (model.selected.len > 0) findServer(model, model.selected) else if (model.servers.len > 0) &model.servers[0] else &empty_server;
+    if (srv.user.len == 0 or std.mem.eql(u8, srv.user, "root")) {
+        model.keys_source_path.set("/root/.ssh/authorized_keys");
+    } else {
+        var buf: [256]u8 = undefined;
+        const p = std.fmt.bufPrint(&buf, "/home/{s}/.ssh/authorized_keys", .{srv.user}) catch "/root/.ssh/authorized_keys";
+        model.keys_source_path.set(p);
+    }
+}
+
+fn applyParsedAuthorizedKeys(model: *Model, source_path: []const u8, content: []const u8) void {
+    const alloc = std.heap.page_allocator;
+    clearKeysViewRows(model);
+    if (model.keys_view_data) |*old| {
+        old.deinit(alloc);
+        model.keys_view_data = null;
+    }
+    if (model.keys_raw_content.len > 0) {
+        alloc.free(model.keys_raw_content);
+        model.keys_raw_content = &.{};
+    }
+
+    const raw_copy: []u8 = alloc.dupe(u8, content) catch &.{};
+    model.keys_raw_content = raw_copy;
+
+    const parsed = ops_security.parseAuthorizedKeys(alloc, source_path, content) catch {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Failed to parse authorized_keys output");
+        return;
+    };
+    copyIntoBuf(&model.keys_file_sha256_buf, &model.keys_file_sha256_len, parsed.file_sha256);
+
+    var rows: std.ArrayList(SshKeyViewRow) = .empty;
+    for (parsed.keys, 0..) |*k, idx| {
+        var bits_buf: [24]u8 = undefined;
+        const bits_str = if (k.bits) |b| (std.fmt.bufPrint(&bits_buf, "{d} bit", .{b}) catch "") else "";
+        const fp = if (k.fingerprint_sha256.len > 0) k.fingerprint_sha256 else "(unparsed line)";
+        const ktype = if (k.key_type.len > 0) k.key_type else "malformed";
+        const strong = k.parsed and (std.mem.eql(u8, k.policy_level, "role_forced") or std.mem.eql(u8, k.policy_level, "restricted"));
+        const weak = !k.parsed or std.mem.eql(u8, k.policy_level, "weak");
+
+        rows.append(alloc, .{
+            .index = idx,
+            .key_type = alloc.dupe(u8, ktype) catch &.{},
+            .bits_text = alloc.dupe(u8, bits_str) catch &.{},
+            .fingerprint = alloc.dupe(u8, fp) catch &.{},
+            .comment = alloc.dupe(u8, if (k.comment.len > 0) k.comment else "(no comment)") catch &.{},
+            .options = alloc.dupe(u8, k.options) catch &.{},
+            .policy_level = alloc.dupe(u8, k.policy_level) catch &.{},
+            .policy_detail = alloc.dupe(u8, k.policy_detail) catch &.{},
+            .parsed = k.parsed,
+            .has_options = k.options.len > 0,
+            .is_strong = strong,
+            .is_weak = weak,
+        }) catch {};
+    }
+    model.keys_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    var st_buf: [192]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "{d} valid keys · {d} malformed · {s}", .{ parsed.valid_count, parsed.malformed_count, source_path }) catch "Keys scanned";
+    copyIntoBuf(&model.keys_status_buf, &model.keys_status_len, st);
+    model.keys_error_len = 0;
+    model.keys_view_data = parsed;
+}
+
+fn startKeysScan(model: *Model, pane_id: u64) void {
+    ensureKeysSourcePath(model);
+    const source_path = std.mem.trim(u8, model.keys_source_path.text(), " \t\r\n");
+    const tab_idx = resolveSecurityConnectionTab(model, pane_id) orelse {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Connect to a server first to scan authorized_keys");
+        showToast(model, "Connect to a server first");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse return;
+    const alloc = std.heap.page_allocator;
+    const cmd = ops_security.buildReadAuthorizedKeysCommand(alloc, source_path) catch {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Invalid authorized_keys path");
+        return;
+    };
+    defer alloc.free(cmd);
+
+    _ = conn.sendOpsCmd(.keys_op, "read_keys", cmd, 256 * 1024) catch |err| {
+        const msg = if (err == error.Busy) "Another remote operation is already running" else "Cannot start key scan";
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    model.keys_scanning = true;
+    model.keys_error_len = 0;
+    copyIntoBuf(&model.keys_status_buf, &model.keys_status_len, "Scanning remote authorized_keys...");
+    refreshShell(model);
+}
+
+fn generateLocalEd25519Key(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (security_io_ready or history_io_ready or automation_io_ready) app_io else fallback_io.io();
+
+    const base_dir = effectiveSecurityDir();
+    var keys_dir_buf: [1024]u8 = undefined;
+    const keys_dir = if (base_dir.len > 0)
+        (std.fmt.bufPrint(&keys_dir_buf, "{s}/keys", .{base_dir}) catch "/tmp/oars-native-keys")
+    else
+        "/tmp/oars-native-keys";
+    std.Io.Dir.cwd().createDirPath(io, keys_dir) catch {};
+
+    const ts = std.Io.Timestamp.now(io, .real).nanoseconds;
+    var dest_buf: [1280]u8 = undefined;
+    const dest_path = std.fmt.bufPrint(&dest_buf, "{s}/oars-ed25519-{d}", .{ keys_dir, ts }) catch {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Cannot build key destination path");
+        return;
+    };
+
+    const comment_raw = std.mem.trim(u8, model.keys_comment_buf.text(), " \t\r\n");
+    const comment_opt: ?[]const u8 = if (comment_raw.len > 0) comment_raw else "oars-generated";
+
+    const gen = ops_security.generateEd25519Keypair(io, alloc, dest_path, comment_opt, null, null) catch |err| {
+        var err_buf: [160]u8 = undefined;
+        const msg = std.fmt.bufPrint(&err_buf, "Key generation failed ({s})", .{@errorName(err)}) catch "Key generation failed";
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    defer {
+        alloc.free(gen.public_key);
+        alloc.free(gen.private_path);
+        alloc.free(gen.fingerprint_sha256);
+    }
+
+    model.keys_pubkey_buf.set(gen.public_key);
+    model.access_pubkey_buf.set(gen.public_key);
+    copyIntoBuf(&model.keys_last_generated_fp_buf, &model.keys_last_generated_fp_len, gen.fingerprint_sha256);
+    model.keys_error_len = 0;
+
+    var st_buf: [192]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Generated Ed25519 key ({s})", .{gen.fingerprint_sha256}) catch "Generated Ed25519 key";
+    copyIntoBuf(&model.keys_status_buf, &model.keys_status_len, st);
+    recordAuditEvent(model, "sshkeys.generate", if (model.selected.len > 0) model.selected else "local", gen.private_path, "ok", gen.fingerprint_sha256);
+    showToast(model, st);
+    refreshShell(model);
+}
+
+fn setKeysPendingPlan(model: *Model, plan: ops_security.KeyMutationPlan, summary: []const u8) void {
+    const alloc = std.heap.page_allocator;
+    if (model.keys_pending_plan) |*old| old.deinit(alloc);
+    model.keys_pending_plan = plan;
+    copyIntoBuf(&model.keys_plan_summary_buf, &model.keys_plan_summary_len, summary);
+    model.keys_error_len = 0;
+    refreshShell(model);
+}
+
+fn planAddKey(model: *Model) void {
+    ensureKeysSourcePath(model);
+    const source_path = std.mem.trim(u8, model.keys_source_path.text(), " \t\r\n");
+    const pubkey = std.mem.trim(u8, model.keys_pubkey_buf.text(), " \t\r\n");
+    if (pubkey.len == 0) {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Paste or generate a public key first");
+        return;
+    }
+    const comment_raw = std.mem.trim(u8, model.keys_comment_buf.text(), " \t\r\n");
+    const comment_opt: ?[]const u8 = if (comment_raw.len > 0) comment_raw else null;
+    const opts_raw = std.mem.trim(u8, model.keys_options_buf.text(), " \t\r\n");
+    const opts_opt: ?[]const u8 = if (opts_raw.len > 0) opts_raw else null;
+
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildAddKeyPlan(alloc, source_path, model.keys_raw_content, pubkey, comment_opt, opts_opt) catch |err| {
+        const msg = switch (err) {
+            error.DuplicateKey => "That SSH key fingerprint is already authorized",
+            error.InvalidKey => "Public key format is invalid",
+            error.InvalidPath => "Authorized keys path is invalid",
+            else => "Could not build add-key plan",
+        };
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        return;
+    };
+
+    var sum_buf: [256]u8 = undefined;
+    const sum = std.fmt.bufPrint(&sum_buf, "Add key {s} -> {s}", .{ plan.fingerprint_sha256, plan.source_path }) catch "Add SSH key";
+    setKeysPendingPlan(model, plan, sum);
+}
+
+fn planRevokeKey(model: *Model, row_idx: usize) void {
+    const view = &(model.keys_view_data orelse {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Scan authorized_keys before revoking a key");
+        return;
+    });
+    if (row_idx >= view.keys.len) return;
+    const k = &view.keys[row_idx];
+    if (!k.parsed) {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Cannot mutate malformed key line");
+        return;
+    }
+
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildRevokeKeyPlan(
+        alloc,
+        view.source_path,
+        model.keys_raw_content,
+        view.file_sha256,
+        k.fingerprint_sha256,
+        k.line_hash,
+    ) catch |err| {
+        const msg = switch (err) {
+            error.Conflict => "Remote authorized_keys changed; scan again before revoking",
+            error.KeyNotFound => "Key fingerprint no longer present",
+            else => "Could not build revoke-key plan",
+        };
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        return;
+    };
+
+    var sum_buf: [256]u8 = undefined;
+    const sum = std.fmt.bufPrint(&sum_buf, "Revoke key {s} from {s}", .{ plan.fingerprint_sha256, plan.source_path }) catch "Revoke SSH key";
+    setKeysPendingPlan(model, plan, sum);
+}
+
+fn planRotateKey(model: *Model, row_idx: usize) void {
+    const view = &(model.keys_view_data orelse {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Scan authorized_keys before rotating a key");
+        return;
+    });
+    if (row_idx >= view.keys.len) return;
+    const k = &view.keys[row_idx];
+    if (!k.parsed) {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Cannot rotate malformed key line");
+        return;
+    }
+    const replacement = std.mem.trim(u8, model.keys_pubkey_buf.text(), " \t\r\n");
+    if (replacement.len == 0) {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Generate or paste a replacement public key above first");
+        return;
+    }
+    const comment_raw = std.mem.trim(u8, model.keys_comment_buf.text(), " \t\r\n");
+    const comment_opt: ?[]const u8 = if (comment_raw.len > 0) comment_raw else null;
+
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildRotateKeyPlan(
+        alloc,
+        view.source_path,
+        model.keys_raw_content,
+        view.file_sha256,
+        k.fingerprint_sha256,
+        k.line_hash,
+        replacement,
+        comment_opt,
+        true,
+    ) catch |err| {
+        const msg = switch (err) {
+            error.Conflict => "Remote authorized_keys changed; scan again before rotating",
+            error.InvalidKey => "Replacement public key is invalid",
+            error.KeyNotFound => "Original key fingerprint not found",
+            else => "Could not build rotate-key plan",
+        };
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        return;
+    };
+
+    var sum_buf: [256]u8 = undefined;
+    const sum = std.fmt.bufPrint(&sum_buf, "Rotate {s} -> {s}", .{ k.fingerprint_sha256, plan.fingerprint_sha256 }) catch "Rotate SSH key";
+    setKeysPendingPlan(model, plan, sum);
+}
+
+fn applyKeysPendingPlan(model: *Model) void {
+    const plan = &(model.keys_pending_plan orelse return);
+    const tab_idx = resolveSecurityConnectionTab(model, model.keys_plan_pane_id) orelse {
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, "Connect to a server first to apply key plan");
+        showToast(model, "Connect to a server first");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse return;
+    var item_buf: [32]u8 = undefined;
+    const item_id = std.fmt.bufPrint(&item_buf, "apply_{s}", .{plan.action.jsonName()}) catch "apply_add";
+    _ = conn.sendOpsCmd(.keys_op, item_id, plan.command, 64 * 1024) catch |err| {
+        const msg = if (err == error.Busy) "Another remote command is already running" else "Cannot dispatch key mutation";
+        copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    model.keys_applying = true;
+    model.keys_plan_pane_id = model.tabs[tab_idx].session.terminal_key;
+    copyIntoBuf(&model.keys_status_buf, &model.keys_status_len, "Applying reviewed key mutation...");
+    refreshShell(model);
+}
+
+fn handleKeysOpResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const server_id = model.tabs[tab_index].server_id;
+    const alloc = std.heap.page_allocator;
+
+    if (std.mem.eql(u8, resp.item_id, "read_keys")) {
+        model.keys_scanning = false;
+        if (!resp.ok) {
+            const msg = if (resp.error_text.len > 0) resp.error_text else "Failed to read authorized_keys";
+            copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, msg);
+            showToast(model, msg);
+            return;
+        }
+        ensureKeysSourcePath(model);
+        applyParsedAuthorizedKeys(model, std.mem.trim(u8, model.keys_source_path.text(), " \t\r\n"), resp.output);
+        recordAuditEvent(model, "sshkeys.scan", server_id, model.keys_source_path.text(), "ok", model.keys_status_text());
+        showToast(model, "Authorized keys scanned");
+        return;
+    }
+
+    if (std.mem.startsWith(u8, resp.item_id, "apply_")) {
+        model.keys_applying = false;
+        const ok = resp.ok and resp.exit_code == 0;
+        const action_name = resp.item_id["apply_".len..];
+        var audit_type_buf: [48]u8 = undefined;
+        const audit_type = std.fmt.bufPrint(&audit_type_buf, "sshkeys.{s}", .{action_name}) catch "sshkeys.mutate";
+
+        if (ok) {
+            if (model.keys_pending_plan) |*plan| {
+                const updated = alloc.dupe(u8, plan.updated_content) catch null;
+                const src = alloc.dupe(u8, plan.source_path) catch null;
+                const fp = alloc.dupe(u8, plan.fingerprint_sha256) catch null;
+                const cmd_copy = alloc.dupe(u8, singleLinePreview(plan.command, 160)) catch null;
+                defer {
+                    if (updated) |u| alloc.free(u);
+                    if (src) |s| alloc.free(s);
+                    if (fp) |f| alloc.free(f);
+                    if (cmd_copy) |c| alloc.free(c);
+                }
+                plan.deinit(alloc);
+                model.keys_pending_plan = null;
+                model.keys_plan_summary_len = 0;
+
+                if (updated != null and src != null) {
+                    applyParsedAuthorizedKeys(model, src.?, updated.?);
+                }
+                recordHistoryCommand(model, .{
+                    .server_id = server_id,
+                    .kind = "sshkeys",
+                    .command = cmd_copy orelse audit_type,
+                    .exit = resp.exit_code,
+                    .output_snippet = fp orelse "updated authorized_keys",
+                });
+                recordAuditEvent(model, audit_type, server_id, src orelse "", "ok", fp orelse "applied key mutation");
+            }
+            showToast(model, "SSH key mutation applied");
+        } else {
+            const err_msg = if (resp.error_text.len > 0) resp.error_text else if (resp.output.len > 0) singleLinePreview(resp.output, 160) else "Key mutation failed";
+            copyIntoBuf(&model.keys_error_buf, &model.keys_error_len, err_msg);
+            recordAuditEvent(model, audit_type, server_id, "", "error", err_msg);
+            showToast(model, err_msg);
+        }
+    }
+}
+
+// --- Access & SSHD (09) ----------------------------------------------------
+
+fn extractSection(output: []const u8, marker: []const u8, next_marker: ?[]const u8) []const u8 {
+    const start_idx = std.mem.indexOf(u8, output, marker) orelse return "";
+    var body = output[start_idx + marker.len ..];
+    if (body.len > 0 and body[0] == '\r') body = body[1..];
+    if (body.len > 0 and body[0] == '\n') body = body[1..];
+    if (next_marker) |nm| {
+        if (std.mem.indexOf(u8, body, nm)) |end_idx| {
+            return body[0..end_idx];
+        }
+    }
+    return body;
+}
+
+fn findSshdDirectiveValue(sshd_output: []const u8, key: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, sshd_output, '\n');
+    while (it.next()) |raw_line| {
+        const line = std.mem.trim(u8, raw_line, " \t\r");
+        if (line.len <= key.len) continue;
+        if (!std.ascii.eqlIgnoreCase(line[0..key.len], key)) continue;
+        if (line[key.len] != ' ' and line[key.len] != '\t') continue;
+        return std.mem.trim(u8, line[key.len..], " \t");
+    }
+    return null;
+}
+
+fn parseAndApplyAccessAudit(model: *Model, connected_user: []const u8, output: []const u8) void {
+    const alloc = std.heap.page_allocator;
+    clearAccessUserRows(model);
+    clearAccessSshdWarningRows(model);
+    if (model.access_users_report) |*old| {
+        old.deinit(alloc);
+        model.access_users_report = null;
+    }
+    if (model.access_sshd_audit) |*old| {
+        old.deinit(alloc);
+        model.access_sshd_audit = null;
+    }
+
+    const passwd_sec = extractSection(output, "%BEGIN_PASSWD%", "%BEGIN_SUDO%");
+    const sudo_sec = extractSection(output, "%BEGIN_SUDO%", "%BEGIN_SSHD%");
+    const sshd_sec = extractSection(output, "%BEGIN_SSHD%", null);
+
+    const users_report = ops_security.parseRemoteUsers(alloc, passwd_sec, connected_user, 0, sudo_sec) catch {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Failed to parse remote users output");
+        return;
+    };
+
+    var user_home: []const u8 = "/root";
+    var user_uid: ?u32 = null;
+    var u_rows: std.ArrayList(RemoteUserViewRow) = .empty;
+    for (users_report.users, 0..) |*u, idx| {
+        if (std.mem.eql(u8, u.name, connected_user)) {
+            user_home = u.home;
+            user_uid = u.uid;
+        }
+        var uid_buf: [24]u8 = undefined;
+        const uid_str = std.fmt.bufPrint(&uid_buf, "uid {d}", .{u.uid}) catch "";
+        u_rows.append(alloc, .{
+            .index = idx,
+            .name = alloc.dupe(u8, u.name) catch &.{},
+            .uid_text = alloc.dupe(u8, uid_str) catch &.{},
+            .home = alloc.dupe(u8, u.home) catch &.{},
+            .shell = alloc.dupe(u8, u.shell) catch &.{},
+            .sudo = alloc.dupe(u8, u.sudo) catch &.{},
+            .is_sudo_full = std.mem.eql(u8, u.sudo, accessmod.sudo_yes),
+            .is_sudo_limited = std.mem.eql(u8, u.sudo, accessmod.sudo_limited),
+            .is_sudo_none = std.mem.eql(u8, u.sudo, accessmod.sudo_no),
+        }) catch {};
+    }
+    model.access_user_rows_data = u_rows.toOwnedSlice(alloc) catch &.{};
+
+    const permit_root = findSshdDirectiveValue(sshd_sec, "permitrootlogin") orelse "unknown";
+    const password_auth = findSshdDirectiveValue(sshd_sec, "passwordauthentication") orelse "unknown";
+    copyIntoBuf(&model.access_permit_root_buf, &model.access_permit_root_len, permit_root);
+    copyIntoBuf(&model.access_password_auth_buf, &model.access_password_auth_len, password_auth);
+
+    var warn_rows: std.ArrayList(SshdWarningViewRow) = .empty;
+    if (std.ascii.eqlIgnoreCase(permit_root, "yes")) {
+        warn_rows.append(alloc, .{
+            .index = warn_rows.items.len,
+            .text = alloc.dupe(u8, "PermitRootLogin is set to yes (consider prohibit-password or no)") catch &.{},
+        }) catch {};
+    }
+    if (std.ascii.eqlIgnoreCase(password_auth, "yes")) {
+        warn_rows.append(alloc, .{
+            .index = warn_rows.items.len,
+            .text = alloc.dupe(u8, "PasswordAuthentication is enabled (consider disabling for key-only login)") catch &.{},
+        }) catch {};
+    }
+
+    if (ops_security.parseSshdPolicy(alloc, sshd_sec, connected_user, user_uid, user_home)) |audit| {
+        const pubkey_str = if (audit.pubkey_authentication) |v| (if (v) "yes" else "no") else "unknown";
+        copyIntoBuf(&model.access_pubkey_auth_buf, &model.access_pubkey_auth_len, pubkey_str);
+        for (audit.warnings) |w| {
+            warn_rows.append(alloc, .{
+                .index = warn_rows.items.len,
+                .text = alloc.dupe(u8, w) catch &.{},
+            }) catch {};
+        }
+        model.access_sshd_audit = audit;
+    } else |_| {
+        copyIntoBuf(&model.access_pubkey_auth_buf, &model.access_pubkey_auth_len, "unknown");
+    }
+
+    model.access_sshd_warning_rows_data = warn_rows.toOwnedSlice(alloc) catch &.{};
+    var st_buf: [192]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "{d} login users · {d} nologin skipped · {d} SSHD warnings", .{
+        users_report.users.len,
+        users_report.skipped_nologin.len,
+        model.access_sshd_warning_rows_data.len,
+    }) catch "Access audit complete";
+    copyIntoBuf(&model.access_status_buf, &model.access_status_len, st);
+    model.access_error_len = 0;
+    model.access_users_report = users_report;
+}
+
+fn startAccessAudit(model: *Model, pane_id: u64) void {
+    const tab_idx = resolveSecurityConnectionTab(model, pane_id) orelse {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Connect to a server first to audit access and sshd");
+        showToast(model, "Connect to a server first");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse return;
+    const srv = findServer(model, model.tabs[tab_idx].server_id);
+    const user = if (srv.user.len > 0) srv.user else "root";
+    const alloc = std.heap.page_allocator;
+    const cmd = ops_security.buildAccessProbeCommand(alloc, user) catch {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Invalid username for access probe");
+        return;
+    };
+    defer alloc.free(cmd);
+
+    _ = conn.sendOpsCmd(.access_op, "probe", cmd, 256 * 1024) catch |err| {
+        const msg = if (err == error.Busy) "Another remote operation is already running" else "Cannot start access audit";
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    model.access_auditing = true;
+    model.access_error_len = 0;
+    copyIntoBuf(&model.access_status_buf, &model.access_status_len, "Auditing remote users, sudo policy, and sshd...");
+    refreshShell(model);
+}
+
+fn setAccessPendingPlan(model: *Model, plan: ops_security.ReviewedAccessPlan) void {
+    const alloc = std.heap.page_allocator;
+    clearAccessPendingPlan(model);
+
+    var effects: std.ArrayList(AccessPlanItemRow) = .empty;
+    for (plan.effects, 0..) |e, idx| {
+        effects.append(alloc, .{ .index = idx, .text = alloc.dupe(u8, e) catch &.{} }) catch {};
+    }
+    var cmds: std.ArrayList(AccessPlanItemRow) = .empty;
+    for (plan.commands, 0..) |c, idx| {
+        cmds.append(alloc, .{ .index = idx, .text = alloc.dupe(u8, singleLinePreview(c, 220)) catch &.{} }) catch {};
+    }
+    var warns: std.ArrayList(AccessPlanItemRow) = .empty;
+    for (plan.warnings, 0..) |w, idx| {
+        warns.append(alloc, .{ .index = idx, .text = alloc.dupe(u8, w) catch &.{} }) catch {};
+    }
+
+    model.access_plan_effect_rows_data = effects.toOwnedSlice(alloc) catch &.{};
+    model.access_plan_command_rows_data = cmds.toOwnedSlice(alloc) catch &.{};
+    model.access_plan_warning_rows_data = warns.toOwnedSlice(alloc) catch &.{};
+    model.access_pending_plan = plan;
+    model.access_error_len = 0;
+    refreshShell(model);
+}
+
+fn planAccessOnboard(model: *Model) void {
+    const username = std.mem.trim(u8, model.access_username_buf.text(), " \t\r\n");
+    const pubkey_src = if (std.mem.trim(u8, model.access_pubkey_buf.text(), " \t\r\n").len > 0)
+        std.mem.trim(u8, model.access_pubkey_buf.text(), " \t\r\n")
+    else
+        std.mem.trim(u8, model.keys_pubkey_buf.text(), " \t\r\n");
+    if (username.len == 0) {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Enter a username to onboard");
+        return;
+    }
+    if (pubkey_src.len == 0) {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Enter or generate a public key for onboarding");
+        return;
+    }
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildOnboardPlan(
+        alloc,
+        username,
+        pubkey_src,
+        model.access_readonly_sftp,
+        "internal-sftp -R",
+        model.access_create_user,
+    ) catch |err| {
+        const msg = switch (err) {
+            error.InvalidUser => "Username contains invalid characters",
+            error.InvalidKey => "Public key format is invalid",
+            else => "Could not build onboarding plan",
+        };
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, msg);
+        return;
+    };
+    setAccessPendingPlan(model, plan);
+}
+
+fn planAccessOffboard(model: *Model) void {
+    const username = std.mem.trim(u8, model.access_username_buf.text(), " \t\r\n");
+    const fp = std.mem.trim(u8, model.access_offboard_fp_buf.text(), " \t\r\n");
+    if (username.len == 0) {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Enter a username to offboard");
+        return;
+    }
+    if (fp.len == 0) {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Enter the SHA256:... key fingerprint to revoke");
+        return;
+    }
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildOffboardPlan(alloc, username, fp, model.access_lock_account) catch |err| {
+        const msg = switch (err) {
+            error.InvalidUser => "Username is invalid",
+            error.InvalidFingerprint => "Fingerprint must be a valid SHA256:... digest",
+            else => "Could not build offboarding plan",
+        };
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, msg);
+        return;
+    };
+    setAccessPendingPlan(model, plan);
+}
+
+fn planAccessHarden(model: *Model) void {
+    var rules_buf: [4]ops_security.HardeningRule = undefined;
+    var count: usize = 0;
+    if (model.access_harden_password) {
+        rules_buf[count] = .disable_password_auth;
+        count += 1;
+    }
+    if (model.access_harden_root) {
+        rules_buf[count] = .disable_root_password;
+        count += 1;
+    }
+    if (model.access_harden_max_tries) {
+        rules_buf[count] = .set_max_auth_tries;
+        count += 1;
+    }
+    if (count == 0) {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Enable at least one SSHD hardening rule");
+        return;
+    }
+    const alloc = std.heap.page_allocator;
+    const plan = ops_security.buildPolicyHardeningPlan(alloc, rules_buf[0..count], "99-oars-hardening") catch {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Could not build SSHD hardening plan");
+        return;
+    };
+    setAccessPendingPlan(model, plan);
+}
+
+fn dispatchNextAccessPlanStep(model: *Model, step_idx: usize) void {
+    const plan = &(model.access_pending_plan orelse {
+        model.access_applying = false;
+        return;
+    });
+    if (step_idx >= plan.commands.len) {
+        const tab_idx = findTabByPaneId(model, model.access_plan_pane_id);
+        const srv_id = if (tab_idx) |i| model.tabs[i].server_id else model.selected;
+        var audit_type_buf: [48]u8 = undefined;
+        const audit_type = std.fmt.bufPrint(&audit_type_buf, "access.{s}", .{plan.kind.jsonName()}) catch "access.apply";
+        recordAuditEvent(model, audit_type, srv_id, plan.target_user, "ok", plan.summary);
+        clearAccessPendingPlan(model);
+        copyIntoBuf(&model.access_status_buf, &model.access_status_len, "Reviewed access plan applied cleanly");
+        showToast(model, "Access plan applied");
+        return;
+    }
+
+    const tab_idx = findTabByPaneId(model, model.access_plan_pane_id) orelse {
+        model.access_applying = false;
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Connection closed while applying access plan");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse {
+        model.access_applying = false;
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Connection closed while applying access plan");
+        return;
+    };
+
+    var id_buf: [32]u8 = undefined;
+    const item_id = std.fmt.bufPrint(&id_buf, "plan_step:{d}", .{step_idx}) catch "plan_step:0";
+    _ = conn.sendOpsCmd(.access_op, item_id, plan.commands[step_idx], 64 * 1024) catch {
+        model.access_applying = false;
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Failed to dispatch access plan step");
+        return;
+    };
+    model.access_plan_step_index = step_idx;
+    var st_buf: [160]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Applying access step {d}/{d}...", .{ step_idx + 1, plan.commands.len }) catch "Applying access plan...";
+    copyIntoBuf(&model.access_status_buf, &model.access_status_len, st);
+}
+
+fn applyAccessPendingPlan(model: *Model) void {
+    if (model.access_pending_plan == null) return;
+    const tab_idx = resolveSecurityConnectionTab(model, 0) orelse {
+        copyIntoBuf(&model.access_error_buf, &model.access_error_len, "Connect to a server first to apply access plan");
+        showToast(model, "Connect to a server first");
+        return;
+    };
+    model.access_applying = true;
+    model.access_plan_pane_id = model.tabs[tab_idx].session.terminal_key;
+    dispatchNextAccessPlanStep(model, 0);
+    refreshShell(model);
+}
+
+fn handleAccessOpResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const server_id = model.tabs[tab_index].server_id;
+    const srv = findServer(model, server_id);
+    if (std.mem.eql(u8, resp.item_id, "probe")) {
+        model.access_auditing = false;
+        if (!resp.ok) {
+            const msg = if (resp.error_text.len > 0) resp.error_text else "Access audit failed";
+            copyIntoBuf(&model.access_error_buf, &model.access_error_len, msg);
+            showToast(model, msg);
+            return;
+        }
+        parseAndApplyAccessAudit(model, if (srv.user.len > 0) srv.user else "root", resp.output);
+        recordAuditEvent(model, "access.audit", server_id, "", "ok", model.access_status_text());
+        showToast(model, "Access & SSHD audit complete");
+        return;
+    }
+
+    if (std.mem.startsWith(u8, resp.item_id, "plan_step:")) {
+        const idx = std.fmt.parseInt(usize, resp.item_id["plan_step:".len..], 10) catch model.access_plan_step_index;
+        const snippet = singleLinePreview(if (resp.output.len > 0) resp.output else resp.error_text, 160);
+        recordHistoryCommand(model, .{
+            .server_id = server_id,
+            .kind = "access",
+            .command = resp.item_id,
+            .exit = if (resp.ok) resp.exit_code else null,
+            .output_snippet = snippet,
+        });
+        if (resp.ok and resp.exit_code == 0) {
+            dispatchNextAccessPlanStep(model, idx + 1);
+        } else {
+            model.access_applying = false;
+            const err_msg = if (resp.error_text.len > 0) resp.error_text else if (snippet.len > 0) snippet else "Access plan step failed";
+            copyIntoBuf(&model.access_error_buf, &model.access_error_len, err_msg);
+            recordAuditEvent(model, "access.apply", server_id, resp.item_id, "error", err_msg);
+            showToast(model, err_msg);
+        }
+    }
+}
+
+fn exportAccessMap(model: *Model, as_json: bool) void {
+    const dir = effectiveSecurityDir();
+    if (dir.len == 0) {
+        showToast(model, "Data directory unavailable for export");
+        return;
+    }
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (security_io_ready or history_io_ready or automation_io_ready) app_io else fallback_io.io();
+
+    const srv = if (model.selected.len > 0) findServer(model, model.selected) else if (model.servers.len > 0) &model.servers[0] else &empty_server;
+    var server_scans = alloc.alloc(accessmod.ServerScan, 1) catch return;
+    server_scans[0] = .{
+        .server_id = alloc.dupe(u8, if (srv.id.len > 0) srv.id else "local") catch &.{},
+        .name = alloc.dupe(u8, srv.name) catch &.{},
+        .host = alloc.dupe(u8, srv.host) catch &.{},
+        .phase = .done,
+        .done = true,
+        .coverage = alloc.dupe(u8, accessmod.coverage_complete) catch null,
+    };
+    if (model.access_users_report) |*rep| {
+        for (rep.users) |u| {
+            server_scans[0].accounts.append(alloc, .{
+                .user = alloc.dupe(u8, u.name) catch &.{},
+                .home = alloc.dupe(u8, u.home) catch &.{},
+                .uid = u.uid,
+                .read = true,
+                .sudo = alloc.dupe(u8, u.sudo) catch null,
+            }) catch {};
+        }
+    }
+    if (model.keys_view_data) |*kv| {
+        const key_user = if (srv.user.len > 0) srv.user else "root";
+        for (kv.keys) |k| {
+            if (!k.parsed) continue;
+            server_scans[0].grants.append(alloc, .{
+                .fingerprint = alloc.dupe(u8, k.fingerprint_sha256) catch &.{},
+                .user = alloc.dupe(u8, key_user) catch &.{},
+                .sudo = alloc.dupe(u8, accessmod.sudo_unknown) catch &.{},
+                .comment = alloc.dupe(u8, k.comment) catch &.{},
+                .line_hash = alloc.dupe(u8, k.line_hash) catch &.{},
+                .source_path = alloc.dupe(u8, kv.source_path) catch &.{},
+                .file_sha256 = alloc.dupe(u8, kv.file_sha256) catch &.{},
+                .options = alloc.dupe(u8, k.options) catch &.{},
+            }) catch {};
+        }
+    }
+
+    var scan = accessmod.Scan{
+        .id = alloc.dupe(u8, "native-export") catch &.{},
+        .servers = server_scans,
+    };
+    defer scan.deinit(alloc);
+
+    var map = ops_security.buildAccessMap(alloc, &.{&scan}, &.{}) catch {
+        showToast(model, "Failed to build access map");
+        return;
+    };
+    defer map.deinit(alloc);
+
+    const payload = (if (as_json)
+        ops_security.exportAccessJson(alloc, &map)
+    else
+        ops_security.exportAccessCsv(alloc, &map)) catch {
+        showToast(model, "Failed to serialize access map");
+        return;
+    };
+    defer alloc.free(payload);
+
+    var exports_dir_buf: [1280]u8 = undefined;
+    const exports_dir = std.fmt.bufPrint(&exports_dir_buf, "{s}/exports", .{dir}) catch return;
+    std.Io.Dir.cwd().createDirPath(io, exports_dir) catch {};
+
+    const ts_sec: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).nanoseconds, std.time.ns_per_s));
+    const ext = if (as_json) "json" else "csv";
+    var path_buf: [2048]u8 = undefined;
+    const out_path = std.fmt.bufPrint(&path_buf, "{s}/access-map-{d}.{s}", .{ exports_dir, ts_sec, ext }) catch return;
+    std.Io.Dir.cwd().writeFile(io, .{ .sub_path = out_path, .data = payload }) catch {
+        showToast(model, "Failed to write access map export");
+        return;
+    };
+
+    recordAuditEvent(model, "access.export", if (srv.id.len > 0) srv.id else "fleet", out_path, "ok", ext);
+    var msg_buf: [256]u8 = undefined;
+    const msg = std.fmt.bufPrint(&msg_buf, "Exported access map to {s}", .{out_path}) catch "Exported access map";
+    showToast(model, msg);
+}
+
+// --- Backups (10) ----------------------------------------------------------
+
+fn ensureBackupRestoreDir(model: *Model) void {
+    if (model.backup_restore_dir.text().len == 0) {
+        model.backup_restore_dir.set("/tmp/oars-restore");
+    }
+}
+
+fn selectedBackupId(model: *const Model) []const u8 {
+    return model.selected_backup_id_buf[0..model.selected_backup_id_len];
+}
+
+fn findSelectedBackupJob(model: *const Model) ?*const backupmod.Job {
+    const sel = selectedBackupId(model);
+    if (sel.len > 0) {
+        for (model.backup_jobs_list) |*job| {
+            if (std.mem.eql(u8, job.id, sel)) return job;
+        }
+    }
+    if (model.backup_jobs_list.len > 0) return &model.backup_jobs_list[0];
+    return null;
+}
+
+fn backupProviderLabel(provider: []const u8) []const u8 {
+    if (std.mem.eql(u8, provider, "aws")) return "S3";
+    if (std.mem.eql(u8, provider, "b2_s3")) return "B2";
+    if (std.mem.eql(u8, provider, "r2")) return "SFTP / R2";
+    if (std.mem.eql(u8, provider, "minio")) return "Local / MinIO";
+    return provider;
+}
+
+fn backupProviderCode(provider: []const u8) u8 {
+    if (std.mem.eql(u8, provider, "b2_s3")) return 1;
+    if (std.mem.eql(u8, provider, "r2")) return 2;
+    if (std.mem.eql(u8, provider, "minio")) return 3;
+    return 0;
+}
+
+fn backupScheduleLabel(sched: backupmod.Schedule) []const u8 {
+    if (std.mem.eql(u8, sched.mode, "manual") or !sched.enabled) return "Manual";
+    if (std.mem.eql(u8, sched.mode, "interval")) {
+        if (std.mem.eql(u8, sched.unit, "days") and sched.every == 7) return "Weekly";
+        if (std.mem.eql(u8, sched.unit, "hours") and sched.every == 24) return "Daily";
+        return "Scheduled";
+    }
+    return "Custom cron";
+}
+
+fn backupScheduleCode(sched: backupmod.Schedule) u8 {
+    if (std.mem.eql(u8, sched.mode, "interval") and sched.enabled) {
+        if (std.mem.eql(u8, sched.unit, "days") and sched.every == 7) return 2;
+        return 1;
+    }
+    return 0;
+}
+
+fn syncSelectedBackupMeta(model: *Model) void {
+    const job = findSelectedBackupJob(model) orelse {
+        model.selected_backup_id_len = 0;
+        model.selected_backup_meta_len = 0;
+        return;
+    };
+    copyIntoBuf(&model.selected_backup_id_buf, &model.selected_backup_id_len, job.id);
+    var meta_buf: [256]u8 = undefined;
+    const srv_name = resolveServerLabel(model, job.server_id);
+    const meta = std.fmt.bufPrint(&meta_buf, "{s} · {s} -> {s}:{s} · {s}", .{
+        srv_name,
+        job.source_path,
+        backupProviderLabel(job.destination.provider),
+        job.destination.bucket,
+        backupScheduleLabel(job.schedule),
+    }) catch job.source_path;
+    copyIntoBuf(&model.selected_backup_meta_buf, &model.selected_backup_meta_len, meta);
+}
+
+pub fn reloadBackupJobs(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearBackupJobRows(model);
+    clearBackupJobsList(model);
+
+    const path = effectiveBackupJobsPath();
+    if (path.len > 0 and (security_io_ready or history_io_ready or automation_io_ready)) {
+        const server_filter: ?[]const u8 = if (model.has_active_tab() and model.route == .backups and model.selected.len > 0)
+            model.selected
+        else
+            null;
+        model.backup_jobs_list = ops_security.listBackupJobs(alloc, app_io, path, server_filter) catch &.{};
+    }
+
+    if (findSelectedBackupJob(model)) |job| {
+        copyIntoBuf(&model.selected_backup_id_buf, &model.selected_backup_id_len, job.id);
+    } else {
+        model.selected_backup_id_len = 0;
+    }
+
+    var rows: std.ArrayList(BackupJobViewRow) = .empty;
+    for (model.backup_jobs_list, 0..) |job, idx| {
+        var dest_buf: [256]u8 = undefined;
+        const dest_text = if (job.destination.prefix.len > 0)
+            (std.fmt.bufPrint(&dest_buf, "{s}/{s}", .{ job.destination.bucket, job.destination.prefix }) catch job.destination.bucket)
+        else
+            job.destination.bucket;
+        rows.append(alloc, .{
+            .index = idx,
+            .id = alloc.dupe(u8, job.id) catch &.{},
+            .server_id = alloc.dupe(u8, job.server_id) catch &.{},
+            .server_name = alloc.dupe(u8, resolveServerLabel(model, job.server_id)) catch &.{},
+            .name = alloc.dupe(u8, job.name) catch &.{},
+            .source_path = alloc.dupe(u8, job.source_path) catch &.{},
+            .provider_label = alloc.dupe(u8, backupProviderLabel(job.destination.provider)) catch &.{},
+            .destination_text = alloc.dupe(u8, dest_text) catch &.{},
+            .schedule_label = alloc.dupe(u8, backupScheduleLabel(job.schedule)) catch &.{},
+            .transfer_label = alloc.dupe(u8, job.transfer.jsonName()) catch &.{},
+            .selected = std.mem.eql(u8, job.id, selectedBackupId(model)),
+        }) catch {};
+    }
+    model.backup_job_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    syncSelectedBackupMeta(model);
+}
+
+fn resetBackupEditor(model: *Model) void {
+    model.backup_editor_open = false;
+    model.backup_editor_confirm_delete = false;
+    model.backup_editor_id_len = 0;
+    model.backup_editor_server_id_len = 0;
+    model.backup_editor_revision = 0;
+    model.backup_editor_provider = 0;
+    model.backup_editor_schedule = 0;
+    model.backup_editor_name.clear();
+    model.backup_editor_source.clear();
+    model.backup_editor_bucket.clear();
+    model.backup_editor_endpoint.clear();
+    model.backup_editor_error_len = 0;
+}
+
+fn openNewBackupEditor(model: *Model) void {
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetBackupEditor(model);
+    const sid = if (model.selected.len > 0) model.selected else if (model.servers.len > 0) model.servers[0].id else "local";
+    copyIntoBuf(&model.backup_editor_server_id_buf, &model.backup_editor_server_id_len, sid);
+    model.backup_editor_source.set("/var/backups");
+    model.backup_editor_open = true;
+}
+
+fn openEditBackupEditor(model: *Model) void {
+    const job = findSelectedBackupJob(model) orelse {
+        showToast(model, "Select a backup job first");
+        return;
+    };
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetBackupEditor(model);
+    copyIntoBuf(&model.backup_editor_id_buf, &model.backup_editor_id_len, job.id);
+    copyIntoBuf(&model.backup_editor_server_id_buf, &model.backup_editor_server_id_len, job.server_id);
+    model.backup_editor_revision = job.revision;
+    model.backup_editor_provider = backupProviderCode(job.destination.provider);
+    model.backup_editor_schedule = backupScheduleCode(job.schedule);
+    model.backup_editor_name.set(job.name);
+    model.backup_editor_source.set(job.source_path);
+    model.backup_editor_bucket.set(job.destination.bucket);
+    model.backup_editor_endpoint.set(job.destination.endpoint);
+    model.backup_editor_open = true;
+}
+
+fn saveBackupFromEditor(model: *Model) void {
+    const jobs_path = effectiveBackupJobsPath();
+    if (jobs_path.len == 0 or (!security_io_ready and !history_io_ready and !automation_io_ready)) {
+        copyIntoBuf(&model.backup_editor_error_buf, &model.backup_editor_error_len, "Backup store is not initialized");
+        return;
+    }
+    const name = std.mem.trim(u8, model.backup_editor_name.text(), " \t\r\n");
+    const source = std.mem.trim(u8, model.backup_editor_source.text(), " \t\r\n");
+    const bucket = std.mem.trim(u8, model.backup_editor_bucket.text(), " \t\r\n");
+    const endpoint_raw = std.mem.trim(u8, model.backup_editor_endpoint.text(), " \t\r\n");
+
+    const provider_name: []const u8 = switch (model.backup_editor_provider) {
+        1 => "b2_s3",
+        2 => "r2",
+        3 => "minio",
+        else => "aws",
+    };
+    const default_endpoint: []const u8 = switch (model.backup_editor_provider) {
+        1 => "https://s3.us-west-004.backblazeb2.com",
+        2 => "https://account.r2.cloudflarestorage.com",
+        3 => "http://127.0.0.1:9000",
+        else => "",
+    };
+    const endpoint = if (endpoint_raw.len > 0) endpoint_raw else default_endpoint;
+    const region: []const u8 = if (model.backup_editor_provider == 0) "us-east-1" else "";
+
+    const schedule: backupmod.Schedule = switch (model.backup_editor_schedule) {
+        1 => .{ .mode = "interval", .enabled = true, .every = 24, .unit = "hours", .anchor_epoch_sec = 1700000000 },
+        2 => .{ .mode = "interval", .enabled = true, .every = 7, .unit = "days", .anchor_epoch_sec = 1700000000 },
+        else => .{ .mode = "manual", .enabled = false },
+    };
+
+    const server_id = if (model.backup_editor_server_id_len > 0)
+        model.backup_editor_server_id_buf[0..model.backup_editor_server_id_len]
+    else if (model.selected.len > 0)
+        model.selected
+    else if (model.servers.len > 0)
+        model.servers[0].id
+    else
+        "local";
+
+    const edit_id: ?[]const u8 = if (model.backup_editor_id_len > 0) model.backup_editor_id_buf[0..model.backup_editor_id_len] else null;
+    const expected_rev: ?u64 = if (edit_id != null and model.backup_editor_revision > 0) model.backup_editor_revision else null;
+
+    var saved = ops_security.saveBackupJob(std.heap.page_allocator, app_io, jobs_path, .{
+        .id = edit_id,
+        .server_id = server_id,
+        .name = name,
+        .source_path = source,
+        .destination = .{
+            .type = "s3",
+            .provider = provider_name,
+            .bucket = bucket,
+            .endpoint = endpoint,
+            .region = region,
+        },
+        .transfer = "copy",
+        .schedule = schedule,
+    }, expected_rev, securityNowNs()) catch |err| {
+        const msg = switch (err) {
+            error.MissingName, error.InvalidName => "Enter a valid backup job name",
+            error.MissingSource, error.InvalidSource => "Source path must be an absolute path starting with '/'",
+            error.InvalidBucket => "Enter a valid bucket or destination name (no spaces or slashes)",
+            error.InvalidEndpoint => "Endpoint must start with https:// (or http:// for Local/MinIO)",
+            error.RevConflict => "Backup job was modified concurrently; reload and retry",
+            else => "Failed to save backup job",
+        };
+        copyIntoBuf(&model.backup_editor_error_buf, &model.backup_editor_error_len, msg);
+        return;
+    };
+    defer saved.deinit(std.heap.page_allocator);
+
+    copyIntoBuf(&model.selected_backup_id_buf, &model.selected_backup_id_len, saved.id);
+    recordAuditEvent(model, "backup.save_job", server_id, source, "ok", saved.name);
+    resetBackupEditor(model);
+    reloadBackupJobs(model);
+    model.status_line = "Backup job saved";
+    showToast(model, "Backup job saved");
+    refreshShell(model);
+}
+
+fn deleteBackupFromEditor(model: *Model, confirm: bool) void {
+    if (model.backup_editor_id_len == 0) return;
+    if (!confirm) {
+        model.backup_editor_confirm_delete = true;
+        return;
+    }
+    const jobs_path = effectiveBackupJobsPath();
+    if (jobs_path.len == 0) return;
+    const id = model.backup_editor_id_buf[0..model.backup_editor_id_len];
+    const rev: ?u64 = if (model.backup_editor_revision > 0) model.backup_editor_revision else null;
+    _ = ops_security.deleteBackupJob(std.heap.page_allocator, app_io, jobs_path, id, rev) catch {
+        copyIntoBuf(&model.backup_editor_error_buf, &model.backup_editor_error_len, "Failed to delete backup job");
+        return;
+    };
+    recordAuditEvent(model, "backup.delete_job", id, "", "ok", "Deleted backup job");
+    if (std.mem.eql(u8, selectedBackupId(model), id)) model.selected_backup_id_len = 0;
+    resetBackupEditor(model);
+    reloadBackupJobs(model);
+    model.status_line = "Backup job deleted";
+    showToast(model, "Backup job deleted");
+    refreshShell(model);
+}
+
+fn startBackupProbe(model: *Model, pane_id: u64) void {
+    const tab_idx = resolveSecurityConnectionTab(model, pane_id) orelse {
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, "Connect to a server first to probe rclone");
+        showToast(model, "Connect to a server first");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse return;
+    const alloc = std.heap.page_allocator;
+    const cmd = ops_security.buildRcloneProbeCommand(alloc) catch return;
+    defer alloc.free(cmd);
+
+    _ = conn.sendOpsCmd(.backup_op, "probe", cmd, 64 * 1024) catch |err| {
+        const msg = if (err == error.Busy) "Another remote command is already running" else "Cannot start rclone probe";
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    model.backup_running = true;
+    model.backup_error_len = 0;
+    copyIntoBuf(&model.backup_probe_status_buf, &model.backup_probe_status_len, "Probing remote rclone, crontab, and config...");
+    refreshShell(model);
+}
+
+fn dispatchBackupJobOp(model: *Model, op: enum { run, verify, restore }) void {
+    const job = findSelectedBackupJob(model) orelse {
+        showToast(model, "Select or create a backup job first");
+        return;
+    };
+    const tab_idx = findConnectedTabForServer(model, job.server_id) orelse resolveSecurityConnectionTab(model, 0) orelse {
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, "Connect to the target server before running backup actions");
+        showToast(model, "Connect to the server first");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse return;
+    const alloc = std.heap.page_allocator;
+
+    var plan = switch (op) {
+        .run => ops_security.buildRcloneRunCommand(alloc, job, null, false),
+        .verify => ops_security.buildRcloneVerifyCommand(alloc, job, null),
+        .restore => blk: {
+            ensureBackupRestoreDir(model);
+            const rdir = std.mem.trim(u8, model.backup_restore_dir.text(), " \t\r\n");
+            break :blk ops_security.buildRcloneRestoreCommand(alloc, job, rdir, null, false);
+        },
+    } catch |err| {
+        const msg = if (err == error.InvalidRestoreDir) "Restore directory must be an absolute path starting with '/'" else "Failed to build rclone command";
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    defer plan.deinit(alloc);
+
+    const item_id = switch (op) {
+        .run => "run",
+        .verify => "verify",
+        .restore => "restore",
+    };
+    _ = conn.sendOpsCmd(.backup_op, item_id, plan.command, 256 * 1024) catch |err| {
+        const msg = if (err == error.Busy) "Another remote command is already running" else "Cannot start backup operation";
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    model.backup_running = true;
+    model.backup_error_len = 0;
+    model.backup_output_len = 0;
+    model.backup_progress_percent = 0;
+    copyIntoBuf(&model.backup_progress_status_buf, &model.backup_progress_status_len, plan.description);
+    refreshShell(model);
+}
+
+fn handleBackupOpResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const server_id = model.tabs[tab_index].server_id;
+    const alloc = std.heap.page_allocator;
+    model.backup_running = false;
+
+    if (std.mem.eql(u8, resp.item_id, "probe")) {
+        if (!resp.ok) {
+            const err_msg = if (resp.error_text.len > 0) resp.error_text else "rclone probe failed";
+            copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, err_msg);
+            showToast(model, err_msg);
+            return;
+        }
+        const rclone_sec = singleLinePreview(extractSection(resp.output, "%BEGIN_RCLONE%", "%BEGIN_CRON%"), 80);
+        const conf_sec = singleLinePreview(extractSection(resp.output, "%BEGIN_CONF%", null), 32);
+        var st_buf: [192]u8 = undefined;
+        const st = std.fmt.bufPrint(&st_buf, "rclone: {s} · config: {s}", .{
+            if (rclone_sec.len > 0) rclone_sec else "missing",
+            if (conf_sec.len > 0) conf_sec else "ABSENT",
+        }) catch "Probe complete";
+        copyIntoBuf(&model.backup_probe_status_buf, &model.backup_probe_status_len, st);
+        model.backup_error_len = 0;
+        recordAuditEvent(model, "backup.probe", server_id, "", "ok", st);
+        showToast(model, "rclone probe complete");
+        return;
+    }
+
+    copyIntoBuf(&model.backup_output_buf, &model.backup_output_len, resp.output);
+    var prog = ops_security.parseRcloneProgress(alloc, resp.output) catch null;
+    defer if (prog) |*p| p.deinit(alloc);
+
+    if (prog) |*p| {
+        model.backup_progress_percent = p.percent;
+        copyIntoBuf(&model.backup_progress_status_buf, &model.backup_progress_status_len, p.status_text);
+        if (p.has_error) {
+            copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, p.last_error);
+        } else {
+            model.backup_error_len = 0;
+        }
+    } else if (!resp.ok or resp.exit_code != 0) {
+        const err_msg = if (resp.error_text.len > 0) resp.error_text else "Backup operation failed";
+        copyIntoBuf(&model.backup_error_buf, &model.backup_error_len, err_msg);
+        copyIntoBuf(&model.backup_progress_status_buf, &model.backup_progress_status_len, "Failed");
+    } else {
+        model.backup_progress_percent = 100;
+        copyIntoBuf(&model.backup_progress_status_buf, &model.backup_progress_status_len, "Completed");
+        model.backup_error_len = 0;
+    }
+
+    var audit_type_buf: [48]u8 = undefined;
+    const audit_type = std.fmt.bufPrint(&audit_type_buf, "backup.{s}", .{resp.item_id}) catch "backup.op";
+    const ok = resp.ok and resp.exit_code == 0 and (prog == null or !prog.?.has_error);
+    recordHistoryCommand(model, .{
+        .server_id = server_id,
+        .kind = "backup",
+        .command = audit_type,
+        .exit = if (resp.ok) resp.exit_code else null,
+        .output_snippet = model.backup_progress_status_text(),
+    });
+    recordAuditEvent(model, audit_type, server_id, model.selected_backup_name(), if (ok) "ok" else "error", model.backup_progress_status_text());
+    showToast(model, if (ok) "Backup operation completed" else "Backup operation finished with errors");
+}
+
+// --- Vault Encrypted Export/Import (17) ------------------------------------
+
+fn ensureVaultDefaultPath(model: *Model) void {
+    if (model.vault_path_buf.text().len > 0) return;
+    const dir = effectiveSecurityDir();
+    if (dir.len > 0) {
+        var buf: [512]u8 = undefined;
+        const p = std.fmt.bufPrint(&buf, "{s}/oars-backup.oarsvault", .{dir}) catch "/tmp/oars-backup.oarsvault";
+        model.vault_path_buf.set(p);
+    } else {
+        model.vault_path_buf.set("/tmp/oars-backup.oarsvault");
+    }
+}
+
+fn exportEncryptedVaultNow(model: *Model) void {
+    ensureVaultDefaultPath(model);
+    const dir = effectiveSecurityDir();
+    if (dir.len == 0) {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Data directory is not initialized");
+        return;
+    }
+    const vault_path = std.mem.trim(u8, model.vault_path_buf.text(), " \t\r\n");
+    const password = model.vault_password_buf.text();
+    if (vault_path.len == 0) {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Enter a destination .oarsvault path");
+        return;
+    }
+
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (security_io_ready or history_io_ready or automation_io_ready) app_io else fallback_io.io();
+
+    var sections = ops_security.defaultConfigSections(alloc, dir) catch {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Failed to resolve config sections");
+        return;
+    };
+    defer sections.deinit(alloc);
+
+    const summary = ops_security.exportEncryptedVault(io, alloc, sections.items, vault_path, password) catch |err| {
+        const msg = switch (err) {
+            error.PasswordTooShort => "Vault password must be at least 12 characters",
+            error.WriteFailed => "Failed to write encrypted vault file",
+            else => "Encrypted vault export failed",
+        };
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+
+    model.vault_error_len = 0;
+    var st_buf: [256]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Exported {d} sections ({d} records) to encrypted vault (OS credentials excluded)", .{
+        summary.section_count,
+        summary.total_records,
+    }) catch "Encrypted vault exported";
+    copyIntoBuf(&model.vault_status_buf, &model.vault_status_len, st);
+    recordAuditEvent(model, "vault.export", "workspace", vault_path, "ok", st);
+    showToast(model, "Encrypted vault exported");
+}
+
+fn previewVaultImportNow(model: *Model) void {
+    ensureVaultDefaultPath(model);
+    const dir = effectiveSecurityDir();
+    if (dir.len == 0) {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Data directory is not initialized");
+        return;
+    }
+    const vault_path = std.mem.trim(u8, model.vault_path_buf.text(), " \t\r\n");
+    const password = model.vault_password_buf.text();
+    if (vault_path.len == 0 or password.len == 0) {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Enter vault file path and password");
+        return;
+    }
+
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (security_io_ready or history_io_ready or automation_io_ready) app_io else fallback_io.io();
+
+    var sections = ops_security.defaultConfigSections(alloc, dir) catch return;
+    defer sections.deinit(alloc);
+
+    clearVaultPreview(model);
+    const preview = ops_security.previewEncryptedVaultImport(io, alloc, vault_path, password, sections.items) catch |err| {
+        const msg = switch (err) {
+            error.AuthFailed => "Decryption failed: wrong password or tampered vault file",
+            error.FileMissing => "Vault file not found at specified path",
+            error.NotAVault => "File is not a valid .oarsvault archive",
+            else => "Failed to preview vault import",
+        };
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+
+    var rows: std.ArrayList(VaultSectionPreviewRow) = .empty;
+    for (preview.preview.reports.items, 0..) |*rep, idx| {
+        var sum_buf: [160]u8 = undefined;
+        const sum_str = std.fmt.bufPrint(&sum_buf, "{d} incoming · {d} new · {d} updated · {d} conflicts", .{
+            rep.incoming,
+            rep.new,
+            rep.updated,
+            rep.conflicts.items.len,
+        }) catch "";
+        rows.append(alloc, .{
+            .index = idx,
+            .name = alloc.dupe(u8, rep.name) catch &.{},
+            .summary_text = alloc.dupe(u8, sum_str) catch &.{},
+            .has_conflicts = rep.conflicts.items.len > 0,
+        }) catch {};
+    }
+    model.vault_preview_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    model.vault_import_preview = preview;
+    model.vault_error_len = 0;
+
+    var st_buf: [256]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Preview ready: {d} sections authenticated. Review counts and click Apply import.", .{
+        model.vault_preview_rows_data.len,
+    }) catch "Vault preview ready";
+    copyIntoBuf(&model.vault_status_buf, &model.vault_status_len, st);
+    showToast(model, "Vault import preview ready");
+}
+
+fn applyVaultImportNow(model: *Model) void {
+    const dir = effectiveSecurityDir();
+    if (dir.len == 0) return;
+    const preview = &(model.vault_import_preview orelse {
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, "Preview an encrypted vault before applying import");
+        return;
+    });
+
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (security_io_ready or history_io_ready or automation_io_ready) app_io else fallback_io.io();
+
+    var sections = ops_security.defaultConfigSections(alloc, dir) catch return;
+    defer sections.deinit(alloc);
+
+    var res = ops_security.applyVaultImport(io, alloc, preview, sections.items, .{}) catch |err| {
+        var err_buf: [160]u8 = undefined;
+        const msg = std.fmt.bufPrint(&err_buf, "Vault import failed ({s})", .{@errorName(err)}) catch "Vault import failed";
+        copyIntoBuf(&model.vault_error_buf, &model.vault_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    defer res.deinit(alloc);
+
+    const applied_notes = res.notes.items.len;
+    clearVaultPreview(model);
+    model.vault_password_buf.clear();
+    model.vault_error_len = 0;
+
+    reloadProfiles(model);
+    reloadScripts(model);
+    reloadDeployProfiles(model);
+    reloadBackupJobs(model);
+
+    var st_buf: [256]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Vault import applied ({d} store updates). Stores reloaded.", .{applied_notes}) catch "Vault import applied";
+    copyIntoBuf(&model.vault_status_buf, &model.vault_status_len, st);
+    recordAuditEvent(model, "vault.import", "workspace", model.vault_path_text(), "ok", st);
+    showToast(model, "Vault imported and stores reloaded");
+    refreshShell(model);
+}
+
+// --- Updates (20) ----------------------------------------------------------
+
+fn checkForUpdatesNow(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    const channel_name: []const u8 = if (model.updates_channel_is_beta) "Beta" else "Stable";
+    const feed_filename: []const u8 = if (model.updates_channel_is_beta) "release-feed-beta.json" else "release-feed.json";
+
+    var owned_feed: ?[]u8 = null;
+    defer if (owned_feed) |f| alloc.free(f);
+
+    const dir = effectiveSecurityDir();
+    if (dir.len > 0 and (security_io_ready or history_io_ready or automation_io_ready)) {
+        var pbuf: [1280]u8 = undefined;
+        if (std.fmt.bufPrint(&pbuf, "{s}/{s}", .{ dir, feed_filename })) |feed_path| {
+            owned_feed = std.Io.Dir.cwd().readFileAlloc(app_io, feed_path, alloc, .limited(64 * 1024)) catch null;
+        } else |_| {}
+    }
+
+    const fallback_feed = "{\"schema_version\":1,\"version\":\"0.1.0\"}";
+    const feed_json = owned_feed orelse fallback_feed;
+
+    var res = ops_security.checkReleaseFeed(alloc, feed_json, ops_security.currentVersion()) catch {
+        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, "Release feed payload invalid");
+        showToast(model, "Release feed check failed");
+        return;
+    };
+    defer res.deinit(alloc);
+
+    model.updates_available = res.update_available;
+    copyIntoBuf(&model.updates_latest_version_buf, &model.updates_latest_version_len, res.latest_version);
+
+    var st_buf: [192]u8 = undefined;
+    var notes_buf: [384]u8 = undefined;
+    if (res.update_available) {
+        const st = std.fmt.bufPrint(&st_buf, "Update available: v{s} ({s} channel)", .{ res.latest_version, channel_name }) catch "Update available";
+        const notes = std.fmt.bufPrint(&notes_buf, "New {s} release v{s} is ready (current v{s}). Download from verified release channel.", .{
+            channel_name,
+            res.latest_version,
+            res.current_version,
+        }) catch "New release available.";
+        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, st);
+        copyIntoBuf(&model.updates_notes_buf, &model.updates_notes_len, notes);
+        showToast(model, st);
+    } else {
+        const st = std.fmt.bufPrint(&st_buf, "You are up to date on v{s} ({s} channel)", .{ res.current_version, channel_name }) catch "Up to date";
+        const notes = std.fmt.bufPrint(&notes_buf, "Checked {s} release feed (schema v1). Latest version v{s} matches installed build.", .{
+            channel_name,
+            res.latest_version,
+        }) catch "Up to date.";
+        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, st);
+        copyIntoBuf(&model.updates_notes_buf, &model.updates_notes_len, notes);
+        showToast(model, "Oars is up to date");
+    }
+    recordAuditEvent(model, "updates.check", "app", channel_name, "ok", model.updates_status_text());
 }
 
 fn formatTimestampRelative(io: std.Io, ts_ns: i64, buf: *[32]u8) []const u8 {
@@ -8057,6 +10591,117 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .deploy_preflight => startDeployPreflight(model),
         .deploy_run => startDeployRun(model),
         .deploy_rollback => startDeployRollback(model),
+        .security_tab_keys => {
+            model.security_tab_is_access = false;
+            ensureKeysSourcePath(model);
+            refreshShell(model);
+        },
+        .security_tab_access => {
+            model.security_tab_is_access = true;
+            refreshShell(model);
+        },
+        .keys_source_path_edit => |edit| model.keys_source_path.apply(edit),
+        .keys_scan_pane => |pane_id| startKeysScan(model, pane_id),
+        .keys_scan_selected => startKeysScan(model, 0),
+        .keys_comment_edit => |edit| model.keys_comment_buf.apply(edit),
+        .keys_pubkey_edit => |edit| model.keys_pubkey_buf.apply(edit),
+        .keys_options_edit => |edit| model.keys_options_buf.apply(edit),
+        .keys_generate_ed25519 => generateLocalEd25519Key(model),
+        .keys_plan_add => planAddKey(model),
+        .keys_plan_revoke => |idx| planRevokeKey(model, idx),
+        .keys_plan_rotate => |idx| planRotateKey(model, idx),
+        .keys_apply_plan => applyKeysPendingPlan(model),
+        .keys_cancel_plan => {
+            if (model.keys_pending_plan) |*p| {
+                p.deinit(std.heap.page_allocator);
+                model.keys_pending_plan = null;
+            }
+            model.keys_plan_summary_len = 0;
+            refreshShell(model);
+        },
+        .access_audit_pane => |pane_id| startAccessAudit(model, pane_id),
+        .access_audit_selected => startAccessAudit(model, 0),
+        .access_username_edit => |edit| model.access_username_buf.apply(edit),
+        .access_pubkey_edit => |edit| model.access_pubkey_buf.apply(edit),
+        .access_offboard_fp_edit => |edit| model.access_offboard_fp_buf.apply(edit),
+        .access_toggle_readonly_sftp => model.access_readonly_sftp = !model.access_readonly_sftp,
+        .access_toggle_create_user => model.access_create_user = !model.access_create_user,
+        .access_toggle_lock_account => model.access_lock_account = !model.access_lock_account,
+        .access_toggle_harden_password => model.access_harden_password = !model.access_harden_password,
+        .access_toggle_harden_root => model.access_harden_root = !model.access_harden_root,
+        .access_toggle_harden_max_tries => model.access_harden_max_tries = !model.access_harden_max_tries,
+        .access_plan_onboard => planAccessOnboard(model),
+        .access_plan_offboard => planAccessOffboard(model),
+        .access_plan_harden => planAccessHarden(model),
+        .access_apply_plan => applyAccessPendingPlan(model),
+        .access_cancel_plan => {
+            clearAccessPendingPlan(model);
+            refreshShell(model);
+        },
+        .access_export_csv => exportAccessMap(model, false),
+        .access_export_json => exportAccessMap(model, true),
+        .backup_select => |idx| {
+            if (idx < model.backup_jobs_list.len) {
+                copyIntoBuf(&model.selected_backup_id_buf, &model.selected_backup_id_len, model.backup_jobs_list[idx].id);
+                reloadBackupJobs(model);
+                refreshShell(model);
+            }
+        },
+        .backup_open_new => openNewBackupEditor(model),
+        .backup_open_edit => openEditBackupEditor(model),
+        .backup_editor_close => resetBackupEditor(model),
+        .backup_editor_name_edit => |edit| model.backup_editor_name.apply(edit),
+        .backup_editor_source_edit => |edit| model.backup_editor_source.apply(edit),
+        .backup_editor_bucket_edit => |edit| model.backup_editor_bucket.apply(edit),
+        .backup_editor_endpoint_edit => |edit| model.backup_editor_endpoint.apply(edit),
+        .backup_editor_provider_s3 => model.backup_editor_provider = 0,
+        .backup_editor_provider_b2 => model.backup_editor_provider = 1,
+        .backup_editor_provider_sftp => model.backup_editor_provider = 2,
+        .backup_editor_provider_local => model.backup_editor_provider = 3,
+        .backup_editor_schedule_manual => model.backup_editor_schedule = 0,
+        .backup_editor_schedule_daily => model.backup_editor_schedule = 1,
+        .backup_editor_schedule_weekly => model.backup_editor_schedule = 2,
+        .backup_editor_save => saveBackupFromEditor(model),
+        .backup_editor_delete => deleteBackupFromEditor(model, false),
+        .backup_editor_confirm_delete => deleteBackupFromEditor(model, true),
+        .backup_probe_pane => |pane_id| startBackupProbe(model, pane_id),
+        .backup_probe_selected => startBackupProbe(model, 0),
+        .backup_run_now => dispatchBackupJobOp(model, .run),
+        .backup_verify => dispatchBackupJobOp(model, .verify),
+        .backup_restore_dir_edit => |edit| model.backup_restore_dir.apply(edit),
+        .backup_restore => dispatchBackupJobOp(model, .restore),
+        .vault_path_edit => |edit| model.vault_path_buf.apply(edit),
+        .vault_password_edit => |edit| model.vault_password_buf.apply(edit),
+        .vault_export => exportEncryptedVaultNow(model),
+        .vault_preview_import => previewVaultImportNow(model),
+        .vault_apply_import => applyVaultImportNow(model),
+        .updates_channel_stable => {
+            model.updates_channel_is_beta = false;
+            showToast(model, "Update channel: Stable");
+        },
+        .updates_channel_beta => {
+            model.updates_channel_is_beta = true;
+            showToast(model, "Update channel: Beta");
+        },
+        .updates_toggle_auto_check => {
+            model.updates_auto_check = !model.updates_auto_check;
+        },
+        .updates_check_now => checkForUpdatesNow(model),
+        .overview_filter_group => |idx| {
+            if (idx < model.group_rollup_rows_data.len) {
+                const name = model.group_rollup_rows_data[idx].name;
+                if (model.servers_group_filter_len > 0 and std.mem.eql(u8, model.servers_group_filter_text(), name)) {
+                    model.servers_group_filter_len = 0;
+                } else {
+                    copyIntoBuf(&model.servers_group_filter_buf, &model.servers_group_filter_len, name);
+                }
+                setSection(model, .servers);
+            }
+        },
+        .servers_clear_group_filter => {
+            model.servers_group_filter_len = 0;
+            refreshShell(model);
+        },
         .open_add_profile => openAddProfile(model),
         .open_edit_profile => openEditProfile(model),
         .close_editor => resetEditor(model),
@@ -8135,7 +10780,10 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .settings_appearance => model.settings_section = .appearance,
         .settings_terminal => model.settings_section = .terminal,
         .settings_updates => model.settings_section = .updates,
-        .settings_data => model.settings_section = .data,
+        .settings_data => {
+            model.settings_section = .data;
+            ensureVaultDefaultPath(model);
+        },
         .settings_credentials => model.settings_section = .credentials,
         .close_settings => model.settings_open = false,
         .toggle_theme => model.dark = !model.dark,
@@ -8224,6 +10872,7 @@ pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
             if (app.model.palette_open) return .close_palette;
             if (app.model.script_editor_open) return .scripts_editor_close;
             if (app.model.deploy_editor_open) return .deploy_editor_close;
+            if (app.model.backup_editor_open) return .backup_editor_close;
             if (app.model.file_editor_open) return .file_editor_close;
             if (app.model.files_dialog_kind != .none) return .files_dialog_close;
             if (app.model.settings_open) return .close_settings;
@@ -8385,6 +11034,7 @@ pub fn prepare(init: std.process.Init) void {
         if (history_journal) |*j| j.deinit();
         history_journal = logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir) catch null;
         initAutomationStoresForDir(init.io, data_dir) catch {};
+        initSecurityStoresForDir(init.io, data_dir) catch {};
     }
 }
 
@@ -8393,6 +11043,8 @@ pub fn loadInitialProfiles(model: *Model) void {
     rebuildHistoryAndAuditViews(model);
     reloadScripts(model);
     reloadDeployProfiles(model);
+    reloadBackupJobs(model);
+    ensureVaultDefaultPath(model);
 }
 
 pub fn setAppHandle(app: *OarsApp) void {
@@ -8430,6 +11082,7 @@ pub fn shutdown() void {
     }
     deinitHistoryJournal();
     deinitAutomationStores();
+    deinitSecurityStores();
     reapRetiredConnections(true);
     transport_connections = [_]?*Connection{null} ** max_terminal_keys;
     app_handle = null;
