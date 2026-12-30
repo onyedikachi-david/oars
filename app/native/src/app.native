@@ -1,19 +1,19 @@
 <template name="pane-card" args="items group_tabs peers processes files">
   <column grow="1" gap="0" background="background">
     <for each="items" key="pane_id" as="p">
-      <column grow="1" gap="0" background="background" radius="md">
+      <column grow="1" gap="0" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="sm">
         <if test="{p.drop_highlighted}">
-          <row height="3" background="accent" />
+          <row height="3" background="accent" radius="sm" />
         </if>
         <else>
           <if test="{p.active}">
-            <row height="2" background="accent" />
+            <row height="2" background="accent" radius="sm" />
           </if>
         </else>
         <if test="{p.has_group_tabs}">
-          <row gap="4" padding="6" cross="center" background="surface_subtle">
+          <row gap="6" padding="8" cross="center" background="surface_subtle" backdrop-blur="sm">
             <for each="group_tabs" key="pane_id" as="gt">
-              <row gap="2" cross="center" background="surface" radius="md" padding="1">
+              <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2" backdrop-blur="sm">
                 <list-item selected="{gt.active}" label="{gt.name}" height="26" on-press="activate_pane:{gt.pane_id}" on-drag="pane_drag:{gt.pane_id}">
                   <row gap="6" cross="center">
                     <if test="{gt.ready}"><text foreground="success">●</text></if>
@@ -35,7 +35,7 @@
           </row>
           <separator />
         </if>
-        <row padding="12" gap="8" cross="center" background="surface">
+        <row padding="12" gap="8" cross="center" background="surface" backdrop-blur="sm">
           <row grow="1" gap="8" cross="center" label="{p.name}" on-press="activate_pane:{p.pane_id}" on-double-press="focus_pane:{p.pane_id}" on-drag="pane_drag:{p.pane_id}">
             <icon name="menu" width="14" height="14" foreground="text_muted" />
             <if test="{p.connected}"><text foreground="success">●</text></if>
@@ -59,7 +59,7 @@
           <stack>
             <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu_for:{p.pane_id}" />
             <if test="{p.pane_menu_shown}">
-              <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
+              <dropdown-menu anchor="below" backdrop-blur="md" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
                 <if test="{p.can_duplicate}">
                   <menu-item on-press="duplicate_pane:{p.pane_id}">Open another view</menu-item>
                 </if>
@@ -91,7 +91,7 @@
           <stack>
             <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu_for:{p.pane_id}">All views</button>
             <if test="{p.views_menu_shown}">
-              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu_for:{p.pane_id}">
+              <dropdown-menu anchor="below" anchor-alignment="stretch" backdrop-blur="md" on-dismiss="toggle_views_menu_for:{p.pane_id}">
                 <menu-item on-press="set_pane_scripts:{p.pane_id}">Scripts</menu-item>
                 <menu-item on-press="set_pane_deploy:{p.pane_id}">Deploy</menu-item>
                 <menu-item on-press="set_pane_keys:{p.pane_id}">Keys</menu-item>
@@ -106,8 +106,8 @@
         </row>
         <separator />
         <if test="{p.is_terminal}">
-          <column grow="1" padding="8" gap="0">
-            <column grow="1" background="surface" radius="lg" gap="0">
+          <column grow="1" padding="10" gap="0">
+            <column grow="1" background="surface" border-color="border" radius="lg" backdrop-blur="sm" gap="0">
               <row padding="8" gap="8" cross="center">
                 <icon name="terminal" width="15" height="15" foreground="accent" />
                 <text grow="1">Terminal</text>
@@ -133,25 +133,25 @@
                 <if test="{p.monitor_has_error}">
                   <text foreground="destructive">{p.monitor_error_text}</text>
                 </if>
-                <row gap="10">
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                <row gap="12">
+                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">CPU</text>
                     <text size="heading">{p.monitor_cpu_percent}%</text>
                     <text foreground="text_muted">{p.monitor_cores} cores</text>
                   </column>
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">Memory</text>
                     <text size="heading">{p.monitor_mem_percent}%</text>
                     <text foreground="text_muted">used</text>
                   </column>
-                  <column grow="1" gap="2" background="surface" radius="lg" padding="14">
+                  <column grow="1" gap="2" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                     <text foreground="text_muted">Disk</text>
                     <text size="heading">{p.monitor_disk_percent}%</text>
                     <text foreground="text_muted">used</text>
                   </column>
                 </row>
                 <text foreground="text_muted">Load {p.monitor_load_1} · uptime {p.monitor_uptime_seconds}s</text>
-                <column background="surface" radius="lg" padding="14" gap="8">
+                <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
                   <text size="lg">Top processes</text>
                   <for each="processes" key="pid" as="proc">
                     <row gap="8" cross="center">
@@ -166,7 +166,7 @@
           <else>
             <if test="{p.is_files}">
               <column grow="1" gap="0" padding="10">
-                <row gap="6" padding="6" cross="center" background="surface" radius="md">
+                <row gap="6" padding="8" cross="center" background="surface" border-color="border" radius="lg" backdrop-blur="sm">
                   <button size="sm" variant="ghost" icon="chevron-left" label="Parent directory" on-press="files_up_pane:{p.pane_id}" />
                   <button size="sm" variant="ghost" icon="folder" label="Home directory" on-press="files_home_pane:{p.pane_id}" />
                   <button size="sm" variant="secondary" on-press="files_open_goto:{p.pane_id}">{p.files_path}</button>
@@ -183,7 +183,7 @@
                 </if>
                 <row grow="1" gap="8" padding="6">
                   <if test="{local_files_shown}">
-                    <column width="280" background="surface_subtle" radius="lg" gap="0">
+                    <column width="280" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
                       <row padding="10" gap="6" cross="center">
                         <column grow="1" gap="0">
                           <text foreground="accent">LOCAL</text>
@@ -221,7 +221,7 @@
                       </scroll>
                     </column>
                   </if>
-                  <column grow="1" background="surface" radius="lg" gap="0">
+                  <column grow="1" background="surface" border-color="border" radius="xl" backdrop-blur="sm" gap="0">
                     <row padding="10" gap="8" cross="center">
                       <text foreground="accent">REMOTE SFTP</text>
                       <text foreground="text_muted">{p.files_count} items</text>
@@ -293,13 +293,13 @@
 </template>
 <stack grow="1">
 <row grow="1" background="background">
-  <column width="{sidebar_width}" background="surface_subtle">
+  <column width="{sidebar_width}" background="surface_subtle" backdrop-blur="md">
     <row height="76" padding="16" gap="10" cross="center">
       <icon name="terminal" width="18" height="18" foreground="accent" />
       <if test="{sidebar_expanded}">
         <column grow="1" gap="0">
           <text size="lg">oars</text>
-          <text foreground="text_muted">LOCAL OPS</text>
+          <text foreground="text_muted">LIQUID GLASS OPS</text>
         </column>
       </if>
       <else>
@@ -310,7 +310,7 @@
     <separator />
     <if test="{sidebar_expanded}">
       <column gap="0" padding="12">
-        <row gap="8" cross="center" background="surface" radius="md" padding="10">
+        <row gap="8" cross="center" background="surface" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
           <icon name="folder" width="16" height="16" foreground="accent" />
           <column grow="1" gap="0">
             <text foreground="text_muted">Workspace</text>
@@ -432,7 +432,7 @@
         </row>
       </list-item>
       <if test="{sidebar_expanded}">
-        <column background="surface" radius="md" gap="1" padding="8">
+        <column background="surface" border-color="border" radius="lg" gap="1" padding="10" backdrop-blur="sm">
           <text>Local workspace</text>
           <text foreground="text_muted">Stored on this device</text>
         </column>
@@ -448,7 +448,7 @@
   </column>
   <column width="1" background="border" />
   <column grow="1" background="background">
-    <row height="76" padding="24" gap="20" cross="center">
+    <row height="76" padding="24" gap="20" cross="center" background="surface_subtle" backdrop-blur="md">
       <row grow="1" gap="8" cross="center">
         <text foreground="text_muted">Oars</text>
         <icon name="chevron-right" width="13" height="13" foreground="text_muted" />
@@ -474,9 +474,9 @@
     </row>
     <separator />
     <if test="{has_tabs}">
-      <row gap="6" padding="12" cross="center">
+      <row gap="8" padding="12" cross="center" background="surface_subtle" backdrop-blur="sm">
         <for each="tabs_view" key="index" as="t">
-          <row gap="2" cross="center" background="surface" radius="md" padding="1">
+          <row gap="2" cross="center" background="surface" border-color="border" radius="lg" padding="2" backdrop-blur="sm">
             <list-item selected="{t.active}" icon="circle-dot" height="28" on-press="activate_tab:{t.index}">{t.name}</list-item>
             <button size="icon" variant="ghost" icon="x" label="Close tab" on-press="close_tab:{t.index}" />
           </row>
@@ -496,7 +496,7 @@
         <stack>
           <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
           <if test="{layout_menu_shown}">
-            <dropdown-menu anchor="below" on-dismiss="close_layout_menu">
+            <dropdown-menu anchor="below" backdrop-blur="md" on-dismiss="close_layout_menu">
               <menu-item selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced — Even space for side-by-side work</menu-item>
               <menu-item selected="{layout_is_columns}" on-press="choose_layout_columns">Columns — Keep every server at the same height</menu-item>
               <menu-item selected="{layout_is_focus}" on-press="choose_layout_focus">Focus — Give the first server more room</menu-item>
@@ -648,21 +648,21 @@
           </row>
           <if test="{is_overview}">
             <row gap="12">
-              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                 <text foreground="success">●</text><text>{online_count}</text><text foreground="text_muted">connected</text>
               </row>
-              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                 <text foreground="text_muted">●</text><text>{offline_count}</text><text foreground="text_muted">offline</text>
               </row>
-              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                 <text foreground="destructive">●</text><text>{failed_count}</text><text foreground="text_muted">failed</text>
               </row>
-              <row grow="1" gap="8" cross="center" background="surface" radius="md" padding="14">
+              <row grow="1" gap="8" cross="center" background="surface" border-color="border" radius="xl" padding="16" backdrop-blur="sm">
                 <text>{fleet_count}</text><text foreground="text_muted">profiles</text>
               </row>
             </row>
             <row gap="14">
-              <column grow="1" background="surface" radius="lg" padding="18" gap="10">
+              <column grow="1" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
                 <row cross="center">
                   <column grow="1" gap="2">
                     <text foreground="accent">LIVE INVENTORY</text>
@@ -685,14 +685,14 @@
                   </for>
                 </else>
               </column>
-              <column width="300" background="surface" radius="lg" padding="18" gap="10">
+              <column width="300" background="surface" border-color="border" radius="xl" padding="20" gap="10" backdrop-blur="sm">
                 <text foreground="accent">RECENT ACTIVITY</text>
                 <text size="lg">Activity</text>
                 <text foreground="text_muted">No recent activity</text>
                 <text foreground="text_muted">Audit entries will appear here.</text>
               </column>
             </row>
-            <row background="accent" radius="lg" padding="18" gap="14" cross="center">
+            <row background="accent" radius="xl" padding="20" gap="14" cross="center">
               <column grow="1" gap="2">
                 <text foreground="accent_text">QUICK ACTIONS</text>
                 <text foreground="accent_text" size="lg">Move faster across the fleet</text>
@@ -831,11 +831,11 @@
             <column grow="1" gap="10" padding="4">
               <if test="{settings_is_appearance}">
                 <text size="lg">Appearance</text>
-                <text foreground="text_muted">Make the workspace comfortable to read.</text>
-                <text foreground="text_muted">THEME</text>
+                <text foreground="text_muted">Apple Liquid Glass translucent surfaces and adaptive depth.</text>
+                <text foreground="text_muted">GLASS MATERIAL</text>
                 <row gap="8">
-                  <button selected="{is_light}" icon="sun" on-press="theme_light">Light</button>
-                  <button selected="{is_dark}" icon="moon" on-press="theme_dark">Dark</button>
+                  <button selected="{is_light}" icon="sun" on-press="theme_light">Liquid Glass Light</button>
+                  <button selected="{is_dark}" icon="moon" on-press="theme_dark">Liquid Glass Dark</button>
                 </row>
               </if>
               <else>
@@ -1003,7 +1003,7 @@
 </row>
   <if test="{toast_visible}">
     <column grow="1" main="end" cross="end" padding="20">
-      <row background="surface" radius="md" padding="10" gap="8">
+      <row background="surface" border-color="border" radius="xl" padding="12" gap="8" backdrop-blur="md">
         <icon name="check-circle" width="15" height="15" foreground="accent" />
         <text>{toast_text}</text>
       </row>

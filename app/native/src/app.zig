@@ -4435,38 +4435,46 @@ const Palette = struct {
     success: canvas.Color,
     warning: canvas.Color,
     info: canvas.Color,
+    shadow: canvas.Color,
+    scrim: canvas.Color,
 };
 
+// Apple Liquid Glass — Dark obsidian frosted material
 const dark_palette = Palette{
-    .background = canvas.Color.rgb8(0x17, 0x13, 0x0e),
-    .surface = canvas.Color.rgb8(0x21, 0x1c, 0x16),
-    .surface_subtle = canvas.Color.rgb8(0x0f, 0x0b, 0x07),
-    .surface_pressed = canvas.Color.rgb8(0x2f, 0x29, 0x23),
-    .text = canvas.Color.rgb8(0xe8, 0xe1, 0xcf),
-    .text_muted = canvas.Color.rgb8(0xa0, 0x97, 0x89),
-    .border = canvas.Color.rgb8(0x4e, 0x46, 0x3d),
-    .accent = canvas.Color.rgb8(0xca, 0x9b, 0x54),
-    .accent_text = canvas.Color.rgb8(0x17, 0x13, 0x0e),
-    .destructive = canvas.Color.rgb8(0xda, 0x6e, 0x5a),
-    .success = canvas.Color.rgb8(0x3f, 0xc1, 0x68),
-    .warning = canvas.Color.rgb8(0xea, 0xab, 0x05),
-    .info = canvas.Color.rgb8(0x00, 0xca, 0xab),
+    .background = canvas.Color.rgb8(0x0a, 0x0e, 0x16),
+    .surface = canvas.Color.rgba8(0x1c, 0x23, 0x32, 0xc4),
+    .surface_subtle = canvas.Color.rgba8(0x13, 0x19, 0x26, 0xb6),
+    .surface_pressed = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x22),
+    .text = canvas.Color.rgb8(0xf4, 0xf7, 0xfc),
+    .text_muted = canvas.Color.rgb8(0x98, 0xa6, 0xbd),
+    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x28),
+    .accent = canvas.Color.rgb8(0x0a, 0x84, 0xff),
+    .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
+    .destructive = canvas.Color.rgb8(0xff, 0x45, 0x3a),
+    .success = canvas.Color.rgb8(0x30, 0xd1, 0x58),
+    .warning = canvas.Color.rgb8(0xff, 0x9f, 0x0a),
+    .info = canvas.Color.rgb8(0xbf, 0x5a, 0xf2),
+    .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x8c),
+    .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x3c),
 };
 
+// Apple Liquid Glass — Light porcelain frosted material
 const light_palette = Palette{
-    .background = canvas.Color.rgb8(0xf8, 0xf6, 0xf4),
-    .surface = canvas.Color.rgb8(0xff, 0xff, 0xff),
-    .surface_subtle = canvas.Color.rgb8(0xf1, 0xee, 0xea),
-    .surface_pressed = canvas.Color.rgb8(0xee, 0xeb, 0xe7),
-    .text = canvas.Color.rgb8(0x1e, 0x1a, 0x15),
-    .text_muted = canvas.Color.rgb8(0x68, 0x62, 0x5c),
-    .border = canvas.Color.rgb8(0xda, 0xd7, 0xd3),
-    .accent = canvas.Color.rgb8(0x9c, 0x70, 0x3a),
-    .accent_text = canvas.Color.rgb8(0xfd, 0xfb, 0xf9),
-    .destructive = canvas.Color.rgb8(0xcf, 0x42, 0x38),
-    .success = canvas.Color.rgb8(0x2a, 0x90, 0x4b),
-    .warning = canvas.Color.rgb8(0xc3, 0x8e, 0x01),
-    .info = canvas.Color.rgb8(0x00, 0x94, 0x7a),
+    .background = canvas.Color.rgb8(0xea, 0xf0, 0xf8),
+    .surface = canvas.Color.rgba8(0xff, 0xff, 0xff, 0xcc),
+    .surface_subtle = canvas.Color.rgba8(0xf5, 0xf8, 0xfd, 0xb0),
+    .surface_pressed = canvas.Color.rgba8(0xd8, 0xe4, 0xf4, 0xc4),
+    .text = canvas.Color.rgb8(0x0f, 0x17, 0x2a),
+    .text_muted = canvas.Color.rgb8(0x52, 0x60, 0x77),
+    .border = canvas.Color.rgba8(0x1e, 0x29, 0x3b, 0x22),
+    .accent = canvas.Color.rgb8(0x00, 0x7a, 0xff),
+    .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
+    .destructive = canvas.Color.rgb8(0xff, 0x3b, 0x30),
+    .success = canvas.Color.rgb8(0x28, 0xcd, 0x41),
+    .warning = canvas.Color.rgb8(0xff, 0x95, 0x00),
+    .info = canvas.Color.rgb8(0xaf, 0x52, 0xde),
+    .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
+    .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1e),
 };
 
 pub fn appTokens(model: *const Model) canvas.DesignTokens {
@@ -4486,8 +4494,26 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.warning = palette.warning;
     tokens.colors.info = palette.info;
     tokens.colors.focus_ring = palette.accent;
-    tokens.radius = .{ .sm = 5, .md = 7, .lg = 9, .xl = 12, .none = 0 };
-    tokens.typography.heading_size = 36;
+    tokens.colors.shadow = palette.shadow;
+    tokens.colors.scrim = palette.scrim;
+    tokens.radius = .{ .sm = 8, .md = 12, .lg = 16, .xl = 22, .none = 0 };
+    tokens.blur = .{ .none = 0, .sm = 14, .md = 24, .scrim = 10 };
+    tokens.shadow = .{
+        .none = .{ .y = 0, .blur = 0, .spread = 0 },
+        .xs = .{ .y = 1, .blur = 3, .spread = 0 },
+        .sm = .{ .y = 6, .blur = 18, .spread = -4 },
+        .md = .{ .y = 18, .blur = 42, .spread = -10 },
+    };
+    tokens.motion = .{
+        .fast_ms = 140,
+        .normal_ms = 220,
+        .slow_ms = 320,
+        .easing = .spring,
+        .spring = .{ .mass = 1, .stiffness = 280, .damping = 26 },
+    };
+    tokens.metrics.spinner_style = .segmented;
+    tokens.scroll.overscroll = .rubber_band;
+    tokens.typography.heading_size = 34;
     tokens.typography.display_size = 42;
     tokens.density = .regular;
     return tokens;
