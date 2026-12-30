@@ -536,13 +536,354 @@
                   </column>
                 </if>
                 <else>
-                  <scroll grow="1">
-                    <column gap="12" padding="20">
-                      <text foreground="accent">{p.route_title}</text>
-                      <text size="heading">{p.route_title}</text>
-                      <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, and history are live.</text>
+                  <if test="{p.is_scripts}">
+                    <column grow="1" gap="8" padding="10">
+                      <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                        <column grow="1" gap="0">
+                          <text foreground="accent">SCRIPTS &amp; BROADCAST</text>
+                          <text foreground="text_muted">{scripts_count} saved · Run on {p.name} or broadcast across connected servers</text>
+                        </column>
+                        <button size="sm" variant="secondary" icon="plus" on-press="scripts_open_new">New Script</button>
+                        <button size="sm" variant="primary" icon="play" on-press="scripts_run_pane:{p.pane_id}">Run on {p.name}</button>
+                        <button size="sm" variant="secondary" icon="send" on-press="scripts_broadcast_selected">Broadcast fleet</button>
+                        <if test="{broadcast_is_running}">
+                          <button size="sm" variant="destructive" on-press="scripts_broadcast_cancel">Cancel broadcast</button>
+                        </if>
+                      </row>
+                      <row grow="1" gap="10">
+                        <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                          <row padding="12" gap="6" cross="center">
+                            <text grow="1" foreground="accent">SAVED SCRIPTS</text>
+                            <text foreground="text_muted">{scripts_count}</text>
+                          </row>
+                          <separator />
+                          <scroll grow="1">
+                            <column gap="4" padding="8">
+                              <if test="{scripts_empty}">
+                                <column padding="12" gap="6">
+                                  <text foreground="text_muted">No saved scripts yet.</text>
+                                  <button size="sm" variant="primary" icon="plus" on-press="scripts_open_new">Create script</button>
+                                </column>
+                              </if>
+                              <else>
+                                <for each="scripts_rows" key="index" as="sc">
+                                  <row gap="4" cross="center" background="surface" border-color="border" radius="lg" padding="4" backdrop-blur="sm">
+                                    <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="52" on-press="scripts_select:{sc.index}">
+                                      <column grow="1" gap="0">
+                                        <text>{sc.name}</text>
+                                        <text foreground="text_muted">{sc.description}</text>
+                                        <text foreground="text_muted">{sc.last_run_text}</text>
+                                      </column>
+                                    </list-item>
+                                    <button size="sm" variant="ghost" on-press="scripts_open_edit:{sc.index}">Edit</button>
+                                  </row>
+                                </for>
+                              </else>
+                            </column>
+                          </scroll>
+                        </column>
+                        <scroll grow="1">
+                          <column gap="10">
+                            <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                              <row gap="8" cross="center">
+                                <column grow="1" gap="2">
+                                  <text foreground="accent">SELECTED SCRIPT</text>
+                                  <text size="lg">{selected_script_name}</text>
+                                  <text foreground="text_muted">{selected_script_desc}</text>
+                                </column>
+                                <if test="{selected_script_present}">
+                                  <button size="sm" variant="primary" icon="play" on-press="scripts_run_pane:{p.pane_id}">Run now</button>
+                                </if>
+                              </row>
+                              <if test="{selected_script_present}">
+                                <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <text foreground="text_muted">{selected_script_body}</text>
+                                </column>
+                              </if>
+                            </column>
+                            <if test="{script_run_visible}">
+                              <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                                <row gap="8" cross="center">
+                                  <text foreground="accent">LAST RUN</text>
+                                  <text grow="1">{script_run_header}</text>
+                                  <if test="{script_run_running}">
+                                    <text foreground="warning">{script_run_status_text}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{script_run_ok}">
+                                      <text foreground="success">{script_run_status_text}</text>
+                                    </if>
+                                    <else>
+                                      <if test="{script_run_failed}">
+                                        <text foreground="destructive">{script_run_status_text}</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{script_run_status_text}</text>
+                                      </else>
+                                    </else>
+                                  </else>
+                                </row>
+                                <if test="{script_run_has_error}">
+                                  <text foreground="destructive">{script_run_error}</text>
+                                </if>
+                                <if test="{script_run_has_output}">
+                                  <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <text>{script_run_output}</text>
+                                  </column>
+                                </if>
+                              </column>
+                            </if>
+                            <if test="{broadcast_visible}">
+                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <row gap="8" cross="center">
+                                  <column grow="1" gap="0">
+                                    <text foreground="accent">FLEET BROADCAST · {broadcast_script_name}</text>
+                                    <text foreground="text_muted">{broadcast_summary_text}</text>
+                                  </column>
+                                  <if test="{broadcast_is_running}">
+                                    <button size="sm" variant="destructive" on-press="scripts_broadcast_cancel">Cancel</button>
+                                  </if>
+                                </row>
+                                <for each="broadcast_rows" key="index" as="bt">
+                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <column grow="1" gap="2">
+                                      <row gap="8" cross="center">
+                                        <text>{bt.server_name}</text>
+                                        <text foreground="text_muted">{bt.exit_text}</text>
+                                      </row>
+                                      <if test="{bt.has_output}">
+                                        <text foreground="text_muted">{bt.output_preview}</text>
+                                      </if>
+                                    </column>
+                                    <if test="{bt.is_ok}">
+                                      <text foreground="success">{bt.status_label}</text>
+                                    </if>
+                                    <else>
+                                      <if test="{bt.is_failed}">
+                                        <text foreground="destructive">{bt.status_label}</text>
+                                      </if>
+                                      <else>
+                                        <if test="{bt.is_running}">
+                                          <text foreground="warning">{bt.status_label}</text>
+                                        </if>
+                                        <else>
+                                          <if test="{bt.is_canceled}">
+                                            <text foreground="text_muted">{bt.status_label}</text>
+                                          </if>
+                                          <else>
+                                            <text foreground="text_muted">{bt.status_label}</text>
+                                          </else>
+                                        </else>
+                                      </else>
+                                    </else>
+                                  </row>
+                                </for>
+                              </column>
+                            </if>
+                          </column>
+                        </scroll>
+                      </row>
                     </column>
-                  </scroll>
+                  </if>
+                  <else>
+                    <if test="{p.is_deploy}">
+                      <column grow="1" gap="8" padding="10">
+                        <row padding="10" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="sm">
+                          <column grow="1" gap="0">
+                            <text foreground="accent">DEPLOYMENT</text>
+                            <text foreground="text_muted">{deploy_profiles_count} apps on {p.name} · Preflight, plan preview, and rollback</text>
+                          </column>
+                          <button size="sm" variant="secondary" icon="plus" on-press="deploy_open_new">New App</button>
+                          <if test="{selected_deploy_present}">
+                            <button size="sm" variant="ghost" on-press="deploy_open_edit">Edit App</button>
+                            <button size="sm" variant="secondary" icon="check-circle" on-press="deploy_preflight">Preflight Check</button>
+                            <button size="sm" variant="primary" icon="play" on-press="deploy_run">Run Deployment</button>
+                          </if>
+                          <if test="{deploy_can_rollback}">
+                            <button size="sm" variant="destructive" on-press="deploy_rollback">Rollback</button>
+                          </if>
+                        </row>
+                        <row grow="1" gap="10">
+                          <column width="290" background="surface_subtle" border-color="border" radius="xl" backdrop-blur="md" gap="0">
+                            <row padding="12" gap="6" cross="center">
+                              <text grow="1" foreground="accent">DEPLOY PROFILES</text>
+                              <text foreground="text_muted">{deploy_profiles_count}</text>
+                            </row>
+                            <separator />
+                            <scroll grow="1">
+                              <column gap="4" padding="8">
+                                <if test="{deploy_profiles_empty}">
+                                  <column padding="12" gap="6">
+                                    <text foreground="text_muted">No deployment profiles for {p.name} yet.</text>
+                                    <button size="sm" variant="primary" icon="plus" on-press="deploy_open_new">Create app</button>
+                                  </column>
+                                </if>
+                                <else>
+                                  <for each="deploy_profile_rows" key="index" as="dp">
+                                    <list-item selected="{dp.selected}" label="{dp.name}" height="58" on-press="deploy_select:{dp.index}">
+                                      <column grow="1" gap="0">
+                                        <row gap="6" cross="center">
+                                          <text grow="1">{dp.name}</text>
+                                          <text foreground="accent">{dp.app_type}</text>
+                                        </row>
+                                        <text foreground="text_muted">{dp.folder}</text>
+                                        <text foreground="text_muted">{dp.domain_port}</text>
+                                      </column>
+                                    </list-item>
+                                  </for>
+                                </else>
+                              </column>
+                            </scroll>
+                          </column>
+                          <scroll grow="1">
+                            <column gap="10">
+                              <column background="surface" border-color="border" radius="xl" padding="14" gap="6" backdrop-blur="sm">
+                                <row gap="8" cross="center">
+                                  <column grow="1" gap="2">
+                                    <text foreground="accent">PREFLIGHT &amp; READINESS</text>
+                                    <text size="lg">{selected_deploy_name}</text>
+                                    <text foreground="text_muted">{selected_deploy_meta}</text>
+                                  </column>
+                                  <if test="{deploy_preflight_is_running}">
+                                    <text foreground="warning">Checking...</text>
+                                  </if>
+                                  <else>
+                                    <if test="{deploy_preflight_is_ready}">
+                                      <text foreground="success">Ready</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="text_muted">Unverified</text>
+                                    </else>
+                                  </else>
+                                </row>
+                                <text foreground="text_muted">{deploy_preflight_status_text}</text>
+                                <if test="{deploy_has_issues}">
+                                  <column gap="4">
+                                    <for each="deploy_issue_rows" key="index" as="iss">
+                                      <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                        <if test="{iss.is_blocker}">
+                                          <text foreground="destructive">{iss.kind_label}</text>
+                                        </if>
+                                        <else>
+                                          <if test="{iss.is_warning}">
+                                            <text foreground="warning">{iss.kind_label}</text>
+                                          </if>
+                                          <else>
+                                            <text foreground="accent">{iss.kind_label}</text>
+                                          </else>
+                                        </else>
+                                        <column grow="1" gap="0">
+                                          <text>{iss.title}</text>
+                                          <text foreground="text_muted">{iss.detail}</text>
+                                        </column>
+                                      </row>
+                                    </for>
+                                  </column>
+                                </if>
+                              </column>
+                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <row gap="8" cross="center">
+                                  <text foreground="accent">DEPLOYMENT PLAN</text>
+                                  <spacer grow="1" />
+                                  <if test="{deploy_run_is_active}">
+                                    <text foreground="warning">{deploy_run_status_text}</text>
+                                  </if>
+                                  <else>
+                                    <text foreground="text_muted">{deploy_run_status_text}</text>
+                                  </else>
+                                </row>
+                                <if test="{deploy_plan_empty}">
+                                  <text foreground="text_muted">Select a deployment profile to preview its ordered steps.</text>
+                                </if>
+                                <else>
+                                  <for each="deploy_plan_rows" key="index" as="st">
+                                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                      <column grow="1" gap="2">
+                                        <row gap="8" cross="center">
+                                          <text>{st.label}</text>
+                                          <text foreground="text_muted">{st.mutation_class}</text>
+                                        </row>
+                                        <text foreground="text_muted">{st.command_preview}</text>
+                                      </column>
+                                      <if test="{st.is_ok}">
+                                        <text foreground="success">{st.status_label}</text>
+                                      </if>
+                                      <else>
+                                        <if test="{st.is_failed}">
+                                          <text foreground="destructive">{st.status_label}</text>
+                                        </if>
+                                        <else>
+                                          <if test="{st.is_running}">
+                                            <text foreground="warning">{st.status_label}</text>
+                                          </if>
+                                          <else>
+                                            <text foreground="text_muted">{st.status_label}</text>
+                                          </else>
+                                        </else>
+                                      </else>
+                                    </row>
+                                  </for>
+                                </else>
+                                <if test="{deploy_rollback_has_status}">
+                                  <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <if test="{deploy_rollback_is_running}">
+                                      <text foreground="warning">ROLLBACK</text>
+                                    </if>
+                                    <else>
+                                      <text foreground="accent">ROLLBACK</text>
+                                    </else>
+                                    <text grow="1">{deploy_rollback_status_text}</text>
+                                    <if test="{deploy_can_rollback}">
+                                      <button size="sm" variant="destructive" on-press="deploy_rollback">Run Rollback</button>
+                                    </if>
+                                  </row>
+                                </if>
+                                <if test="{deploy_run_has_output}">
+                                  <column background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                    <text>{deploy_run_output}</text>
+                                  </column>
+                                </if>
+                              </column>
+                              <column background="surface" border-color="border" radius="xl" padding="14" gap="8" backdrop-blur="sm">
+                                <text foreground="accent">RECENT DEPLOY RUNS</text>
+                                <if test="{deploy_history_empty}">
+                                  <text foreground="text_muted">No recorded deployments for this app yet.</text>
+                                </if>
+                                <else>
+                                  <for each="deploy_history_rows" key="index" as="dh">
+                                    <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                      <text grow="1">{dh.app_name} · {dh.action}</text>
+                                      <if test="{dh.is_ok}">
+                                        <text foreground="success">{dh.status}</text>
+                                      </if>
+                                      <else>
+                                        <if test="{dh.is_failed}">
+                                          <text foreground="destructive">{dh.status}</text>
+                                        </if>
+                                        <else>
+                                          <text foreground="text_muted">{dh.status}</text>
+                                        </else>
+                                      </else>
+                                      <text foreground="text_muted">{dh.time_text}</text>
+                                    </row>
+                                  </for>
+                                </else>
+                              </column>
+                            </column>
+                          </scroll>
+                        </row>
+                      </column>
+                    </if>
+                    <else>
+                      <scroll grow="1">
+                        <column gap="12" padding="20">
+                          <text foreground="accent">{p.route_title}</text>
+                          <text size="heading">{p.route_title}</text>
+                          <text foreground="text_muted">This workspace view is part of the next migration slice. The shell, mosaic, terminal, files, monitor, logs, history, scripts, and deploy are live.</text>
+                        </column>
+                      </scroll>
+                    </else>
+                  </else>
                 </else>
               </else>
             </else>
@@ -1111,9 +1452,223 @@
               </if>
               <else>
                 <if test="{is_automation}">
-                  <column background="surface" radius="lg" padding="24" gap="8">
-                    <text size="lg">No scripts yet</text>
-                    <text foreground="text_muted">Add a server to run repeatable operations and deployments.</text>
+                  <column gap="12">
+                    <row padding="12" gap="8" cross="center" background="surface" border-color="border" radius="xl" backdrop-blur="md">
+                      <row gap="2" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="2">
+                        <button size="sm" variant="ghost" selected="{automation_showing_scripts}" on-press="automation_tab_scripts">Scripts &amp; Broadcast ({scripts_count})</button>
+                        <button size="sm" variant="ghost" selected="{automation_showing_deploy}" on-press="automation_tab_deploy">Deployments ({deploy_profiles_count})</button>
+                      </row>
+                      <spacer grow="1" />
+                      <if test="{automation_showing_scripts}">
+                        <button size="sm" variant="secondary" icon="plus" on-press="scripts_open_new">New Script</button>
+                        <if test="{selected_script_present}">
+                          <button size="sm" variant="primary" icon="send" on-press="scripts_broadcast_selected">Broadcast across fleet</button>
+                        </if>
+                        <if test="{broadcast_is_running}">
+                          <button size="sm" variant="destructive" on-press="scripts_broadcast_cancel">Cancel broadcast</button>
+                        </if>
+                      </if>
+                      <else>
+                        <button size="sm" variant="primary" icon="plus" on-press="deploy_open_new">New App</button>
+                        <if test="{selected_deploy_present}">
+                          <button size="sm" variant="secondary" on-press="deploy_open_edit">Edit App</button>
+                          <button size="sm" variant="secondary" icon="check-circle" on-press="deploy_preflight">Preflight Check</button>
+                          <button size="sm" variant="primary" icon="play" on-press="deploy_run">Run Deployment</button>
+                        </if>
+                        <if test="{deploy_can_rollback}">
+                          <button size="sm" variant="destructive" on-press="deploy_rollback">Rollback</button>
+                        </if>
+                      </else>
+                    </row>
+                    <if test="{automation_showing_scripts}">
+                      <row gap="12">
+                        <column width="340" background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <row cross="center">
+                            <text grow="1" foreground="accent">SAVED SCRIPTS</text>
+                            <text foreground="text_muted">{scripts_count}</text>
+                          </row>
+                          <if test="{scripts_empty}">
+                            <column padding="12" gap="6">
+                              <text size="lg">No scripts yet</text>
+                              <text foreground="text_muted">Save reusable shell scripts and broadcast them across connected servers.</text>
+                              <button size="sm" variant="primary" icon="plus" on-press="scripts_open_new">New Script</button>
+                            </column>
+                          </if>
+                          <else>
+                            <for each="scripts_rows" key="index" as="sc">
+                              <row gap="6" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="6" backdrop-blur="sm">
+                                <list-item grow="1" selected="{sc.selected}" label="{sc.name}" height="52" on-press="scripts_select:{sc.index}">
+                                  <column grow="1" gap="0">
+                                    <text>{sc.name}</text>
+                                    <text foreground="text_muted">{sc.body_preview}</text>
+                                    <text foreground="text_muted">{sc.last_run_text}</text>
+                                  </column>
+                                </list-item>
+                                <button size="sm" variant="ghost" on-press="scripts_open_edit:{sc.index}">Edit</button>
+                              </row>
+                            </for>
+                          </else>
+                        </column>
+                        <column grow="1" gap="12">
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <text foreground="accent">SCRIPT DETAIL</text>
+                            <text size="lg">{selected_script_name}</text>
+                            <text foreground="text_muted">{selected_script_desc}</text>
+                            <if test="{selected_script_present}">
+                              <column background="surface_subtle" border-color="border" radius="lg" padding="12" backdrop-blur="sm">
+                                <text>{selected_script_body}</text>
+                              </column>
+                            </if>
+                          </column>
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <row gap="8" cross="center">
+                              <column grow="1" gap="0">
+                                <text foreground="accent">MULTI-SERVER BROADCAST</text>
+                                <text foreground="text_muted">{broadcast_summary_text}</text>
+                              </column>
+                              <if test="{broadcast_is_running}">
+                                <button size="sm" variant="destructive" on-press="scripts_broadcast_cancel">Cancel broadcast</button>
+                              </if>
+                            </row>
+                            <if test="{broadcast_visible}">
+                              <for each="broadcast_rows" key="index" as="bt">
+                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column grow="1" gap="2">
+                                    <row gap="8" cross="center">
+                                      <text>{bt.server_name}</text>
+                                      <text foreground="text_muted">{bt.exit_text}</text>
+                                    </row>
+                                    <if test="{bt.has_output}">
+                                      <text foreground="text_muted">{bt.output_preview}</text>
+                                    </if>
+                                  </column>
+                                  <if test="{bt.is_ok}">
+                                    <text foreground="success">{bt.status_label}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{bt.is_failed}">
+                                      <text foreground="destructive">{bt.status_label}</text>
+                                    </if>
+                                    <else>
+                                      <if test="{bt.is_running}">
+                                        <text foreground="warning">{bt.status_label}</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{bt.status_label}</text>
+                                      </else>
+                                    </else>
+                                  </else>
+                                </row>
+                              </for>
+                            </if>
+                            <else>
+                              <text foreground="text_muted">Select a script and click Broadcast across fleet to run it in parallel on connected servers.</text>
+                            </else>
+                          </column>
+                        </column>
+                      </row>
+                    </if>
+                    <else>
+                      <row gap="12">
+                        <column width="340" background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                          <row cross="center">
+                            <text grow="1" foreground="accent">ALL DEPLOYMENT PROFILES</text>
+                            <text foreground="text_muted">{deploy_profiles_count}</text>
+                          </row>
+                          <if test="{deploy_profiles_empty}">
+                            <column padding="12" gap="6">
+                              <text size="lg">No apps configured</text>
+                              <text foreground="text_muted">Create a deployment profile to preview steps, run preflight checks, and deploy over SSH.</text>
+                              <button size="sm" variant="primary" icon="plus" on-press="deploy_open_new">New App</button>
+                            </column>
+                          </if>
+                          <else>
+                            <for each="deploy_profile_rows" key="index" as="dp">
+                              <list-item selected="{dp.selected}" label="{dp.name}" height="62" on-press="deploy_select:{dp.index}">
+                                <column grow="1" gap="0">
+                                  <row gap="6" cross="center">
+                                    <text grow="1">{dp.name}</text>
+                                    <text foreground="accent">{dp.app_type}</text>
+                                  </row>
+                                  <text foreground="text_muted">{dp.server_name} · {dp.folder}</text>
+                                  <text foreground="text_muted">{dp.repo_branch}</text>
+                                </column>
+                              </list-item>
+                            </for>
+                          </else>
+                        </column>
+                        <column grow="1" gap="12">
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <row gap="8" cross="center">
+                              <column grow="1" gap="2">
+                                <text foreground="accent">DEPLOYMENT PLAN &amp; PREFLIGHT</text>
+                                <text size="lg">{selected_deploy_name}</text>
+                                <text foreground="text_muted">{selected_deploy_meta}</text>
+                              </column>
+                              <if test="{deploy_preflight_is_ready}">
+                                <text foreground="success">Preflight Ready</text>
+                              </if>
+                              <else>
+                                <text foreground="text_muted">{deploy_run_status_text}</text>
+                              </else>
+                            </row>
+                            <text foreground="text_muted">{deploy_preflight_status_text}</text>
+                            <if test="{deploy_plan_empty}">
+                              <text foreground="text_muted">Select or create a deployment profile to inspect its steps.</text>
+                            </if>
+                            <else>
+                              <for each="deploy_plan_rows" key="index" as="st">
+                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="10" backdrop-blur="sm">
+                                  <column grow="1" gap="2">
+                                    <row gap="8" cross="center">
+                                      <text>{st.label}</text>
+                                      <text foreground="text_muted">{st.mutation_class}</text>
+                                    </row>
+                                    <text foreground="text_muted">{st.command_preview}</text>
+                                  </column>
+                                  <if test="{st.is_ok}">
+                                    <text foreground="success">{st.status_label}</text>
+                                  </if>
+                                  <else>
+                                    <if test="{st.is_failed}">
+                                      <text foreground="destructive">{st.status_label}</text>
+                                    </if>
+                                    <else>
+                                      <if test="{st.is_skipped}">
+                                        <text foreground="text_muted">{st.status_label}</text>
+                                      </if>
+                                      <else>
+                                        <text foreground="text_muted">{st.status_label}</text>
+                                      </else>
+                                    </else>
+                                  </else>
+                                </row>
+                              </for>
+                            </else>
+                          </column>
+                          <column background="surface" border-color="border" radius="xl" padding="16" gap="8" backdrop-blur="sm">
+                            <text foreground="accent">DEPLOY RUN HISTORY</text>
+                            <if test="{deploy_history_empty}">
+                              <text foreground="text_muted">No recorded deployment runs yet.</text>
+                            </if>
+                            <else>
+                              <for each="deploy_history_rows" key="index" as="dh">
+                                <row gap="8" cross="center" background="surface_subtle" border-color="border" radius="lg" padding="8" backdrop-blur="sm">
+                                  <text grow="1">{dh.app_name} · {dh.action}</text>
+                                  <if test="{dh.is_ok}">
+                                    <text foreground="success">{dh.status}</text>
+                                  </if>
+                                  <else>
+                                    <text foreground="destructive">{dh.status}</text>
+                                  </else>
+                                  <text foreground="text_muted">{dh.time_text}</text>
+                                </row>
+                              </for>
+                            </else>
+                          </column>
+                        </column>
+                      </row>
+                    </else>
                   </column>
                 </if>
                 <else>
@@ -1175,6 +1730,8 @@
             <list-item height="30" padding="6" on-press="show_terminal">Terminal</list-item>
             <list-item height="30" padding="6" on-press="show_files">Files</list-item>
             <list-item height="30" padding="6" on-press="show_logs">Logs</list-item>
+            <list-item height="30" padding="6" on-press="show_scripts">Scripts</list-item>
+            <list-item height="30" padding="6" on-press="show_deploy">Deploy</list-item>
             <list-item height="30" padding="6" on-press="show_history">History</list-item>
           </if>
           <if test="{fleet_empty}">
@@ -1374,6 +1931,78 @@
           <spacer grow="1" />
           <button variant="secondary" on-press="trust_reject">Reject</button>
           <button variant="primary" on-press="trust_accept">Trust and connect</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{script_editor_visible}">
+    <dialog text="Saved script" on-dismiss="scripts_editor_close">
+      <column width="640" gap="10" padding="16">
+        <spacer height="24" />
+        <text foreground="text_muted">SCRIPT DETAILS</text>
+        <input text="{script_editor_name_text}" label="Script name" placeholder="e.g. Reload Nginx" on-input="scripts_editor_name_edit" />
+        <input text="{script_editor_desc_text}" label="Script description" placeholder="Short description of what this script does" on-input="scripts_editor_desc_edit" />
+        <text foreground="text_muted">SHELL BODY</text>
+        <textarea text="{script_editor_body_text}" width="608" height="240" label="Script shell body" placeholder="#!/usr/bin/env bash&#10;uptime" on-input="scripts_editor_body_edit" />
+        <if test="{script_editor_has_error}">
+          <text foreground="destructive">{script_editor_error}</text>
+        </if>
+        <row gap="8">
+          <if test="{script_editor_editing}">
+            <if test="{script_editor_confirm_delete_shown}">
+              <button variant="destructive" on-press="scripts_editor_confirm_delete">Confirm delete</button>
+            </if>
+            <else>
+              <button variant="destructive" on-press="scripts_editor_delete">Delete script</button>
+            </else>
+          </if>
+          <spacer grow="1" />
+          <button variant="secondary" on-press="scripts_editor_close">Cancel</button>
+          <button variant="primary" on-press="scripts_editor_save">Save script</button>
+        </row>
+      </column>
+    </dialog>
+  </if>
+  <if test="{deploy_editor_visible}">
+    <dialog text="Deployment profile" on-dismiss="deploy_editor_close">
+      <column width="620" gap="10" padding="16">
+        <spacer height="24" />
+        <text foreground="text_muted">APPLICATION</text>
+        <input text="{deploy_editor_name_text}" label="App name" placeholder="e.g. storefront" on-input="deploy_editor_name_edit" />
+        <row gap="6" cross="center">
+          <text foreground="text_muted">Type</text>
+          <button size="sm" selected="{deploy_editor_is_node}" on-press="deploy_editor_type_node">Node</button>
+          <button size="sm" selected="{deploy_editor_is_static}" on-press="deploy_editor_type_static">Static</button>
+          <button size="sm" selected="{deploy_editor_is_custom}" on-press="deploy_editor_type_custom">Custom</button>
+        </row>
+        <text foreground="text_muted">REPOSITORY &amp; PATH</text>
+        <row gap="8">
+          <input text="{deploy_editor_repo_text}" label="Repo URL" placeholder="https://github.com/org/app.git" on-input="deploy_editor_repo_edit" grow="1" />
+          <input text="{deploy_editor_branch_text}" label="Branch" placeholder="main" width="120" on-input="deploy_editor_branch_edit" />
+        </row>
+        <input text="{deploy_editor_folder_text}" label="Remote folder" placeholder="/srv/storefront" on-input="deploy_editor_folder_edit" />
+        <text foreground="text_muted">NETWORK &amp; COMMANDS</text>
+        <row gap="8">
+          <input text="{deploy_editor_domain_text}" label="Domain" placeholder="app.example.com (optional)" on-input="deploy_editor_domain_edit" grow="1" />
+          <input text="{deploy_editor_port_text}" label="Port" placeholder="3000" width="110" on-input="deploy_editor_port_edit" />
+        </row>
+        <input text="{deploy_editor_build_text}" label="Build command" placeholder="npm run build (optional)" on-input="deploy_editor_build_edit" />
+        <input text="{deploy_editor_start_text}" label="{deploy_editor_start_label}" placeholder="{deploy_editor_start_label}" on-input="deploy_editor_start_edit" />
+        <if test="{deploy_editor_has_error}">
+          <text foreground="destructive">{deploy_editor_error}</text>
+        </if>
+        <row gap="8">
+          <if test="{deploy_editor_editing}">
+            <if test="{deploy_editor_confirm_delete_shown}">
+              <button variant="destructive" on-press="deploy_editor_confirm_delete">Confirm delete</button>
+            </if>
+            <else>
+              <button variant="destructive" on-press="deploy_editor_delete">Delete app</button>
+            </else>
+          </if>
+          <spacer grow="1" />
+          <button variant="secondary" on-press="deploy_editor_close">Cancel</button>
+          <button variant="primary" on-press="deploy_editor_save">Save app</button>
         </row>
       </column>
     </dialog>

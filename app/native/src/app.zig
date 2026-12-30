@@ -10,9 +10,13 @@ const ssh = core.ssh;
 const localfs = core.localfs;
 const sftpmod = core.sftp;
 const logsmod = core.logs;
+const scriptsmod = core.scripts;
+const deploymod = core.deploy;
+const preflightmod = core.preflight;
 pub const workspace = @import("workspace_layout.zig");
 pub const sftp_ops = @import("sftp_ops.zig");
 pub const logs_ops = @import("logs_ops.zig");
+pub const ops_automation = @import("ops_automation.zig");
 
 pub const panic = std.debug.FullPanic(native_sdk.debug.capturePanic);
 
@@ -36,6 +40,60 @@ var profile_arena_ready = false;
 var profile_store: servers.Store = undefined;
 var history_journal: ?logs_ops.HistoryJournal = null;
 var history_io_ready = false;
+var automation_paths: ?ops_automation.DataPaths = null;
+var script_library: ?ops_automation.ScriptLibrary = null;
+var broadcast_manager: ?ops_automation.BroadcastManager = null;
+var deployment_store: ?ops_automation.DeploymentStore = null;
+var automation_io_ready = false;
+var preflight_next_id: u32 = 1;
+var deploy_run_next_id: u32 = 1;
+
+pub const OpsCmdTag = enum {
+    script_run,
+    broadcast_run,
+    deploy_preflight,
+    deploy_step,
+    deploy_rollback,
+    keys_op,
+    access_op,
+    backup_op,
+    ai_command,
+    vnc_op,
+};
+
+pub const OpsCmdRequest = struct {
+    key: u64 = 0,
+    tag: OpsCmdTag = .script_run,
+    item_id: []u8 = &.{},
+    command: []u8 = &.{},
+    max_bytes: usize = 256 * 1024,
+
+    pub fn deinit(self: *OpsCmdRequest, allocator: std.mem.Allocator) void {
+        if (self.item_id.len > 0) allocator.free(self.item_id);
+        if (self.command.len > 0) {
+            std.crypto.secureZero(u8, self.command);
+            allocator.free(self.command);
+        }
+        self.* = .{};
+    }
+};
+
+pub const OpsCmdResponse = struct {
+    key: u64 = 0,
+    tag: OpsCmdTag = .script_run,
+    item_id: []u8 = &.{},
+    ok: bool = false,
+    exit_code: i32 = -1,
+    output: []u8 = &.{},
+    error_text: []u8 = &.{},
+
+    pub fn deinit(self: *OpsCmdResponse, allocator: std.mem.Allocator) void {
+        if (self.item_id.len > 0) allocator.free(self.item_id);
+        if (self.output.len > 0) allocator.free(self.output);
+        if (self.error_text.len > 0) allocator.free(self.error_text);
+        self.* = .{};
+    }
+};
 
 pub const app_permissions = [_][]const u8{ native_sdk.security.permission_command, native_sdk.security.permission_view, native_sdk.security.permission_credentials };
 const shell_views = [_]native_sdk.ShellView{
@@ -389,6 +447,8 @@ pub const PaneView = struct {
     is_monitor: bool = false,
     is_files: bool = false,
     is_logs: bool = false,
+    is_scripts: bool = false,
+    is_deploy: bool = false,
     is_history: bool = false,
     views_menu_shown: bool = false,
     pane_menu_shown: bool = false,
@@ -543,6 +603,76 @@ pub const RecentActivityRow = struct {
     is_failed: bool = false,
 };
 
+pub const ScriptViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    name: []u8 = &.{},
+    description: []u8 = &.{},
+    body_preview: []u8 = &.{},
+    last_run_text: []u8 = &.{},
+    run_count: u64 = 0,
+    selected: bool = false,
+};
+
+pub const BroadcastTargetViewRow = struct {
+    index: usize = 0,
+    server_id: []u8 = &.{},
+    server_name: []u8 = &.{},
+    status_label: []u8 = &.{},
+    exit_text: []u8 = &.{},
+    output_preview: []u8 = &.{},
+    is_running: bool = false,
+    is_ok: bool = false,
+    is_failed: bool = false,
+    is_canceled: bool = false,
+    has_output: bool = false,
+};
+
+pub const DeployProfileViewRow = struct {
+    index: usize = 0,
+    id: []u8 = &.{},
+    server_id: []u8 = &.{},
+    server_name: []u8 = &.{},
+    name: []u8 = &.{},
+    app_type: []u8 = &.{},
+    repo_branch: []u8 = &.{},
+    folder: []u8 = &.{},
+    domain_port: []u8 = &.{},
+    selected: bool = false,
+};
+
+pub const DeployPlanStepViewRow = struct {
+    index: usize = 0,
+    label: []u8 = &.{},
+    mutation_class: []u8 = &.{},
+    command_preview: []u8 = &.{},
+    status_label: []u8 = &.{},
+    is_running: bool = false,
+    is_ok: bool = false,
+    is_failed: bool = false,
+    is_skipped: bool = false,
+};
+
+pub const DeployIssueViewRow = struct {
+    index: usize = 0,
+    kind_label: []u8 = &.{},
+    title: []u8 = &.{},
+    detail: []u8 = &.{},
+    is_blocker: bool = false,
+    is_warning: bool = false,
+    is_approval: bool = false,
+};
+
+pub const DeployHistoryViewRow = struct {
+    index: usize = 0,
+    app_name: []u8 = &.{},
+    action: []u8 = &.{},
+    status: []u8 = &.{},
+    time_text: []u8 = &.{},
+    is_ok: bool = false,
+    is_failed: bool = false,
+};
+
 pub const FilesDialogKind = enum { none, mkdir, rename, delete, goto_path };
 
 pub const Msg = union(enum) {
@@ -639,6 +769,42 @@ pub const Msg = union(enum) {
     history_export_csv,
     history_export_json,
     history_clear,
+    automation_tab_scripts,
+    automation_tab_deploy,
+    scripts_select: usize,
+    scripts_open_new,
+    scripts_open_edit: usize,
+    scripts_editor_close,
+    scripts_editor_name_edit: canvas.TextInputEvent,
+    scripts_editor_desc_edit: canvas.TextInputEvent,
+    scripts_editor_body_edit: canvas.TextInputEvent,
+    scripts_editor_save,
+    scripts_editor_delete,
+    scripts_editor_confirm_delete,
+    scripts_run_pane: u64,
+    scripts_broadcast_selected,
+    scripts_broadcast_cancel,
+    deploy_select: usize,
+    deploy_open_new,
+    deploy_open_edit,
+    deploy_editor_close,
+    deploy_editor_name_edit: canvas.TextInputEvent,
+    deploy_editor_type_node,
+    deploy_editor_type_static,
+    deploy_editor_type_custom,
+    deploy_editor_repo_edit: canvas.TextInputEvent,
+    deploy_editor_branch_edit: canvas.TextInputEvent,
+    deploy_editor_folder_edit: canvas.TextInputEvent,
+    deploy_editor_domain_edit: canvas.TextInputEvent,
+    deploy_editor_port_edit: canvas.TextInputEvent,
+    deploy_editor_build_edit: canvas.TextInputEvent,
+    deploy_editor_start_edit: canvas.TextInputEvent,
+    deploy_editor_save,
+    deploy_editor_delete,
+    deploy_editor_confirm_delete,
+    deploy_preflight,
+    deploy_run,
+    deploy_rollback,
     open_add_profile,
     open_edit_profile,
     close_editor,
@@ -725,8 +891,6 @@ pub const Msg = union(enum) {
         "shell_notice",
         "toggle_pane_menu",
         "toggle_views_menu",
-        "show_scripts",
-        "show_deploy",
         "show_keys",
         "show_backups_view",
         "show_ai",
@@ -849,9 +1013,191 @@ pub const Model = struct {
     history_rows_data: []HistoryViewRow = &.{},
     audit_rows_data: []AuditViewRow = &.{},
     recent_activity_rows_data: []RecentActivityRow = &.{},
+    automation_tab_is_deploy: bool = false,
+    scripts_list: ops_automation.ScriptList = .{},
+    scripts_rows_data: []ScriptViewRow = &.{},
+    selected_script_id_buf: [64]u8 = [_]u8{0} ** 64,
+    selected_script_id_len: usize = 0,
+    script_editor_open: bool = false,
+    script_editor_confirm_delete: bool = false,
+    script_editor_id_buf: [64]u8 = [_]u8{0} ** 64,
+    script_editor_id_len: usize = 0,
+    script_editor_name: canvas.TextBuffer(128) = .{},
+    script_editor_description: canvas.TextBuffer(256) = .{},
+    script_editor_body: canvas.TextBuffer(16 * 1024) = .{},
+    script_editor_error_buf: [256]u8 = [_]u8{0} ** 256,
+    script_editor_error_len: usize = 0,
+    script_run_active: bool = false,
+    script_run_pending_key: u64 = 0,
+    script_run_pane_id: u64 = 0,
+    script_run_script_name_buf: [128]u8 = [_]u8{0} ** 128,
+    script_run_script_name_len: usize = 0,
+    script_run_server_name_buf: [128]u8 = [_]u8{0} ** 128,
+    script_run_server_name_len: usize = 0,
+    script_run_header_buf: [256]u8 = [_]u8{0} ** 256,
+    script_run_header_len: usize = 0,
+    script_run_status_buf: [96]u8 = [_]u8{0} ** 96,
+    script_run_status_len: usize = 0,
+    script_run_command_buf: [512]u8 = [_]u8{0} ** 512,
+    script_run_command_len: usize = 0,
+    script_run_exit_code: ?i32 = null,
+    script_run_ok_flag: bool = false,
+    script_run_failed_flag: bool = false,
+    script_run_output_buf: [8192]u8 = [_]u8{0} ** 8192,
+    script_run_output_len: usize = 0,
+    script_run_error_buf: [256]u8 = [_]u8{0} ** 256,
+    script_run_error_len: usize = 0,
+    active_broadcast_job_id: u32 = 0,
+    broadcast_rows_data: []BroadcastTargetViewRow = &.{},
+    broadcast_summary_buf: [160]u8 = [_]u8{0} ** 160,
+    broadcast_summary_len: usize = 0,
+    broadcast_running: bool = false,
+    broadcast_script_name_buf: [128]u8 = [_]u8{0} ** 128,
+    broadcast_script_name_len: usize = 0,
+    deploy_profiles_list: ops_automation.ProfileList = .{},
+    deploy_profile_rows_data: []DeployProfileViewRow = &.{},
+    selected_deploy_id_buf: [64]u8 = [_]u8{0} ** 64,
+    selected_deploy_id_len: usize = 0,
+    selected_deploy_meta_buf: [256]u8 = [_]u8{0} ** 256,
+    selected_deploy_meta_len: usize = 0,
+    deploy_editor_open: bool = false,
+    deploy_editor_confirm_delete: bool = false,
+    deploy_editor_id_buf: [64]u8 = [_]u8{0} ** 64,
+    deploy_editor_id_len: usize = 0,
+    deploy_editor_server_id_buf: [64]u8 = [_]u8{0} ** 64,
+    deploy_editor_server_id_len: usize = 0,
+    deploy_editor_type: u8 = 0,
+    deploy_editor_name: canvas.TextBuffer(128) = .{},
+    deploy_editor_repo: canvas.TextBuffer(256) = .{},
+    deploy_editor_branch: canvas.TextBuffer(64) = .{},
+    deploy_editor_folder: canvas.TextBuffer(256) = .{},
+    deploy_editor_domain: canvas.TextBuffer(128) = .{},
+    deploy_editor_port: canvas.TextBuffer(16) = .{},
+    deploy_editor_build: canvas.TextBuffer(256) = .{},
+    deploy_editor_start: canvas.TextBuffer(256) = .{},
+    deploy_editor_error_buf: [256]u8 = [_]u8{0} ** 256,
+    deploy_editor_error_len: usize = 0,
+    deploy_preflight_session: ?ops_automation.PreflightSession = null,
+    deploy_preflight_cmds: ?ops_automation.PreflightCheckCommands = null,
+    deploy_preflight_running: bool = false,
+    deploy_preflight_probe_index: usize = 0,
+    deploy_preflight_pane_id: u64 = 0,
+    deploy_preflight_status_buf: [160]u8 = [_]u8{0} ** 160,
+    deploy_preflight_status_len: usize = 0,
+    deploy_preflight_ready: bool = false,
+    deploy_plan_preview: ?ops_automation.DeployPlanPreview = null,
+    deploy_step_states: [6]deploymod.StepState = [_]deploymod.StepState{.pending} ** 6,
+    deploy_plan_rows_data: []DeployPlanStepViewRow = &.{},
+    deploy_issue_rows_data: []DeployIssueViewRow = &.{},
+    deploy_history_rows_data: []DeployHistoryViewRow = &.{},
+    deploy_run_active: bool = false,
+    deploy_run_step_index: usize = 0,
+    deploy_run_pane_id: u64 = 0,
+    deploy_run_env_written: bool = false,
+    deploy_run_started_ms: i64 = 0,
+    deploy_run_output_buf: [8192]u8 = [_]u8{0} ** 8192,
+    deploy_run_output_len: usize = 0,
+    deploy_run_status_buf: [160]u8 = [_]u8{0} ** 160,
+    deploy_run_status_len: usize = 0,
+    deploy_rollback_tracker: ?ops_automation.RollbackTracker = null,
+    deploy_rollback_running: bool = false,
+    deploy_rollback_pane_id: u64 = 0,
+    deploy_rollback_status_buf: [160]u8 = [_]u8{0} ** 160,
+    deploy_rollback_status_len: usize = 0,
 
     pub const view_unbound = .{
         "route",
+        "automation_tab_is_deploy",
+        "scripts_list",
+        "scripts_rows_data",
+        "selected_script_id_buf",
+        "selected_script_id_len",
+        "script_editor_open",
+        "script_editor_confirm_delete",
+        "script_editor_id_buf",
+        "script_editor_id_len",
+        "script_editor_name",
+        "script_editor_description",
+        "script_editor_body",
+        "script_editor_error_buf",
+        "script_editor_error_len",
+        "script_run_active",
+        "script_run_pending_key",
+        "script_run_pane_id",
+        "script_run_script_name_buf",
+        "script_run_script_name_len",
+        "script_run_server_name_buf",
+        "script_run_server_name_len",
+        "script_run_header_buf",
+        "script_run_header_len",
+        "script_run_status_buf",
+        "script_run_status_len",
+        "script_run_command_buf",
+        "script_run_command_len",
+        "script_run_exit_code",
+        "script_run_ok_flag",
+        "script_run_failed_flag",
+        "script_run_output_buf",
+        "script_run_output_len",
+        "script_run_error_buf",
+        "script_run_error_len",
+        "active_broadcast_job_id",
+        "broadcast_rows_data",
+        "broadcast_summary_buf",
+        "broadcast_summary_len",
+        "broadcast_running",
+        "broadcast_script_name_buf",
+        "broadcast_script_name_len",
+        "deploy_profiles_list",
+        "deploy_profile_rows_data",
+        "selected_deploy_id_buf",
+        "selected_deploy_id_len",
+        "selected_deploy_meta_buf",
+        "selected_deploy_meta_len",
+        "deploy_editor_open",
+        "deploy_editor_confirm_delete",
+        "deploy_editor_id_buf",
+        "deploy_editor_id_len",
+        "deploy_editor_server_id_buf",
+        "deploy_editor_server_id_len",
+        "deploy_editor_type",
+        "deploy_editor_name",
+        "deploy_editor_repo",
+        "deploy_editor_branch",
+        "deploy_editor_folder",
+        "deploy_editor_domain",
+        "deploy_editor_port",
+        "deploy_editor_build",
+        "deploy_editor_start",
+        "deploy_editor_error_buf",
+        "deploy_editor_error_len",
+        "deploy_preflight_session",
+        "deploy_preflight_cmds",
+        "deploy_preflight_running",
+        "deploy_preflight_probe_index",
+        "deploy_preflight_pane_id",
+        "deploy_preflight_status_buf",
+        "deploy_preflight_status_len",
+        "deploy_preflight_ready",
+        "deploy_plan_preview",
+        "deploy_step_states",
+        "deploy_plan_rows_data",
+        "deploy_issue_rows_data",
+        "deploy_history_rows_data",
+        "deploy_run_active",
+        "deploy_run_step_index",
+        "deploy_run_pane_id",
+        "deploy_run_env_written",
+        "deploy_run_started_ms",
+        "deploy_run_output_buf",
+        "deploy_run_output_len",
+        "deploy_run_status_buf",
+        "deploy_run_status_len",
+        "deploy_rollback_tracker",
+        "deploy_rollback_running",
+        "deploy_rollback_pane_id",
+        "deploy_rollback_status_buf",
+        "deploy_rollback_status_len",
         "logs_search_buffer",
         "logs_custom_path_buffer",
         "history_search_buffer",
@@ -1897,6 +2243,310 @@ pub const Model = struct {
         if (model.history_confirm_clear) return "Confirm clear";
         return if (model.history_tab_is_audit) "Clear audit" else "Clear history";
     }
+
+    pub fn automation_showing_scripts(model: *const Model) bool {
+        return !model.automation_tab_is_deploy;
+    }
+
+    pub fn automation_showing_deploy(model: *const Model) bool {
+        return model.automation_tab_is_deploy;
+    }
+
+    pub fn scripts_rows(model: *const Model) []const ScriptViewRow {
+        return model.scripts_rows_data;
+    }
+
+    pub fn scripts_empty(model: *const Model) bool {
+        return model.scripts_rows_data.len == 0;
+    }
+
+    pub fn scripts_count(model: *const Model) u32 {
+        return @intCast(model.scripts_rows_data.len);
+    }
+
+    pub fn selected_script_present(model: *const Model) bool {
+        return findSelectedScript(model) != null;
+    }
+
+    pub fn selected_script_name(model: *const Model) []const u8 {
+        const sc = findSelectedScript(model) orelse return "No script selected";
+        return sc.name;
+    }
+
+    pub fn selected_script_desc(model: *const Model) []const u8 {
+        const sc = findSelectedScript(model) orelse return "Create or select a saved script to run on a server or broadcast across your fleet.";
+        return if (sc.description.len > 0) sc.description else "Shell script ready to execute over SSH.";
+    }
+
+    pub fn selected_script_body(model: *const Model) []const u8 {
+        const sc = findSelectedScript(model) orelse return "";
+        return sc.body;
+    }
+
+    pub fn script_run_visible(model: *const Model) bool {
+        return model.script_run_active or model.script_run_header_len > 0;
+    }
+
+    pub fn script_run_running(model: *const Model) bool {
+        return model.script_run_active;
+    }
+
+    pub fn script_run_ok(model: *const Model) bool {
+        return !model.script_run_active and model.script_run_ok_flag;
+    }
+
+    pub fn script_run_failed(model: *const Model) bool {
+        return !model.script_run_active and model.script_run_failed_flag;
+    }
+
+    pub fn script_run_header(model: *const Model) []const u8 {
+        return model.script_run_header_buf[0..model.script_run_header_len];
+    }
+
+    pub fn script_run_status_text(model: *const Model) []const u8 {
+        if (model.script_run_status_len > 0) return model.script_run_status_buf[0..model.script_run_status_len];
+        return if (model.script_run_active) "Running..." else "Idle";
+    }
+
+    pub fn script_run_has_output(model: *const Model) bool {
+        return model.script_run_output_len > 0;
+    }
+
+    pub fn script_run_output(model: *const Model) []const u8 {
+        return model.script_run_output_buf[0..model.script_run_output_len];
+    }
+
+    pub fn script_run_has_error(model: *const Model) bool {
+        return model.script_run_error_len > 0;
+    }
+
+    pub fn script_run_error(model: *const Model) []const u8 {
+        return model.script_run_error_buf[0..model.script_run_error_len];
+    }
+
+    pub fn script_editor_visible(model: *const Model) bool {
+        return model.script_editor_open;
+    }
+
+    pub fn script_editor_editing(model: *const Model) bool {
+        return model.script_editor_id_len > 0;
+    }
+
+    pub fn script_editor_confirm_delete_shown(model: *const Model) bool {
+        return model.script_editor_confirm_delete;
+    }
+
+    pub fn script_editor_name_text(model: *const Model) []const u8 {
+        return model.script_editor_name.text();
+    }
+
+    pub fn script_editor_desc_text(model: *const Model) []const u8 {
+        return model.script_editor_description.text();
+    }
+
+    pub fn script_editor_body_text(model: *const Model) []const u8 {
+        return model.script_editor_body.text();
+    }
+
+    pub fn script_editor_has_error(model: *const Model) bool {
+        return model.script_editor_error_len > 0;
+    }
+
+    pub fn script_editor_error(model: *const Model) []const u8 {
+        return model.script_editor_error_buf[0..model.script_editor_error_len];
+    }
+
+    pub fn broadcast_visible(model: *const Model) bool {
+        return model.active_broadcast_job_id != 0 and model.broadcast_rows_data.len > 0;
+    }
+
+    pub fn broadcast_is_running(model: *const Model) bool {
+        return model.broadcast_running;
+    }
+
+    pub fn broadcast_script_name(model: *const Model) []const u8 {
+        return model.broadcast_script_name_buf[0..model.broadcast_script_name_len];
+    }
+
+    pub fn broadcast_summary_text(model: *const Model) []const u8 {
+        return if (model.broadcast_summary_len > 0)
+            model.broadcast_summary_buf[0..model.broadcast_summary_len]
+        else
+            "No broadcast run yet.";
+    }
+
+    pub fn broadcast_rows(model: *const Model) []const BroadcastTargetViewRow {
+        return model.broadcast_rows_data;
+    }
+
+    pub fn deploy_profile_rows(model: *const Model) []const DeployProfileViewRow {
+        return model.deploy_profile_rows_data;
+    }
+
+    pub fn deploy_profiles_empty(model: *const Model) bool {
+        return model.deploy_profile_rows_data.len == 0;
+    }
+
+    pub fn deploy_profiles_count(model: *const Model) u32 {
+        return @intCast(model.deploy_profile_rows_data.len);
+    }
+
+    pub fn selected_deploy_present(model: *const Model) bool {
+        return findSelectedDeployProfile(model) != null;
+    }
+
+    pub fn selected_deploy_name(model: *const Model) []const u8 {
+        const app = findSelectedDeployProfile(model) orelse return "No deployment profile selected";
+        return app.name;
+    }
+
+    pub fn selected_deploy_meta(model: *const Model) []const u8 {
+        if (model.selected_deploy_meta_len > 0) return model.selected_deploy_meta_buf[0..model.selected_deploy_meta_len];
+        return "Create a deployment profile to preview steps, run preflight checks, and deploy.";
+    }
+
+    pub fn deploy_preflight_is_running(model: *const Model) bool {
+        return model.deploy_preflight_running;
+    }
+
+    pub fn deploy_preflight_is_ready(model: *const Model) bool {
+        return model.deploy_preflight_ready;
+    }
+
+    pub fn deploy_preflight_status_text(model: *const Model) []const u8 {
+        if (model.deploy_preflight_status_len > 0) return model.deploy_preflight_status_buf[0..model.deploy_preflight_status_len];
+        return "Run Preflight Check to verify OS, tools, repository, ports, and runtime.";
+    }
+
+    pub fn deploy_issue_rows(model: *const Model) []const DeployIssueViewRow {
+        return model.deploy_issue_rows_data;
+    }
+
+    pub fn deploy_has_issues(model: *const Model) bool {
+        return model.deploy_issue_rows_data.len > 0;
+    }
+
+    pub fn deploy_plan_rows(model: *const Model) []const DeployPlanStepViewRow {
+        return model.deploy_plan_rows_data;
+    }
+
+    pub fn deploy_plan_empty(model: *const Model) bool {
+        return model.deploy_plan_rows_data.len == 0;
+    }
+
+    pub fn deploy_run_is_active(model: *const Model) bool {
+        return model.deploy_run_active;
+    }
+
+    pub fn deploy_run_status_text(model: *const Model) []const u8 {
+        if (model.deploy_run_status_len > 0) return model.deploy_run_status_buf[0..model.deploy_run_status_len];
+        return "Ready to deploy";
+    }
+
+    pub fn deploy_run_has_output(model: *const Model) bool {
+        return model.deploy_run_output_len > 0;
+    }
+
+    pub fn deploy_run_output(model: *const Model) []const u8 {
+        return model.deploy_run_output_buf[0..model.deploy_run_output_len];
+    }
+
+    pub fn deploy_can_rollback(model: *const Model) bool {
+        if (model.deploy_rollback_tracker) |*rb| return rb.canRollback();
+        return false;
+    }
+
+    pub fn deploy_rollback_is_running(model: *const Model) bool {
+        return model.deploy_rollback_running;
+    }
+
+    pub fn deploy_rollback_has_status(model: *const Model) bool {
+        return model.deploy_rollback_status_len > 0;
+    }
+
+    pub fn deploy_rollback_status_text(model: *const Model) []const u8 {
+        return model.deploy_rollback_status_buf[0..model.deploy_rollback_status_len];
+    }
+
+    pub fn deploy_history_rows(model: *const Model) []const DeployHistoryViewRow {
+        return model.deploy_history_rows_data;
+    }
+
+    pub fn deploy_history_empty(model: *const Model) bool {
+        return model.deploy_history_rows_data.len == 0;
+    }
+
+    pub fn deploy_editor_visible(model: *const Model) bool {
+        return model.deploy_editor_open;
+    }
+
+    pub fn deploy_editor_editing(model: *const Model) bool {
+        return model.deploy_editor_id_len > 0;
+    }
+
+    pub fn deploy_editor_confirm_delete_shown(model: *const Model) bool {
+        return model.deploy_editor_confirm_delete;
+    }
+
+    pub fn deploy_editor_name_text(model: *const Model) []const u8 {
+        return model.deploy_editor_name.text();
+    }
+
+    pub fn deploy_editor_is_node(model: *const Model) bool {
+        return model.deploy_editor_type == 0;
+    }
+
+    pub fn deploy_editor_is_static(model: *const Model) bool {
+        return model.deploy_editor_type == 1;
+    }
+
+    pub fn deploy_editor_is_custom(model: *const Model) bool {
+        return model.deploy_editor_type == 2;
+    }
+
+    pub fn deploy_editor_repo_text(model: *const Model) []const u8 {
+        return model.deploy_editor_repo.text();
+    }
+
+    pub fn deploy_editor_branch_text(model: *const Model) []const u8 {
+        return model.deploy_editor_branch.text();
+    }
+
+    pub fn deploy_editor_folder_text(model: *const Model) []const u8 {
+        return model.deploy_editor_folder.text();
+    }
+
+    pub fn deploy_editor_domain_text(model: *const Model) []const u8 {
+        return model.deploy_editor_domain.text();
+    }
+
+    pub fn deploy_editor_port_text(model: *const Model) []const u8 {
+        return model.deploy_editor_port.text();
+    }
+
+    pub fn deploy_editor_build_text(model: *const Model) []const u8 {
+        return model.deploy_editor_build.text();
+    }
+
+    pub fn deploy_editor_start_text(model: *const Model) []const u8 {
+        return model.deploy_editor_start.text();
+    }
+
+    pub fn deploy_editor_start_label(model: *const Model) []const u8 {
+        return switch (model.deploy_editor_type) {
+            1 => "Build output folder (e.g. dist)",
+            2 => "Start command (e.g. npm start)",
+            else => "Entry file (e.g. index.js)",
+        };
+    }
+
+    pub fn deploy_editor_has_error(model: *const Model) bool {
+        return model.deploy_editor_error_len > 0;
+    }
+
+    pub fn deploy_editor_error(model: *const Model) []const u8 {
+        return model.deploy_editor_error_buf[0..model.deploy_editor_error_len];
+    }
 };
 
 pub const Effects = native_sdk.Effects(Msg);
@@ -2034,6 +2684,8 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .is_monitor = slot.view == .monitor,
         .is_files = slot.view == .files,
         .is_logs = slot.view == .logs,
+        .is_scripts = slot.view == .scripts,
+        .is_deploy = slot.view == .deploy,
         .is_history = slot.view == .history,
         .views_menu_shown = model.views_menu_pane_id == pane_id,
         .pane_menu_shown = model.pane_menu_pane_id == pane_id,
@@ -2359,6 +3011,11 @@ fn setSection(model: *Model, section: Section) void {
     if (section == .overview or section == .activity) {
         rebuildHistoryAndAuditViews(model);
     }
+    if (section == .automation) {
+        reloadScripts(model);
+        reloadDeployProfiles(model);
+        rebuildBroadcastView(model);
+    }
     refreshShell(model);
 }
 
@@ -2462,6 +3119,13 @@ fn activateTab(model: *Model, index: usize) void {
     model.workspace_layout.activatePane(pane_id);
     model.workspace_page = model.workspace_layout.findPageForPane(pane_id);
     if (model.tabs[index].view == .history) rebuildHistoryAndAuditViews(model);
+    if (model.tabs[index].view == .scripts) {
+        reloadScripts(model);
+        rebuildBroadcastView(model);
+    }
+    if (model.tabs[index].view == .deploy) {
+        reloadDeployProfiles(model);
+    }
     refreshShell(model);
 }
 
@@ -2529,6 +3193,13 @@ fn setViewForTab(model: *Model, index: usize, view: Route) void {
     if (view == .history) {
         model.history_confirm_clear = false;
         rebuildHistoryAndAuditViews(model);
+    }
+    if (view == .scripts) {
+        reloadScripts(model);
+        rebuildBroadcastView(model);
+    }
+    if (view == .deploy) {
+        reloadDeployProfiles(model);
     }
     refreshShell(model);
 }
@@ -2818,6 +3489,10 @@ const Connection = struct {
     logs_request: ?logs_ops.Request = null,
     logs_response: ?logs_ops.Response = null,
     logs_next_key: u64 = 1,
+    ops_mutex: std.atomic.Mutex = .unlocked,
+    ops_request: ?OpsCmdRequest = null,
+    ops_response: ?OpsCmdResponse = null,
+    ops_next_key: u64 = 1,
 
     fn create(allocator: std.mem.Allocator) !*Connection {
         const self = try allocator.create(Connection);
@@ -2830,7 +3505,169 @@ const Connection = struct {
         if (self.sftp_response) |*resp| resp.deinit(self.allocator);
         if (self.logs_request) |*req| req.deinit(self.allocator);
         if (self.logs_response) |*resp| resp.deinit(self.allocator);
+        if (self.ops_request) |*req| req.deinit(self.allocator);
+        if (self.ops_response) |*resp| resp.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    pub fn sendOpsCmd(
+        self: *Connection,
+        tag: OpsCmdTag,
+        item_id: []const u8,
+        command: []const u8,
+        max_bytes: usize,
+    ) !u64 {
+        lockSpin(&self.ops_mutex);
+        defer self.ops_mutex.unlock();
+        if (self.ops_request != null or self.ops_response != null) return error.Busy;
+        const owned_item: []u8 = if (item_id.len > 0) try self.allocator.dupe(u8, item_id) else &.{};
+        errdefer if (owned_item.len > 0) self.allocator.free(owned_item);
+        const owned_cmd: []u8 = if (command.len > 0) try self.allocator.dupe(u8, command) else &.{};
+        errdefer if (owned_cmd.len > 0) {
+            std.crypto.secureZero(u8, owned_cmd);
+            self.allocator.free(owned_cmd);
+        };
+        const key = self.ops_next_key;
+        self.ops_next_key +%= 1;
+        self.ops_request = .{
+            .key = key,
+            .tag = tag,
+            .item_id = owned_item,
+            .command = owned_cmd,
+            .max_bytes = if (max_bytes == 0) 256 * 1024 else max_bytes,
+        };
+        return key;
+    }
+
+    pub fn takeOpsCmdRequest(self: *Connection) ?OpsCmdRequest {
+        lockSpin(&self.ops_mutex);
+        defer self.ops_mutex.unlock();
+        const req = self.ops_request orelse return null;
+        self.ops_request = null;
+        return req;
+    }
+
+    pub fn setOpsCmdResponse(self: *Connection, response: OpsCmdResponse) void {
+        lockSpin(&self.ops_mutex);
+        defer self.ops_mutex.unlock();
+        if (self.ops_response) |*old| old.deinit(self.allocator);
+        self.ops_response = response;
+    }
+
+    pub fn takeOpsCmdResponse(self: *Connection) ?OpsCmdResponse {
+        lockSpin(&self.ops_mutex);
+        defer self.ops_mutex.unlock();
+        const resp = self.ops_response orelse return null;
+        self.ops_response = null;
+        return resp;
+    }
+
+    fn isOpsCmdBusy(self: *Connection) bool {
+        lockSpin(&self.ops_mutex);
+        defer self.ops_mutex.unlock();
+        return self.ops_request != null or self.ops_response != null;
+    }
+
+    fn drainChannelStderr(
+        allocator: std.mem.Allocator,
+        channel: *ssh.Channel,
+        out: *std.ArrayList(u8),
+        max_bytes: usize,
+    ) bool {
+        var err_buf: [4096]u8 = undefined;
+        var read_any = false;
+        while (out.items.len < max_bytes) {
+            const rc = ssh.c.libssh2_channel_read_ex(channel.raw, ssh.c.SSH_EXTENDED_DATA_STDERR, &err_buf, err_buf.len);
+            if (rc <= 0) break;
+            read_any = true;
+            const n: usize = @intCast(rc);
+            const room = max_bytes - out.items.len;
+            const take = @min(n, room);
+            out.appendSlice(allocator, err_buf[0..take]) catch break;
+        }
+        return read_any;
+    }
+
+    pub fn processOpsCmd(self: *Connection, io: std.Io, session: *ssh.Session) bool {
+        var req = self.takeOpsCmdRequest() orelse return false;
+        defer req.deinit(self.allocator);
+
+        const item_copy: []u8 = if (req.item_id.len > 0) self.allocator.dupe(u8, req.item_id) catch &.{} else &.{};
+        var resp = OpsCmdResponse{
+            .key = req.key,
+            .tag = req.tag,
+            .item_id = item_copy,
+            .ok = false,
+            .exit_code = -1,
+        };
+
+        const channel = session.openChannel(io) catch {
+            resp.error_text = self.allocator.dupe(u8, "Cannot open SSH exec channel") catch &.{};
+            self.setOpsCmdResponse(resp);
+            return true;
+        };
+        defer channel.close(io);
+
+        channel.exec(io, req.command) catch {
+            resp.error_text = self.allocator.dupe(u8, "Cannot start remote command") catch &.{};
+            self.setOpsCmdResponse(resp);
+            return true;
+        };
+
+        const max_bytes = if (req.max_bytes == 0) 256 * 1024 else req.max_bytes;
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+
+        var read_buf: [8192]u8 = undefined;
+        const timeout_ns: i128 = 60 * std.time.ns_per_s;
+        const deadline = std.Io.Timestamp.now(io, .real).nanoseconds + timeout_ns;
+        var canceled = false;
+        var timed_out = false;
+
+        while (true) {
+            if (self.stop.load(.acquire)) {
+                canceled = true;
+                break;
+            }
+            const stderr_got = drainChannelStderr(self.allocator, channel, &out, max_bytes);
+            switch (channel.read(&read_buf)) {
+                .data => |count| {
+                    const room = max_bytes -| out.items.len;
+                    if (room > 0) {
+                        const take = @min(count, room);
+                        out.appendSlice(self.allocator, read_buf[0..take]) catch {};
+                    }
+                    if (out.items.len >= max_bytes) break;
+                },
+                .again => {
+                    if (stderr_got) continue;
+                    if (std.Io.Timestamp.now(io, .real).nanoseconds >= deadline) {
+                        timed_out = true;
+                        break;
+                    }
+                    std.Io.sleep(io, std.Io.Duration.fromMilliseconds(10), .awake) catch {};
+                },
+                .eof => {
+                    _ = drainChannelStderr(self.allocator, channel, &out, max_bytes);
+                    break;
+                },
+            }
+        }
+
+        resp.output = out.toOwnedSlice(self.allocator) catch &.{};
+        if (canceled) {
+            resp.ok = false;
+            resp.error_text = self.allocator.dupe(u8, "Command canceled") catch &.{};
+        } else if (timed_out) {
+            resp.ok = false;
+            resp.error_text = self.allocator.dupe(u8, "Command timed out") catch &.{};
+        } else {
+            channel.waitEof(io) catch {};
+            resp.exit_code = channel.exitStatus();
+            resp.ok = true;
+        }
+        self.setOpsCmdResponse(resp);
+        return true;
     }
 
     fn sendSftp(
@@ -3412,6 +4249,7 @@ const Connection = struct {
             self.processExec(io, &session);
             if (self.processSftp(io, &session)) worked = true;
             if (self.processLogs(io, &session)) worked = true;
+            if (self.processOpsCmd(io, &session)) worked = true;
 
             if (self.takeResize()) |size| {
                 channel.resizePty(io, @intCast(size.cols), @intCast(size.rows)) catch {};
@@ -4359,6 +5197,1569 @@ pub fn deinitModelViews(model: *Model) void {
     clearAuditViewRows(model);
     clearRecentActivityRows(model);
     clearLocalRows(model);
+    deinitAutomationModelViews(model);
+}
+
+// --- Slice 3.2: Scripts, Broadcast & Deployment wiring ---------------------
+
+pub fn initAutomationStoresForDir(io: std.Io, dir: []const u8) !void {
+    deinitAutomationStores();
+    app_io = io;
+    automation_io_ready = true;
+    const alloc = std.heap.page_allocator;
+    const paths = try ops_automation.DataPaths.init(alloc, dir);
+    automation_paths = paths;
+    script_library = ops_automation.ScriptLibrary.init(alloc, automation_paths.?.scripts_path);
+    broadcast_manager = ops_automation.BroadcastManager.init(alloc);
+    deployment_store = ops_automation.DeploymentStore.init(alloc, automation_paths.?.deployments_path, automation_paths.?.deploy_history_path);
+}
+
+pub fn deinitAutomationStores() void {
+    const alloc = std.heap.page_allocator;
+    if (broadcast_manager) |*mgr| {
+        mgr.deinit();
+        broadcast_manager = null;
+    }
+    script_library = null;
+    deployment_store = null;
+    if (automation_paths) |*paths| {
+        paths.deinit(alloc);
+        automation_paths = null;
+    }
+    automation_io_ready = false;
+}
+
+fn ensureBroadcastManager() *ops_automation.BroadcastManager {
+    if (broadcast_manager == null) {
+        broadcast_manager = ops_automation.BroadcastManager.init(std.heap.page_allocator);
+    }
+    return &(broadcast_manager.?);
+}
+
+fn automationNowMs() i64 {
+    if (!automation_io_ready and !history_io_ready) return 0;
+    return @intCast(@divTrunc(std.Io.Timestamp.now(app_io, .real).nanoseconds, std.time.ns_per_ms));
+}
+
+fn copyIntoBuf(dest: []u8, len_out: *usize, src: []const u8) void {
+    const n = @min(src.len, dest.len);
+    if (n > 0) @memcpy(dest[0..n], src[0..n]);
+    len_out.* = n;
+}
+
+fn appendIntoBuf(dest: []u8, len_out: *usize, src: []const u8) void {
+    if (src.len == 0 or len_out.* >= dest.len) return;
+    const room = dest.len - len_out.*;
+    const n = @min(src.len, room);
+    @memcpy(dest[len_out.*..][0..n], src[0..n]);
+    len_out.* += n;
+}
+
+fn singleLinePreview(text: []const u8, max_len: usize) []const u8 {
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    const nl = std.mem.indexOfAny(u8, trimmed, "\r\n") orelse trimmed.len;
+    const line = trimmed[0..nl];
+    return line[0..@min(line.len, max_len)];
+}
+
+fn clearScriptsViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.scripts_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.description.len > 0) alloc.free(row.description);
+        if (row.body_preview.len > 0) alloc.free(row.body_preview);
+        if (row.last_run_text.len > 0) alloc.free(row.last_run_text);
+    }
+    if (model.scripts_rows_data.len > 0) alloc.free(model.scripts_rows_data);
+    model.scripts_rows_data = &.{};
+}
+
+fn clearBroadcastViewRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.broadcast_rows_data) |row| {
+        if (row.server_id.len > 0) alloc.free(row.server_id);
+        if (row.server_name.len > 0) alloc.free(row.server_name);
+        if (row.status_label.len > 0) alloc.free(row.status_label);
+        if (row.exit_text.len > 0) alloc.free(row.exit_text);
+        if (row.output_preview.len > 0) alloc.free(row.output_preview);
+    }
+    if (model.broadcast_rows_data.len > 0) alloc.free(model.broadcast_rows_data);
+    model.broadcast_rows_data = &.{};
+}
+
+fn clearDeployProfileRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.deploy_profile_rows_data) |row| {
+        if (row.id.len > 0) alloc.free(row.id);
+        if (row.server_id.len > 0) alloc.free(row.server_id);
+        if (row.server_name.len > 0) alloc.free(row.server_name);
+        if (row.name.len > 0) alloc.free(row.name);
+        if (row.app_type.len > 0) alloc.free(row.app_type);
+        if (row.repo_branch.len > 0) alloc.free(row.repo_branch);
+        if (row.folder.len > 0) alloc.free(row.folder);
+        if (row.domain_port.len > 0) alloc.free(row.domain_port);
+    }
+    if (model.deploy_profile_rows_data.len > 0) alloc.free(model.deploy_profile_rows_data);
+    model.deploy_profile_rows_data = &.{};
+}
+
+fn clearDeployPlanRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.deploy_plan_rows_data) |row| {
+        if (row.label.len > 0) alloc.free(row.label);
+        if (row.mutation_class.len > 0) alloc.free(row.mutation_class);
+        if (row.command_preview.len > 0) alloc.free(row.command_preview);
+        if (row.status_label.len > 0) alloc.free(row.status_label);
+    }
+    if (model.deploy_plan_rows_data.len > 0) alloc.free(model.deploy_plan_rows_data);
+    model.deploy_plan_rows_data = &.{};
+}
+
+fn clearDeployIssueRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.deploy_issue_rows_data) |row| {
+        if (row.kind_label.len > 0) alloc.free(row.kind_label);
+        if (row.title.len > 0) alloc.free(row.title);
+        if (row.detail.len > 0) alloc.free(row.detail);
+    }
+    if (model.deploy_issue_rows_data.len > 0) alloc.free(model.deploy_issue_rows_data);
+    model.deploy_issue_rows_data = &.{};
+}
+
+fn clearDeployHistoryRows(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    for (model.deploy_history_rows_data) |row| {
+        if (row.app_name.len > 0) alloc.free(row.app_name);
+        if (row.action.len > 0) alloc.free(row.action);
+        if (row.status.len > 0) alloc.free(row.status);
+        if (row.time_text.len > 0) alloc.free(row.time_text);
+    }
+    if (model.deploy_history_rows_data.len > 0) alloc.free(model.deploy_history_rows_data);
+    model.deploy_history_rows_data = &.{};
+}
+
+fn clearDeployPreflightAndPlan(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    if (model.deploy_preflight_session) |*s| {
+        s.deinit(alloc);
+        model.deploy_preflight_session = null;
+    }
+    if (model.deploy_preflight_cmds) |*c| {
+        c.deinit(alloc);
+        model.deploy_preflight_cmds = null;
+    }
+    if (model.deploy_plan_preview) |*p| {
+        p.deinit(alloc);
+        model.deploy_plan_preview = null;
+    }
+    if (model.deploy_rollback_tracker) |*rb| {
+        rb.deinit(alloc);
+        model.deploy_rollback_tracker = null;
+    }
+    model.deploy_preflight_running = false;
+    model.deploy_preflight_ready = false;
+    model.deploy_preflight_status_len = 0;
+    model.deploy_run_active = false;
+    model.deploy_run_status_len = 0;
+    model.deploy_run_output_len = 0;
+    model.deploy_rollback_running = false;
+    model.deploy_rollback_status_len = 0;
+    model.deploy_step_states = [_]deploymod.StepState{.pending} ** 6;
+    clearDeployPlanRows(model);
+    clearDeployIssueRows(model);
+}
+
+fn deinitAutomationModelViews(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearScriptsViewRows(model);
+    model.scripts_list.deinit(alloc);
+    clearBroadcastViewRows(model);
+    clearDeployProfileRows(model);
+    model.deploy_profiles_list.deinit(alloc);
+    clearDeployPreflightAndPlan(model);
+    clearDeployHistoryRows(model);
+}
+
+fn selectedScriptId(model: *const Model) []const u8 {
+    return model.selected_script_id_buf[0..model.selected_script_id_len];
+}
+
+fn findSelectedScript(model: *const Model) ?*const scriptsmod.Script {
+    const sel = selectedScriptId(model);
+    if (sel.len > 0) {
+        for (model.scripts_list.items) |*sc| {
+            if (std.mem.eql(u8, sc.id, sel)) return sc;
+        }
+    }
+    if (model.scripts_list.items.len > 0) return &model.scripts_list.items[0];
+    return null;
+}
+
+fn rebuildScriptsViewRows(model: *Model) void {
+    clearScriptsViewRows(model);
+    const alloc = std.heap.page_allocator;
+    if (model.scripts_list.items.len == 0) {
+        model.selected_script_id_len = 0;
+        return;
+    }
+    const sel = findSelectedScript(model);
+    if (sel) |sc| {
+        copyIntoBuf(&model.selected_script_id_buf, &model.selected_script_id_len, sc.id);
+    }
+
+    var rows: std.ArrayList(ScriptViewRow) = .empty;
+    for (model.scripts_list.items, 0..) |sc, idx| {
+        var last_buf: [64]u8 = undefined;
+        const last_str = if (sc.run_count == 0)
+            "Never run"
+        else if (sc.last_run_at) |ts_ns| blk: {
+            var rel_buf: [32]u8 = undefined;
+            const rel = if (automation_io_ready or history_io_ready) formatTimestampRelative(app_io, ts_ns, &rel_buf) else "recently";
+            break :blk std.fmt.bufPrint(&last_buf, "{d} runs · {s}", .{ sc.run_count, rel }) catch "Run recorded";
+        } else std.fmt.bufPrint(&last_buf, "{d} runs", .{sc.run_count}) catch "Run recorded";
+
+        const desc = if (sc.description.len > 0) singleLinePreview(sc.description, 96) else singleLinePreview(sc.body, 72);
+        const body_prev = singleLinePreview(sc.body, 96);
+
+        rows.append(alloc, .{
+            .index = idx,
+            .id = alloc.dupe(u8, sc.id) catch &.{},
+            .name = alloc.dupe(u8, sc.name) catch &.{},
+            .description = alloc.dupe(u8, desc) catch &.{},
+            .body_preview = alloc.dupe(u8, body_prev) catch &.{},
+            .last_run_text = alloc.dupe(u8, last_str) catch &.{},
+            .run_count = sc.run_count,
+            .selected = std.mem.eql(u8, sc.id, selectedScriptId(model)),
+        }) catch {};
+    }
+    model.scripts_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+pub fn reloadScripts(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearScriptsViewRows(model);
+    model.scripts_list.deinit(alloc);
+    if (automation_io_ready) {
+        if (script_library) |*lib| {
+            model.scripts_list = lib.list(app_io) catch .{};
+        }
+    }
+    rebuildScriptsViewRows(model);
+}
+
+fn resetScriptEditor(model: *Model) void {
+    model.script_editor_open = false;
+    model.script_editor_confirm_delete = false;
+    model.script_editor_id_len = 0;
+    model.script_editor_name.clear();
+    model.script_editor_description.clear();
+    model.script_editor_body.clear();
+    model.script_editor_error_len = 0;
+}
+
+fn openNewScriptEditor(model: *Model) void {
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetScriptEditor(model);
+    model.script_editor_open = true;
+}
+
+fn openEditScriptEditor(model: *Model, index: usize) void {
+    if (index >= model.scripts_list.items.len) return;
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetScriptEditor(model);
+    const sc = &model.scripts_list.items[index];
+    copyIntoBuf(&model.script_editor_id_buf, &model.script_editor_id_len, sc.id);
+    model.script_editor_name.set(sc.name);
+    model.script_editor_description.set(sc.description);
+    model.script_editor_body.set(sc.body);
+    model.script_editor_open = true;
+}
+
+fn saveScriptFromEditor(model: *Model) void {
+    if (!automation_io_ready or script_library == null) {
+        copyIntoBuf(&model.script_editor_error_buf, &model.script_editor_error_len, "Script library is not initialized");
+        return;
+    }
+    const name = std.mem.trim(u8, model.script_editor_name.text(), " \t\r\n");
+    const desc = std.mem.trim(u8, model.script_editor_description.text(), " \t\r\n");
+    const body = model.script_editor_body.text();
+    if (name.len == 0) {
+        copyIntoBuf(&model.script_editor_error_buf, &model.script_editor_error_len, "Enter a script name");
+        return;
+    }
+    if (std.mem.trim(u8, body, " \t\r\n").len == 0) {
+        copyIntoBuf(&model.script_editor_error_buf, &model.script_editor_error_len, "Enter a shell script body");
+        return;
+    }
+
+    const edit_id: ?[]const u8 = if (model.script_editor_id_len > 0) model.script_editor_id_buf[0..model.script_editor_id_len] else null;
+    const lib = &(script_library.?);
+    var saved = lib.save(app_io, .{
+        .id = edit_id,
+        .name = name,
+        .description = desc,
+        .body = body,
+    }) catch |err| {
+        const msg = switch (err) {
+            error.MissingName, error.InvalidName, error.NameTooLong => "Script name is invalid",
+            error.EmptyBody, error.BodyTooLarge => "Script body is invalid or too large",
+            error.AmbiguousPlaceholder, error.InvalidPlaceholderName, error.UnterminatedPlaceholder => "Invalid {{placeholder}} syntax in shell body",
+            else => "Failed to save script",
+        };
+        copyIntoBuf(&model.script_editor_error_buf, &model.script_editor_error_len, msg);
+        return;
+    };
+    defer scriptsmod.deinit(std.heap.page_allocator, &saved);
+
+    copyIntoBuf(&model.selected_script_id_buf, &model.selected_script_id_len, saved.id);
+    recordAuditEvent(model, "scripts.save", saved.id, "", "ok", saved.name);
+    resetScriptEditor(model);
+    reloadScripts(model);
+    model.status_line = "Script saved";
+    showToast(model, "Script saved");
+    refreshShell(model);
+}
+
+fn deleteScriptFromEditor(model: *Model, confirm: bool) void {
+    if (model.script_editor_id_len == 0) return;
+    if (!confirm) {
+        model.script_editor_confirm_delete = true;
+        return;
+    }
+    if (!automation_io_ready or script_library == null) return;
+    const id = model.script_editor_id_buf[0..model.script_editor_id_len];
+    const lib = &(script_library.?);
+    _ = lib.delete(app_io, id) catch {
+        copyIntoBuf(&model.script_editor_error_buf, &model.script_editor_error_len, "Failed to delete script");
+        return;
+    };
+    recordAuditEvent(model, "scripts.delete", id, "", "ok", "Deleted saved script");
+    if (std.mem.eql(u8, selectedScriptId(model), id)) {
+        model.selected_script_id_len = 0;
+    }
+    resetScriptEditor(model);
+    reloadScripts(model);
+    model.status_line = "Script deleted";
+    showToast(model, "Script deleted");
+    refreshShell(model);
+}
+
+fn runSelectedScriptOnPane(model: *Model, pane_id: u64) void {
+    const sc = findSelectedScript(model) orelse {
+        showToast(model, "Select or create a script first");
+        return;
+    };
+    const tab_idx = findTabByPaneId(model, pane_id) orelse (if (model.has_active_tab()) model.active_tab else null) orelse {
+        showToast(model, "Open and connect a server first");
+        return;
+    };
+    const session = &model.tabs[tab_idx].session;
+    const conn = session.connection orelse {
+        copyIntoBuf(&model.script_run_error_buf, &model.script_run_error_len, "Connect to the server before running a script");
+        showToast(model, "Connect to the server first");
+        return;
+    };
+    if (session.state != .ready) {
+        copyIntoBuf(&model.script_run_error_buf, &model.script_run_error_len, "Wait for SSH connection to finish");
+        showToast(model, "Server is not connected");
+        return;
+    }
+
+    const alloc = std.heap.page_allocator;
+    var prepared = ops_automation.buildScriptCommand(alloc, sc.body, &.{}, null) catch |err| {
+        const msg = switch (err) {
+            error.MissingVariable => "Script has unresolved {{variables}}",
+            error.AmbiguousPlaceholder, error.InvalidPlaceholderName, error.UnterminatedPlaceholder => "Script template syntax error",
+            else => "Failed to prepare script command",
+        };
+        copyIntoBuf(&model.script_run_error_buf, &model.script_run_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+    defer prepared.deinit(alloc);
+
+    const key = conn.sendOpsCmd(.script_run, sc.id, prepared.exec_command, ops_automation.max_target_output_bytes) catch |err| {
+        const msg = if (err == error.Busy) "Another remote command is already running on this server" else "Cannot start script command";
+        copyIntoBuf(&model.script_run_error_buf, &model.script_run_error_len, msg);
+        showToast(model, msg);
+        return;
+    };
+
+    const server = findServer(model, model.tabs[tab_idx].server_id);
+    model.script_run_active = true;
+    model.script_run_pending_key = key;
+    model.script_run_pane_id = session.terminal_key;
+    copyIntoBuf(&model.script_run_script_name_buf, &model.script_run_script_name_len, sc.name);
+    copyIntoBuf(&model.script_run_server_name_buf, &model.script_run_server_name_len, server.name);
+    var hdr_buf: [256]u8 = undefined;
+    const hdr = std.fmt.bufPrint(&hdr_buf, "{s} on {s}", .{ sc.name, server.name }) catch sc.name;
+    copyIntoBuf(&model.script_run_header_buf, &model.script_run_header_len, hdr);
+    copyIntoBuf(&model.script_run_status_buf, &model.script_run_status_len, "Running...");
+    copyIntoBuf(&model.script_run_command_buf, &model.script_run_command_len, prepared.redacted_command);
+    model.script_run_exit_code = null;
+    model.script_run_ok_flag = false;
+    model.script_run_failed_flag = false;
+    model.script_run_output_len = 0;
+    model.script_run_error_len = 0;
+
+    if (automation_io_ready) {
+        if (script_library) |*lib| {
+            lib.recordRun(app_io, sc.id);
+            reloadScripts(model);
+        }
+    }
+    model.status_line = "Running script...";
+    refreshShell(model);
+}
+
+fn handleScriptRunResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const server_id = model.tabs[tab_index].server_id;
+    const cmd_text = if (model.script_run_command_len > 0)
+        model.script_run_command_buf[0..model.script_run_command_len]
+    else
+        resp.item_id;
+
+    if (model.script_run_active and resp.key == model.script_run_pending_key) {
+        model.script_run_active = false;
+        model.script_run_pending_key = 0;
+        copyIntoBuf(&model.script_run_output_buf, &model.script_run_output_len, resp.output);
+        if (resp.ok) {
+            model.script_run_exit_code = resp.exit_code;
+            model.script_run_ok_flag = resp.exit_code == 0;
+            model.script_run_failed_flag = resp.exit_code != 0;
+            var st_buf: [96]u8 = undefined;
+            const st = std.fmt.bufPrint(&st_buf, "Exit {d}", .{resp.exit_code}) catch "Completed";
+            copyIntoBuf(&model.script_run_status_buf, &model.script_run_status_len, st);
+            model.script_run_error_len = 0;
+        } else {
+            model.script_run_exit_code = null;
+            model.script_run_ok_flag = false;
+            model.script_run_failed_flag = true;
+            const err_msg = if (resp.error_text.len > 0) resp.error_text else "Script execution failed";
+            copyIntoBuf(&model.script_run_status_buf, &model.script_run_status_len, "Failed");
+            copyIntoBuf(&model.script_run_error_buf, &model.script_run_error_len, err_msg);
+        }
+    }
+
+    const snippet = singleLinePreview(if (resp.output.len > 0) resp.output else resp.error_text, 160);
+    recordHistoryCommand(model, .{
+        .server_id = server_id,
+        .kind = "script",
+        .command = cmd_text,
+        .exit = if (resp.ok) resp.exit_code else null,
+        .output_snippet = snippet,
+    });
+    recordAuditEvent(
+        model,
+        "scripts.run",
+        server_id,
+        cmd_text,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        model.script_run_script_name_buf[0..model.script_run_script_name_len],
+    );
+    showToast(model, if (resp.ok and resp.exit_code == 0) "Script finished (exit 0)" else "Script finished with errors");
+}
+
+fn findConnectedTabForServer(model: *const Model, server_id: []const u8) ?usize {
+    for (0..model.tabs_len) |i| {
+        if (std.mem.eql(u8, model.tabs[i].server_id, server_id) and
+            model.tabs[i].session.state == .ready and
+            model.tabs[i].session.connection != null)
+        {
+            return i;
+        }
+    }
+    return null;
+}
+
+fn rebuildBroadcastView(model: *Model) void {
+    clearBroadcastViewRows(model);
+    const mgr = &(broadcast_manager orelse {
+        model.broadcast_running = false;
+        model.broadcast_summary_len = 0;
+        return;
+    });
+    const job = mgr.getJob(model.active_broadcast_job_id) orelse {
+        model.broadcast_running = false;
+        model.broadcast_summary_len = 0;
+        return;
+    };
+
+    const sum = job.summary();
+    model.broadcast_running = !sum.all_terminal;
+    copyIntoBuf(&model.broadcast_script_name_buf, &model.broadcast_script_name_len, job.script_name);
+    var sum_buf: [160]u8 = undefined;
+    const sum_str = std.fmt.bufPrint(
+        &sum_buf,
+        "{d} total · {d} ok · {d} running · {d} failed · {d} skipped · {d} canceled",
+        .{ sum.total, sum.ok, sum.running + sum.checking + sum.pending, sum.failed, sum.skipped, sum.canceled },
+    ) catch "Broadcast active";
+    copyIntoBuf(&model.broadcast_summary_buf, &model.broadcast_summary_len, sum_str);
+
+    const alloc = std.heap.page_allocator;
+    var rows: std.ArrayList(BroadcastTargetViewRow) = .empty;
+    for (job.targets, 0..) |*t, idx| {
+        var exit_buf: [24]u8 = undefined;
+        const exit_str = if (t.exit_code) |code|
+            (std.fmt.bufPrint(&exit_buf, "exit {d}", .{code}) catch "")
+        else
+            "";
+        const preview_src = if (t.stdout.items.len > 0)
+            t.stdout.items
+        else if (t.stderr.items.len > 0)
+            t.stderr.items
+        else
+            t.error_text;
+        const preview = singleLinePreview(preview_src, 140);
+
+        rows.append(alloc, .{
+            .index = idx,
+            .server_id = alloc.dupe(u8, t.server_id) catch &.{},
+            .server_name = alloc.dupe(u8, t.server_name) catch &.{},
+            .status_label = alloc.dupe(u8, t.status.label()) catch &.{},
+            .exit_text = alloc.dupe(u8, exit_str) catch &.{},
+            .output_preview = alloc.dupe(u8, preview) catch &.{},
+            .is_running = t.status == .running or t.status == .checking or t.status == .pending,
+            .is_ok = t.status == .ok,
+            .is_failed = t.status == .failed,
+            .is_canceled = t.status == .canceled or t.status == .skipped,
+            .has_output = preview.len > 0,
+        }) catch {};
+    }
+    model.broadcast_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn pumpBroadcastJob(model: *Model) void {
+    if (model.active_broadcast_job_id == 0) return;
+    const mgr = &(broadcast_manager orelse return);
+    const job = mgr.getJob(model.active_broadcast_job_id) orelse return;
+    if (job.canceled) return;
+
+    const alloc = std.heap.page_allocator;
+    const now_ms = automationNowMs();
+    var dispatched_any = false;
+
+    for (job.targets) |*target| {
+        if (target.status != .pending) continue;
+        if (job.inFlightCount() >= job.max_concurrent) break;
+        const tab_idx = findConnectedTabForServer(model, target.server_id) orelse {
+            _ = job.skipTarget(alloc, target.server_id, "server offline", now_ms) catch {};
+            dispatched_any = true;
+            continue;
+        };
+        const conn = model.tabs[tab_idx].session.connection orelse {
+            _ = job.skipTarget(alloc, target.server_id, "server offline", now_ms) catch {};
+            dispatched_any = true;
+            continue;
+        };
+        if (conn.isOpsCmdBusy()) continue;
+
+        var item_buf: [128]u8 = undefined;
+        const item_id = std.fmt.bufPrint(&item_buf, "{d}:{s}", .{ job.id, target.server_id }) catch continue;
+        _ = conn.sendOpsCmd(.broadcast_run, item_id, job.exec_command, ops_automation.max_target_output_bytes) catch continue;
+        _ = job.markRunning(target.server_id, now_ms);
+        dispatched_any = true;
+    }
+
+    if (dispatched_any) {
+        mgr.syncCoreRun(job.id);
+        rebuildBroadcastView(model);
+    }
+}
+
+fn startBroadcastForSelectedScript(model: *Model) void {
+    const sc = findSelectedScript(model) orelse {
+        showToast(model, "Select or create a script first");
+        return;
+    };
+    const alloc = std.heap.page_allocator;
+    var specs: std.ArrayList(ops_automation.BroadcastTargetSpec) = .empty;
+    defer specs.deinit(alloc);
+
+    if (model.servers.len > 0) {
+        for (model.servers) |srv| {
+            specs.append(alloc, .{ .server_id = srv.id, .server_name = srv.name }) catch {};
+        }
+    } else {
+        for (0..model.tabs_len) |i| {
+            const sid = model.tabs[i].server_id;
+            const srv = findServer(model, sid);
+            specs.append(alloc, .{ .server_id = sid, .server_name = srv.name }) catch {};
+        }
+    }
+
+    if (specs.items.len == 0) {
+        showToast(model, "Add a server first to broadcast");
+        return;
+    }
+
+    const mgr = ensureBroadcastManager();
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (automation_io_ready or history_io_ready) app_io else fallback_io.io();
+
+    const job_id = mgr.planDirect(io, sc.id, sc.name, sc.body, &.{}, specs.items, null) catch |err| {
+        const msg = switch (err) {
+            error.NoServers => "No target servers available",
+            error.TooManyActiveRuns => "Too many active broadcasts running",
+            error.MissingVariable => "Script has unresolved {{variables}}",
+            else => "Failed to start broadcast",
+        };
+        showToast(model, msg);
+        return;
+    };
+
+    model.active_broadcast_job_id = job_id;
+    if (automation_io_ready) {
+        if (script_library) |*lib| {
+            lib.recordRun(app_io, sc.id);
+            reloadScripts(model);
+        }
+    }
+    recordAuditEvent(model, "broadcast.start", "fleet", sc.name, "ok", "Started multi-server broadcast");
+    pumpBroadcastJob(model);
+    rebuildBroadcastView(model);
+    model.status_line = "Broadcast started";
+    showToast(model, "Broadcast started across fleet");
+    refreshShell(model);
+}
+
+fn cancelActiveBroadcast(model: *Model) void {
+    if (model.active_broadcast_job_id == 0) return;
+    const mgr = &(broadcast_manager orelse return);
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (automation_io_ready or history_io_ready) app_io else fallback_io.io();
+
+    const canceled_count = mgr.cancelJob(io, model.active_broadcast_job_id) catch 0;
+    recordAuditEvent(model, "broadcast.cancel", "fleet", model.broadcast_script_name(), "ok", "Broadcast canceled");
+    rebuildBroadcastView(model);
+    var msg_buf: [64]u8 = undefined;
+    const msg = std.fmt.bufPrint(&msg_buf, "Broadcast canceled ({d} targets)", .{canceled_count}) catch "Broadcast canceled";
+    model.status_line = "Broadcast canceled";
+    showToast(model, msg);
+    refreshShell(model);
+}
+
+fn handleBroadcastRunResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const mgr = &(broadcast_manager orelse return);
+    const sep = std.mem.indexOfScalar(u8, resp.item_id, ':') orelse return;
+    const job_id = std.fmt.parseInt(u32, resp.item_id[0..sep], 10) catch return;
+    const server_id = resp.item_id[sep + 1 ..];
+    const job = mgr.getJob(job_id) orelse return;
+
+    const alloc = std.heap.page_allocator;
+    const now_ms = automationNowMs();
+    if (resp.output.len > 0) {
+        job.appendStdout(alloc, server_id, resp.output) catch {};
+    }
+    if (resp.ok) {
+        _ = job.completeTarget(alloc, server_id, resp.exit_code, "", now_ms) catch {};
+    } else {
+        const err_msg = if (resp.error_text.len > 0) resp.error_text else "Broadcast target failed";
+        _ = job.failTarget(alloc, server_id, null, err_msg, now_ms) catch {};
+    }
+    mgr.syncCoreRun(job_id);
+
+    const snippet = singleLinePreview(if (resp.output.len > 0) resp.output else resp.error_text, 160);
+    recordHistoryCommand(model, .{
+        .server_id = if (server_id.len > 0) server_id else model.tabs[tab_index].server_id,
+        .kind = "broadcast",
+        .command = job.redacted_command,
+        .exit = if (resp.ok) resp.exit_code else null,
+        .output_snippet = snippet,
+    });
+    recordAuditEvent(
+        model,
+        "broadcast.target",
+        server_id,
+        job.redacted_command,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        job.script_name,
+    );
+
+    pumpBroadcastJob(model);
+    rebuildBroadcastView(model);
+}
+
+// --- Deployment (07) wiring ------------------------------------------------
+
+fn selectedDeployId(model: *const Model) []const u8 {
+    return model.selected_deploy_id_buf[0..model.selected_deploy_id_len];
+}
+
+fn findSelectedDeployProfile(model: *const Model) ?*const deploymod.App {
+    const sel = selectedDeployId(model);
+    if (sel.len > 0) {
+        for (model.deploy_profiles_list.items) |*app| {
+            if (std.mem.eql(u8, app.id, sel)) return app;
+        }
+    }
+    if (model.deploy_profiles_list.items.len > 0) return &model.deploy_profiles_list.items[0];
+    return null;
+}
+
+fn appTypeDisplayLabel(app: *const deploymod.App) []const u8 {
+    return switch (app.runtime.type) {
+        .static, .react => "static",
+        .next => "next",
+        .node => if (app.runtime.start_command.len > 0) "custom" else "node",
+    };
+}
+
+fn stepStateLabel(state: deploymod.StepState) []const u8 {
+    return switch (state) {
+        .pending => "Pending",
+        .running => "Running",
+        .cancel_requested => "Canceling",
+        .canceled => "Canceled",
+        .success => "Done",
+        .failed => "Failed",
+        .skipped => "Skipped",
+    };
+}
+
+fn rebuildDeployPlanRowsFromPreview(model: *Model) void {
+    clearDeployPlanRows(model);
+    clearDeployIssueRows(model);
+    const preview = &(model.deploy_plan_preview orelse return);
+    const alloc = std.heap.page_allocator;
+
+    var steps: std.ArrayList(DeployPlanStepViewRow) = .empty;
+    for (preview.steps, 0..) |step, idx| {
+        const state = if (idx < model.deploy_step_states.len)
+            (if (step.skipped and model.deploy_step_states[idx] == .pending) .skipped else model.deploy_step_states[idx])
+        else if (step.skipped)
+            deploymod.StepState.skipped
+        else
+            deploymod.StepState.pending;
+        const cmd_preview = if (step.skipped)
+            (if (step.skip_reason.len > 0) step.skip_reason else "Skipped")
+        else
+            singleLinePreview(step.command, 140);
+
+        steps.append(alloc, .{
+            .index = idx,
+            .label = alloc.dupe(u8, step.label) catch &.{},
+            .mutation_class = alloc.dupe(u8, @tagName(step.class)) catch &.{},
+            .command_preview = alloc.dupe(u8, cmd_preview) catch &.{},
+            .status_label = alloc.dupe(u8, stepStateLabel(state)) catch &.{},
+            .is_running = state == .running,
+            .is_ok = state == .success,
+            .is_failed = state == .failed,
+            .is_skipped = state == .skipped or state == .canceled,
+        }) catch {};
+    }
+    model.deploy_plan_rows_data = steps.toOwnedSlice(alloc) catch &.{};
+
+    var issues: std.ArrayList(DeployIssueViewRow) = .empty;
+    for (preview.blockers) |b| {
+        issues.append(alloc, .{
+            .index = issues.items.len,
+            .kind_label = alloc.dupe(u8, "Blocker") catch &.{},
+            .title = alloc.dupe(u8, b.id) catch &.{},
+            .detail = alloc.dupe(u8, b.message) catch &.{},
+            .is_blocker = true,
+        }) catch {};
+    }
+    for (preview.warnings) |w| {
+        issues.append(alloc, .{
+            .index = issues.items.len,
+            .kind_label = alloc.dupe(u8, "Warning") catch &.{},
+            .title = alloc.dupe(u8, w.id) catch &.{},
+            .detail = alloc.dupe(u8, w.message) catch &.{},
+            .is_warning = true,
+        }) catch {};
+    }
+    for (preview.approvals) |a| {
+        issues.append(alloc, .{
+            .index = issues.items.len,
+            .kind_label = alloc.dupe(u8, "Approval") catch &.{},
+            .title = alloc.dupe(u8, a.label) catch &.{},
+            .detail = alloc.dupe(u8, a.detail) catch &.{},
+            .is_approval = true,
+        }) catch {};
+    }
+    model.deploy_issue_rows_data = issues.toOwnedSlice(alloc) catch &.{};
+}
+
+fn reloadDeployHistory(model: *Model, app_id: ?[]const u8) void {
+    clearDeployHistoryRows(model);
+    if (!automation_io_ready) return;
+    const store = &(deployment_store orelse return);
+    const alloc = std.heap.page_allocator;
+    var hist = store.listHistory(app_io, app_id) catch return;
+    defer hist.deinit(alloc);
+
+    var rows: std.ArrayList(DeployHistoryViewRow) = .empty;
+    var i: usize = hist.items.len;
+    while (i > 0) {
+        i -= 1;
+        const rec = &hist.items[i];
+        var time_buf: [32]u8 = undefined;
+        const ts_ns: i64 = rec.started_at_ms *| std.time.ns_per_ms;
+        const time_str = formatTimestampRelative(app_io, ts_ns, &time_buf);
+        var app_label: []const u8 = rec.app_id;
+        for (model.deploy_profiles_list.items) |*a| {
+            if (std.mem.eql(u8, a.id, rec.app_id)) {
+                app_label = a.name;
+                break;
+            }
+        }
+        rows.append(alloc, .{
+            .index = rows.items.len,
+            .app_name = alloc.dupe(u8, app_label) catch &.{},
+            .action = alloc.dupe(u8, rec.action) catch &.{},
+            .status = alloc.dupe(u8, rec.status.jsonName()) catch &.{},
+            .time_text = alloc.dupe(u8, time_str) catch &.{},
+            .is_ok = rec.status == .done,
+            .is_failed = rec.status == .failed or rec.status == .interrupted,
+        }) catch {};
+        if (rows.items.len >= 10) break;
+    }
+    model.deploy_history_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+}
+
+fn syncSelectedDeployPreview(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    const app = findSelectedDeployProfile(model) orelse {
+        model.selected_deploy_id_len = 0;
+        model.selected_deploy_meta_len = 0;
+        clearDeployPreflightAndPlan(model);
+        clearDeployHistoryRows(model);
+        return;
+    };
+
+    copyIntoBuf(&model.selected_deploy_id_buf, &model.selected_deploy_id_len, app.id);
+    var meta_buf: [256]u8 = undefined;
+    const srv_name = resolveServerLabel(model, app.server_id);
+    const domain = if (app.domains.len > 0) app.domains[0] else "no domain";
+    const meta = std.fmt.bufPrint(
+        &meta_buf,
+        "{s} · {s} · {s} ({s}) · {s}:{d}",
+        .{ srv_name, appTypeDisplayLabel(app), app.folder, app.repo.branch, domain, app.app_port },
+    ) catch app.folder;
+    copyIntoBuf(&model.selected_deploy_meta_buf, &model.selected_deploy_meta_len, meta);
+
+    // If the currently cached plan preview belongs to a different app, rebuild offline preview.
+    const same_app = if (model.deploy_plan_preview) |*p| std.mem.eql(u8, p.app_id, app.id) else false;
+    if (!same_app) {
+        clearDeployPreflightAndPlan(model);
+        if (ops_automation.previewFromProfile(alloc, app)) |preview| {
+            model.deploy_plan_preview = preview;
+            for (model.deploy_plan_preview.?.steps, 0..) |step, idx| {
+                if (idx < model.deploy_step_states.len) {
+                    model.deploy_step_states[idx] = if (step.skipped) .skipped else .pending;
+                }
+            }
+            rebuildDeployPlanRowsFromPreview(model);
+        } else |_| {}
+    }
+    reloadDeployHistory(model, app.id);
+}
+
+pub fn reloadDeployProfiles(model: *Model) void {
+    const alloc = std.heap.page_allocator;
+    clearDeployProfileRows(model);
+    model.deploy_profiles_list.deinit(alloc);
+
+    const server_filter: ?[]const u8 = if (model.has_active_tab() and model.route == .deploy and model.selected.len > 0)
+        model.selected
+    else
+        null;
+
+    if (automation_io_ready) {
+        if (deployment_store) |*store| {
+            model.deploy_profiles_list = store.listProfiles(app_io, server_filter) catch .{};
+        }
+    }
+
+    var rows: std.ArrayList(DeployProfileViewRow) = .empty;
+    const sel = findSelectedDeployProfile(model);
+    if (sel) |app| {
+        copyIntoBuf(&model.selected_deploy_id_buf, &model.selected_deploy_id_len, app.id);
+    } else {
+        model.selected_deploy_id_len = 0;
+    }
+
+    for (model.deploy_profiles_list.items, 0..) |*app, idx| {
+        var repo_buf: [160]u8 = undefined;
+        const repo_branch = std.fmt.bufPrint(&repo_buf, "{s} ({s})", .{ singleLinePreview(app.repo.url, 48), app.repo.branch }) catch app.repo.branch;
+        var dom_buf: [160]u8 = undefined;
+        const dom_port = if (app.domains.len > 0)
+            (std.fmt.bufPrint(&dom_buf, "{s} · :{d}", .{ app.domains[0], app.app_port }) catch app.domains[0])
+        else
+            (std.fmt.bufPrint(&dom_buf, "port :{d}", .{app.app_port}) catch "");
+
+        rows.append(alloc, .{
+            .index = idx,
+            .id = alloc.dupe(u8, app.id) catch &.{},
+            .server_id = alloc.dupe(u8, app.server_id) catch &.{},
+            .server_name = alloc.dupe(u8, resolveServerLabel(model, app.server_id)) catch &.{},
+            .name = alloc.dupe(u8, app.name) catch &.{},
+            .app_type = alloc.dupe(u8, appTypeDisplayLabel(app)) catch &.{},
+            .repo_branch = alloc.dupe(u8, repo_branch) catch &.{},
+            .folder = alloc.dupe(u8, app.folder) catch &.{},
+            .domain_port = alloc.dupe(u8, dom_port) catch &.{},
+            .selected = std.mem.eql(u8, app.id, selectedDeployId(model)),
+        }) catch {};
+    }
+    model.deploy_profile_rows_data = rows.toOwnedSlice(alloc) catch &.{};
+    syncSelectedDeployPreview(model);
+}
+
+fn resetDeployEditor(model: *Model) void {
+    model.deploy_editor_open = false;
+    model.deploy_editor_confirm_delete = false;
+    model.deploy_editor_id_len = 0;
+    model.deploy_editor_server_id_len = 0;
+    model.deploy_editor_type = 0;
+    model.deploy_editor_name.clear();
+    model.deploy_editor_repo.clear();
+    model.deploy_editor_branch.clear();
+    model.deploy_editor_folder.clear();
+    model.deploy_editor_domain.clear();
+    model.deploy_editor_port.clear();
+    model.deploy_editor_build.clear();
+    model.deploy_editor_start.clear();
+    model.deploy_editor_error_len = 0;
+}
+
+fn openNewDeployEditor(model: *Model) void {
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetDeployEditor(model);
+    const sid = if (model.selected.len > 0) model.selected else if (model.servers.len > 0) model.servers[0].id else "local";
+    copyIntoBuf(&model.deploy_editor_server_id_buf, &model.deploy_editor_server_id_len, sid);
+    model.deploy_editor_type = 0;
+    model.deploy_editor_branch.set("main");
+    model.deploy_editor_port.set("3000");
+    model.deploy_editor_start.set("index.js");
+    model.deploy_editor_open = true;
+}
+
+fn openEditDeployEditor(model: *Model) void {
+    const app = findSelectedDeployProfile(model) orelse {
+        showToast(model, "Select a deployment profile first");
+        return;
+    };
+    closeWorkspaceMenus(model);
+    model.palette_open = false;
+    resetDeployEditor(model);
+    copyIntoBuf(&model.deploy_editor_id_buf, &model.deploy_editor_id_len, app.id);
+    copyIntoBuf(&model.deploy_editor_server_id_buf, &model.deploy_editor_server_id_len, app.server_id);
+    model.deploy_editor_name.set(app.name);
+    model.deploy_editor_repo.set(app.repo.url);
+    model.deploy_editor_branch.set(app.repo.branch);
+    model.deploy_editor_folder.set(app.folder);
+    if (app.domains.len > 0) model.deploy_editor_domain.set(app.domains[0]);
+    var port_buf: [16]u8 = undefined;
+    model.deploy_editor_port.set(std.fmt.bufPrint(&port_buf, "{d}", .{app.app_port}) catch "3000");
+    model.deploy_editor_build.set(app.runtime.build);
+    if (app.runtime.type == .static or app.runtime.type == .react) {
+        model.deploy_editor_type = 1;
+        model.deploy_editor_start.set(app.runtime.build_folder);
+    } else if (app.runtime.start_command.len > 0) {
+        model.deploy_editor_type = 2;
+        model.deploy_editor_start.set(app.runtime.start_command);
+    } else {
+        model.deploy_editor_type = 0;
+        model.deploy_editor_start.set(app.runtime.entry);
+    }
+    model.deploy_editor_open = true;
+}
+
+fn saveDeployFromEditor(model: *Model) void {
+    if (!automation_io_ready or deployment_store == null) {
+        copyIntoBuf(&model.deploy_editor_error_buf, &model.deploy_editor_error_len, "Deployment store is not initialized");
+        return;
+    }
+    const name = std.mem.trim(u8, model.deploy_editor_name.text(), " \t\r\n");
+    const repo_url = std.mem.trim(u8, model.deploy_editor_repo.text(), " \t\r\n");
+    const branch_raw = std.mem.trim(u8, model.deploy_editor_branch.text(), " \t\r\n");
+    const branch = if (branch_raw.len > 0) branch_raw else "main";
+    const folder = std.mem.trim(u8, model.deploy_editor_folder.text(), " \t\r\n");
+    const domain = std.mem.trim(u8, model.deploy_editor_domain.text(), " \t\r\n");
+    const port_raw = std.mem.trim(u8, model.deploy_editor_port.text(), " \t\r\n");
+    const build_cmd = std.mem.trim(u8, model.deploy_editor_build.text(), " \t\r\n");
+    const start_raw = std.mem.trim(u8, model.deploy_editor_start.text(), " \t\r\n");
+
+    const port = if (port_raw.len == 0) @as(u16, 3000) else (std.fmt.parseInt(u16, port_raw, 10) catch {
+        copyIntoBuf(&model.deploy_editor_error_buf, &model.deploy_editor_error_len, "Enter a valid port number");
+        return;
+    });
+
+    const transport: []const u8 = if (std.mem.startsWith(u8, repo_url, "git@") or std.mem.startsWith(u8, repo_url, "ssh://"))
+        "ssh"
+    else
+        "https";
+
+    const server_id = if (model.deploy_editor_server_id_len > 0)
+        model.deploy_editor_server_id_buf[0..model.deploy_editor_server_id_len]
+    else if (model.selected.len > 0)
+        model.selected
+    else if (model.servers.len > 0)
+        model.servers[0].id
+    else
+        "local";
+
+    const edit_id: ?[]const u8 = if (model.deploy_editor_id_len > 0) model.deploy_editor_id_buf[0..model.deploy_editor_id_len] else null;
+    var domain_arr = [_][]const u8{domain};
+    const domains: []const []const u8 = if (domain.len > 0) domain_arr[0..1] else &.{};
+
+    const runtime_input: deploymod.RuntimeInput = switch (model.deploy_editor_type) {
+        1 => .{
+            .node_version = "22",
+            .type = "static",
+            .package_manager = "auto",
+            .build = build_cmd,
+            .build_folder = if (start_raw.len > 0) start_raw else "dist",
+        },
+        2 => .{
+            .node_version = "22",
+            .type = "node",
+            .package_manager = "auto",
+            .build = build_cmd,
+            .start_command = if (start_raw.len > 0) start_raw else "npm start",
+        },
+        else => .{
+            .node_version = "22",
+            .type = "node",
+            .package_manager = "auto",
+            .build = build_cmd,
+            .entry = if (start_raw.len > 0) start_raw else "index.js",
+        },
+    };
+
+    const store = &(deployment_store.?);
+    var saved = store.saveProfile(app_io, .{
+        .id = edit_id,
+        .server_id = server_id,
+        .name = name,
+        .folder = folder,
+        .repo = .{
+            .url = repo_url,
+            .transport = transport,
+            .branch = branch,
+        },
+        .runtime = runtime_input,
+        .domains = domains,
+        .app_port = port,
+    }) catch |err| {
+        const msg = switch (err) {
+            error.MissingName, error.InvalidName => "Enter a valid app name",
+            error.MissingFolder, error.InvalidFolder => "Remote folder must be an absolute path without trailing slash (e.g. /srv/app)",
+            error.InvalidRepo, error.InvalidTransport, error.UnsupportedTransport => "Enter a valid https:// or ssh/git@ repository URL",
+            error.InvalidBranch => "Enter a valid Git branch",
+            error.InvalidDomain => "Enter a valid domain name (e.g. app.example.com)",
+            error.InvalidPort => "Enter a valid app port (1-65535)",
+            error.MissingEntry, error.InvalidEntry => "Enter a relative entry path (e.g. index.js)",
+            error.MissingBuildFolder, error.InvalidBuildFolder => "Enter a relative build folder (e.g. dist)",
+            else => "Failed to save deployment profile",
+        };
+        copyIntoBuf(&model.deploy_editor_error_buf, &model.deploy_editor_error_len, msg);
+        return;
+    };
+    defer deploymod.deinit(std.heap.page_allocator, &saved);
+
+    copyIntoBuf(&model.selected_deploy_id_buf, &model.selected_deploy_id_len, saved.id);
+    clearDeployPreflightAndPlan(model);
+    recordAuditEvent(model, "deploy.save_app", server_id, "", "ok", saved.name);
+    resetDeployEditor(model);
+    reloadDeployProfiles(model);
+    model.status_line = "Deployment profile saved";
+    showToast(model, "Deployment profile saved");
+    refreshShell(model);
+}
+
+fn deleteDeployFromEditor(model: *Model, confirm: bool) void {
+    if (model.deploy_editor_id_len == 0) return;
+    if (!confirm) {
+        model.deploy_editor_confirm_delete = true;
+        return;
+    }
+    if (!automation_io_ready or deployment_store == null) return;
+    const id = model.deploy_editor_id_buf[0..model.deploy_editor_id_len];
+    const store = &(deployment_store.?);
+    _ = store.deleteProfile(app_io, id) catch {
+        copyIntoBuf(&model.deploy_editor_error_buf, &model.deploy_editor_error_len, "Failed to delete deployment profile");
+        return;
+    };
+    recordAuditEvent(model, "deploy.delete_app", id, "", "ok", "Deleted deployment profile");
+    if (std.mem.eql(u8, selectedDeployId(model), id)) {
+        model.selected_deploy_id_len = 0;
+    }
+    clearDeployPreflightAndPlan(model);
+    resetDeployEditor(model);
+    reloadDeployProfiles(model);
+    model.status_line = "Deployment profile deleted";
+    showToast(model, "Deployment profile deleted");
+    refreshShell(model);
+}
+
+fn resolveDeployConnectionTab(model: *const Model, app: *const deploymod.App) ?usize {
+    if (findConnectedTabForServer(model, app.server_id)) |idx| return idx;
+    if (model.has_active_tab()) {
+        const s = &model.tabs[model.active_tab].session;
+        if (s.state == .ready and s.connection != null) return model.active_tab;
+    }
+    return null;
+}
+
+fn dispatchPreflightProbe(model: *Model, probe_idx: usize) void {
+    const cmds = &(model.deploy_preflight_cmds orelse return);
+    if (probe_idx >= preflightmod.probe_count) return;
+    const tab_idx = findTabByPaneId(model, model.deploy_preflight_pane_id) orelse {
+        model.deploy_preflight_running = false;
+        copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, "Connection closed during preflight");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse {
+        model.deploy_preflight_running = false;
+        copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, "Connection closed during preflight");
+        return;
+    };
+
+    var id_buf: [16]u8 = undefined;
+    const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{probe_idx}) catch "0";
+    _ = conn.sendOpsCmd(.deploy_preflight, id_str, cmds.commands[probe_idx], preflightmod.max_probe_output) catch {
+        model.deploy_preflight_running = false;
+        copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, "Failed to dispatch preflight probe");
+        return;
+    };
+    model.deploy_preflight_probe_index = probe_idx;
+    var st_buf: [96]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Running preflight probe {d}/{d}...", .{ probe_idx + 1, preflightmod.probe_count }) catch "Running preflight...";
+    copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, st);
+}
+
+fn startDeployPreflight(model: *Model) void {
+    const app = findSelectedDeployProfile(model) orelse {
+        showToast(model, "Select or create a deployment profile first");
+        return;
+    };
+    const tab_idx = resolveDeployConnectionTab(model, app) orelse {
+        copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, "Connect to the server before running preflight");
+        showToast(model, "Connect to the server first");
+        return;
+    };
+
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (automation_io_ready or history_io_ready) app_io else fallback_io.io();
+
+    const cmds = ops_automation.generatePreflightCommands(alloc, app) catch {
+        showToast(model, "Failed to generate preflight probes");
+        return;
+    };
+    const session = ops_automation.PreflightSession.init(alloc, io, preflight_next_id, app) catch {
+        var c = cmds;
+        c.deinit(alloc);
+        showToast(model, "Failed to start preflight session");
+        return;
+    };
+    preflight_next_id +%= 1;
+
+    if (model.deploy_preflight_session) |*old| old.deinit(alloc);
+    if (model.deploy_preflight_cmds) |*old| old.deinit(alloc);
+    model.deploy_preflight_session = session;
+    model.deploy_preflight_cmds = cmds;
+    model.deploy_preflight_running = true;
+    model.deploy_preflight_ready = false;
+    model.deploy_preflight_pane_id = model.tabs[tab_idx].session.terminal_key;
+
+    dispatchPreflightProbe(model, 0);
+    model.status_line = "Running preflight check...";
+    refreshShell(model);
+}
+
+fn handleDeployPreflightResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const session = &(model.deploy_preflight_session orelse return);
+    const probe_idx = std.fmt.parseInt(usize, resp.item_id, 10) catch model.deploy_preflight_probe_index;
+    if (probe_idx >= preflightmod.probe_count) return;
+    const alloc = std.heap.page_allocator;
+    const probe_id: preflightmod.ProbeId = @enumFromInt(probe_idx);
+
+    session.recordProbeOutput(alloc, probe_id, if (resp.ok) resp.exit_code else -1, resp.output) catch {};
+
+    if (probe_idx + 1 < preflightmod.probe_count) {
+        dispatchPreflightProbe(model, probe_idx + 1);
+        return;
+    }
+
+    model.deploy_preflight_running = false;
+    const sum = session.finalize(alloc) catch {
+        copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, "Preflight derivation failed");
+        return;
+    };
+    model.deploy_preflight_ready = sum.ready_to_deploy;
+
+    var st_buf: [160]u8 = undefined;
+    const st = std.fmt.bufPrint(
+        &st_buf,
+        "{s} ({s}) · {d} blockers · {d} warnings · {d} approvals",
+        .{ if (sum.ready_to_deploy) "Ready" else "Blocked", sum.action, sum.blocker_count, sum.warning_count, sum.approval_count },
+    ) catch "Preflight complete";
+    copyIntoBuf(&model.deploy_preflight_status_buf, &model.deploy_preflight_status_len, st);
+
+    if (ops_automation.previewFromPreflight(alloc, session)) |preview| {
+        if (model.deploy_plan_preview) |*old| old.deinit(alloc);
+        model.deploy_plan_preview = preview;
+        for (model.deploy_plan_preview.?.steps, 0..) |step, idx| {
+            if (idx < model.deploy_step_states.len) {
+                model.deploy_step_states[idx] = if (step.skipped) .skipped else .pending;
+            }
+        }
+        rebuildDeployPlanRowsFromPreview(model);
+    } else |_| {}
+
+    recordAuditEvent(
+        model,
+        "deploy.preflight",
+        model.tabs[tab_index].server_id,
+        session.record.app.name,
+        if (sum.ready_to_deploy) "ok" else "blocked",
+        model.deploy_preflight_status_text(),
+    );
+    showToast(model, if (sum.ready_to_deploy) "Preflight passed — ready to deploy" else "Preflight found blockers");
+}
+
+fn recordCompletedDeployRun(model: *Model, app: *const deploymod.App, status: deploymod.RunStatus) void {
+    if (!automation_io_ready) return;
+    const store = &(deployment_store orelse return);
+    const alloc = std.heap.page_allocator;
+    const cloned_app = deploymod.clone(alloc, app.*) catch return;
+
+    var run = deploymod.Run{
+        .id = deploy_run_next_id,
+        .server_id = alloc.dupe(u8, app.server_id) catch {
+            var a = cloned_app;
+            deploymod.deinit(alloc, &a);
+            return;
+        },
+        .app_id = alloc.dupe(u8, app.id) catch &.{},
+        .app_name = alloc.dupe(u8, app.name) catch &.{},
+        .app = cloned_app,
+        .status = status,
+        .action = alloc.dupe(u8, if (model.deploy_plan_preview) |*p| p.action else "deploy") catch &.{},
+        .commit = alloc.dupe(u8, "") catch &.{},
+        .node_release = alloc.dupe(u8, "") catch &.{},
+        .node_interpreter = alloc.dupe(u8, "") catch &.{},
+        .started_at_ms = model.deploy_run_started_ms,
+        .finished_at_ms = automationNowMs(),
+    };
+    deploy_run_next_id +%= 1;
+    defer run.deinit(alloc);
+
+    if (model.deploy_plan_preview) |*preview| {
+        for (preview.steps, 0..) |step, idx| {
+            const st = if (idx < model.deploy_step_states.len) model.deploy_step_states[idx] else .pending;
+            run.steps.append(alloc, .{
+                .id = step.id,
+                .label = alloc.dupe(u8, step.label) catch &.{},
+                .command = alloc.dupe(u8, step.command) catch &.{},
+                .state = st,
+                .exit = if (st == .success) 0 else if (st == .failed) 1 else null,
+            }) catch {};
+        }
+    }
+    if (model.deploy_run_output_len > 0) {
+        run.output.appendSlice(alloc, model.deploy_run_output_buf[0..model.deploy_run_output_len]) catch {};
+    }
+
+    store.recordRunHistory(app_io, &run);
+    reloadDeployHistory(model, app.id);
+}
+
+fn dispatchNextDeployStep(model: *Model, start_index: usize) void {
+    const app = findSelectedDeployProfile(model) orelse {
+        model.deploy_run_active = false;
+        return;
+    };
+    const preview = &(model.deploy_plan_preview orelse {
+        model.deploy_run_active = false;
+        return;
+    });
+    const tab_idx = findTabByPaneId(model, model.deploy_run_pane_id) orelse {
+        model.deploy_run_active = false;
+        copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Connection closed during deployment");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse {
+        model.deploy_run_active = false;
+        copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Connection closed during deployment");
+        return;
+    };
+
+    const alloc = std.heap.page_allocator;
+    var fallback_io = std.Io.Threaded.init(alloc, .{});
+    defer fallback_io.deinit();
+    const io = if (automation_io_ready or history_io_ready) app_io else fallback_io.io();
+
+    var idx = start_index;
+    while (idx < preview.steps.len and idx < model.deploy_step_states.len) : (idx += 1) {
+        const step = &preview.steps[idx];
+        if (step.skipped or step.command.len == 0) {
+            model.deploy_step_states[idx] = .skipped;
+            continue;
+        }
+
+        const plan_step = deploymod.PlanStep{
+            .id = step.id,
+            .label = step.label,
+            .command = step.command,
+        };
+        var spec = ops_automation.buildStepExecution(
+            alloc,
+            io,
+            app,
+            &plan_step,
+            &.{},
+            "",
+            model.deploy_run_env_written,
+        ) catch {
+            model.deploy_step_states[idx] = .failed;
+            model.deploy_run_active = false;
+            copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Failed to build step command");
+            rebuildDeployPlanRowsFromPreview(model);
+            return;
+        };
+        defer spec.deinit(alloc);
+
+        if (step.id == .install or step.id == .build) {
+            model.deploy_run_env_written = true;
+        }
+
+        var id_buf: [16]u8 = undefined;
+        const id_str = std.fmt.bufPrint(&id_buf, "{d}", .{idx}) catch "0";
+        _ = conn.sendOpsCmd(.deploy_step, id_str, spec.wrapped_command, ops_automation.max_target_output_bytes) catch {
+            model.deploy_step_states[idx] = .failed;
+            model.deploy_run_active = false;
+            copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Failed to dispatch deployment step");
+            rebuildDeployPlanRowsFromPreview(model);
+            return;
+        };
+
+        model.deploy_run_step_index = idx;
+        model.deploy_step_states[idx] = .running;
+        var st_buf: [160]u8 = undefined;
+        const st = std.fmt.bufPrint(&st_buf, "Running step {d}/{d}: {s}", .{ idx + 1, preview.steps.len, step.label }) catch "Running step...";
+        copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, st);
+        rebuildDeployPlanRowsFromPreview(model);
+        return;
+    }
+
+    // All steps completed!
+    model.deploy_run_active = false;
+    copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Deployment succeeded");
+    rebuildDeployPlanRowsFromPreview(model);
+    recordCompletedDeployRun(model, app, .done);
+    recordAuditEvent(model, "deploy.complete", app.server_id, app.name, "ok", "Deployment succeeded");
+    showToast(model, "Deployment succeeded");
+}
+
+fn startDeployRun(model: *Model) void {
+    const app = findSelectedDeployProfile(model) orelse {
+        showToast(model, "Select or create a deployment profile first");
+        return;
+    };
+    const tab_idx = resolveDeployConnectionTab(model, app) orelse {
+        copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, "Connect to the server before deploying");
+        showToast(model, "Connect to the server first");
+        return;
+    };
+    const alloc = std.heap.page_allocator;
+
+    if (model.deploy_plan_preview == null) {
+        model.deploy_plan_preview = ops_automation.previewFromProfile(alloc, app) catch {
+            showToast(model, "Failed to build deployment plan");
+            return;
+        };
+    }
+
+    if (model.deploy_rollback_tracker) |*old| old.deinit(alloc);
+    if (model.deploy_preflight_session) |*pf| {
+        model.deploy_rollback_tracker = ops_automation.RollbackTracker.initFromPreflight(alloc, pf) catch null;
+    } else {
+        model.deploy_rollback_tracker = ops_automation.RollbackTracker.init(alloc, app, "", "", false, false) catch null;
+    }
+
+    model.deploy_step_states = [_]deploymod.StepState{.pending} ** 6;
+    model.deploy_run_active = true;
+    model.deploy_run_step_index = 0;
+    model.deploy_run_pane_id = model.tabs[tab_idx].session.terminal_key;
+    model.deploy_run_env_written = false;
+    model.deploy_run_started_ms = automationNowMs();
+    model.deploy_run_output_len = 0;
+    model.deploy_rollback_running = false;
+    model.deploy_rollback_status_len = 0;
+
+    recordAuditEvent(model, "deploy.start", app.server_id, app.name, "ok", "Started deployment");
+    dispatchNextDeployStep(model, 0);
+    model.status_line = "Deployment running...";
+    refreshShell(model);
+}
+
+fn handleDeployStepResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const app = findSelectedDeployProfile(model) orelse return;
+    const preview = &(model.deploy_plan_preview orelse return);
+    const step_idx = std.fmt.parseInt(usize, resp.item_id, 10) catch model.deploy_run_step_index;
+    if (step_idx >= preview.steps.len or step_idx >= model.deploy_step_states.len) return;
+    const step = &preview.steps[step_idx];
+    const alloc = std.heap.page_allocator;
+
+    if (resp.output.len > 0) {
+        if (model.deploy_run_output_len > 0) appendIntoBuf(&model.deploy_run_output_buf, &model.deploy_run_output_len, "\n");
+        appendIntoBuf(&model.deploy_run_output_buf, &model.deploy_run_output_len, resp.output);
+    }
+
+    const snippet = singleLinePreview(if (resp.output.len > 0) resp.output else resp.error_text, 160);
+    recordHistoryCommand(model, .{
+        .server_id = model.tabs[tab_index].server_id,
+        .kind = "deploy",
+        .command = step.command,
+        .exit = if (resp.ok) resp.exit_code else null,
+        .output_snippet = snippet,
+    });
+    recordAuditEvent(
+        model,
+        "deploy.step",
+        model.tabs[tab_index].server_id,
+        step.label,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        snippet,
+    );
+
+    if (resp.ok and resp.exit_code == 0) {
+        model.deploy_step_states[step_idx] = .success;
+        if (model.deploy_rollback_tracker) |*rb| {
+            rb.recordStepSuccess(step.id);
+        }
+        dispatchNextDeployStep(model, step_idx + 1);
+    } else {
+        model.deploy_step_states[step_idx] = .failed;
+        model.deploy_run_active = false;
+        var st_buf: [160]u8 = undefined;
+        const st = std.fmt.bufPrint(&st_buf, "Step failed: {s} (exit {d})", .{ step.label, resp.exit_code }) catch "Deployment failed";
+        copyIntoBuf(&model.deploy_run_status_buf, &model.deploy_run_status_len, st);
+        if (model.deploy_rollback_tracker) |*rb| {
+            rb.recordStepFailure(alloc, step.id) catch {};
+            if (rb.canRollback()) {
+                copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, "Rollback available for completed mutations");
+            }
+        }
+        rebuildDeployPlanRowsFromPreview(model);
+        recordCompletedDeployRun(model, app, .failed);
+        recordAuditEvent(model, "deploy.failed", app.server_id, app.name, "error", st);
+        showToast(model, "Deployment step failed");
+    }
+}
+
+fn dispatchNextRollbackAction(model: *Model) void {
+    const rb = &(model.deploy_rollback_tracker orelse {
+        model.deploy_rollback_running = false;
+        return;
+    });
+    const action = rb.nextPendingAction() orelse {
+        model.deploy_rollback_running = false;
+        rb.markSucceededIfComplete();
+        const st = if (rb.status == .succeeded) "Rollback completed cleanly" else "Rollback finished";
+        copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, st);
+        showToast(model, st);
+        return;
+    };
+    const tab_idx = findTabByPaneId(model, model.deploy_rollback_pane_id) orelse {
+        model.deploy_rollback_running = false;
+        copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, "Connection closed during rollback");
+        return;
+    };
+    const conn = model.tabs[tab_idx].session.connection orelse {
+        model.deploy_rollback_running = false;
+        copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, "Connection closed during rollback");
+        return;
+    };
+
+    _ = rb.markActionRunning(action.id);
+    _ = conn.sendOpsCmd(.deploy_rollback, action.id, action.command, 64 * 1024) catch {
+        model.deploy_rollback_running = false;
+        copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, "Failed to dispatch rollback action");
+        return;
+    };
+    var st_buf: [160]u8 = undefined;
+    const st = std.fmt.bufPrint(&st_buf, "Rolling back: {s}...", .{action.label}) catch "Rolling back...";
+    copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, st);
+}
+
+fn startDeployRollback(model: *Model) void {
+    const app = findSelectedDeployProfile(model) orelse return;
+    const rb = &(model.deploy_rollback_tracker orelse {
+        showToast(model, "No rollback actions available");
+        return;
+    });
+    if (!rb.canRollback()) {
+        showToast(model, "Rollback not available");
+        return;
+    }
+    const tab_idx = resolveDeployConnectionTab(model, app) orelse {
+        showToast(model, "Connect to the server first to run rollback");
+        return;
+    };
+    model.deploy_rollback_running = true;
+    model.deploy_rollback_pane_id = model.tabs[tab_idx].session.terminal_key;
+    dispatchNextRollbackAction(model);
+    refreshShell(model);
+}
+
+fn handleDeployRollbackResponse(model: *Model, tab_index: usize, resp: *const OpsCmdResponse) void {
+    const rb = &(model.deploy_rollback_tracker orelse return);
+    const alloc = std.heap.page_allocator;
+    const err_text = if (resp.ok) "" else (if (resp.error_text.len > 0) resp.error_text else "Rollback action failed");
+    _ = rb.completeAction(alloc, resp.item_id, if (resp.ok) resp.exit_code else -1, err_text) catch {};
+
+    const snippet = singleLinePreview(if (resp.output.len > 0) resp.output else err_text, 160);
+    recordHistoryCommand(model, .{
+        .server_id = model.tabs[tab_index].server_id,
+        .kind = "rollback",
+        .command = resp.item_id,
+        .exit = if (resp.ok) resp.exit_code else null,
+        .output_snippet = snippet,
+    });
+    recordAuditEvent(
+        model,
+        "deploy.rollback",
+        model.tabs[tab_index].server_id,
+        resp.item_id,
+        if (resp.ok and resp.exit_code == 0) "ok" else "error",
+        snippet,
+    );
+
+    if (rb.status == .failed) {
+        model.deploy_rollback_running = false;
+        copyIntoBuf(&model.deploy_rollback_status_buf, &model.deploy_rollback_status_len, "Rollback failed");
+        showToast(model, "Rollback action failed");
+    } else {
+        dispatchNextRollbackAction(model);
+    }
+}
+
+fn handleOpsCmdResponse(model: *Model, tab_index: usize, resp_value: OpsCmdResponse) void {
+    var resp = resp_value;
+    const alloc = std.heap.page_allocator;
+    defer resp.deinit(alloc);
+
+    switch (resp.tag) {
+        .script_run => handleScriptRunResponse(model, tab_index, &resp),
+        .broadcast_run => handleBroadcastRunResponse(model, tab_index, &resp),
+        .deploy_preflight => handleDeployPreflightResponse(model, tab_index, &resp),
+        .deploy_step => handleDeployStepResponse(model, tab_index, &resp),
+        .deploy_rollback => handleDeployRollbackResponse(model, tab_index, &resp),
+        .keys_op, .access_op, .backup_op, .ai_command, .vnc_op => {},
+    }
 }
 
 fn formatTimestampRelative(io: std.Io, ts_ns: i64, buf: *[32]u8) []const u8 {
@@ -4979,6 +7380,11 @@ fn drainSession(model: *Model, tab_index: usize, refresh_needed: *bool) void {
         refresh_needed.* = true;
     }
 
+    if (connection.takeOpsCmdResponse()) |ops_response| {
+        handleOpsCmdResponse(model, tab_index, ops_response);
+        refresh_needed.* = true;
+    }
+
     if (model.tabs[tab_index].view == .monitor and session.state == .ready and !session.monitor_pending) {
         session.monitor_ticks +%= 1;
         if (session.monitor_ticks % 125 == 0) requestMonitorForSession(model, session);
@@ -5581,6 +7987,76 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .history_export_csv => exportHistoryOrAudit(model, .csv),
         .history_export_json => exportHistoryOrAudit(model, .json),
         .history_clear => clearHistoryOrAudit(model),
+        .automation_tab_scripts => {
+            model.automation_tab_is_deploy = false;
+            reloadScripts(model);
+            rebuildBroadcastView(model);
+            refreshShell(model);
+        },
+        .automation_tab_deploy => {
+            model.automation_tab_is_deploy = true;
+            reloadDeployProfiles(model);
+            refreshShell(model);
+        },
+        .scripts_select => |idx| {
+            if (idx < model.scripts_list.items.len) {
+                copyIntoBuf(&model.selected_script_id_buf, &model.selected_script_id_len, model.scripts_list.items[idx].id);
+                rebuildScriptsViewRows(model);
+                refreshShell(model);
+            }
+        },
+        .scripts_open_new => openNewScriptEditor(model),
+        .scripts_open_edit => |idx| openEditScriptEditor(model, idx),
+        .scripts_editor_close => resetScriptEditor(model),
+        .scripts_editor_name_edit => |edit| model.script_editor_name.apply(edit),
+        .scripts_editor_desc_edit => |edit| model.script_editor_description.apply(edit),
+        .scripts_editor_body_edit => |edit| model.script_editor_body.apply(edit),
+        .scripts_editor_save => saveScriptFromEditor(model),
+        .scripts_editor_delete => deleteScriptFromEditor(model, false),
+        .scripts_editor_confirm_delete => deleteScriptFromEditor(model, true),
+        .scripts_run_pane => |pane_id| runSelectedScriptOnPane(model, pane_id),
+        .scripts_broadcast_selected => startBroadcastForSelectedScript(model),
+        .scripts_broadcast_cancel => cancelActiveBroadcast(model),
+        .deploy_select => |idx| {
+            if (idx < model.deploy_profiles_list.items.len) {
+                copyIntoBuf(&model.selected_deploy_id_buf, &model.selected_deploy_id_len, model.deploy_profiles_list.items[idx].id);
+                reloadDeployProfiles(model);
+                refreshShell(model);
+            }
+        },
+        .deploy_open_new => openNewDeployEditor(model),
+        .deploy_open_edit => openEditDeployEditor(model),
+        .deploy_editor_close => resetDeployEditor(model),
+        .deploy_editor_name_edit => |edit| model.deploy_editor_name.apply(edit),
+        .deploy_editor_type_node => {
+            model.deploy_editor_type = 0;
+            if (model.deploy_editor_start.text().len == 0) model.deploy_editor_start.set("index.js");
+        },
+        .deploy_editor_type_static => {
+            model.deploy_editor_type = 1;
+            if (model.deploy_editor_start.text().len == 0 or std.mem.eql(u8, model.deploy_editor_start.text(), "index.js")) {
+                model.deploy_editor_start.set("dist");
+            }
+        },
+        .deploy_editor_type_custom => {
+            model.deploy_editor_type = 2;
+            if (model.deploy_editor_start.text().len == 0 or std.mem.eql(u8, model.deploy_editor_start.text(), "dist")) {
+                model.deploy_editor_start.set("npm start");
+            }
+        },
+        .deploy_editor_repo_edit => |edit| model.deploy_editor_repo.apply(edit),
+        .deploy_editor_branch_edit => |edit| model.deploy_editor_branch.apply(edit),
+        .deploy_editor_folder_edit => |edit| model.deploy_editor_folder.apply(edit),
+        .deploy_editor_domain_edit => |edit| model.deploy_editor_domain.apply(edit),
+        .deploy_editor_port_edit => |edit| model.deploy_editor_port.apply(edit),
+        .deploy_editor_build_edit => |edit| model.deploy_editor_build.apply(edit),
+        .deploy_editor_start_edit => |edit| model.deploy_editor_start.apply(edit),
+        .deploy_editor_save => saveDeployFromEditor(model),
+        .deploy_editor_delete => deleteDeployFromEditor(model, false),
+        .deploy_editor_confirm_delete => deleteDeployFromEditor(model, true),
+        .deploy_preflight => startDeployPreflight(model),
+        .deploy_run => startDeployRun(model),
+        .deploy_rollback => startDeployRollback(model),
         .open_add_profile => openAddProfile(model),
         .open_edit_profile => openEditProfile(model),
         .close_editor => resetEditor(model),
@@ -5641,6 +8117,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             while (index < model.tabs_len) : (index += 1) {
                 drainSession(model, index, &refresh_needed);
             }
+            if (model.broadcast_running) pumpBroadcastJob(model);
             reapRetiredConnections(false);
             if (refresh_needed) refreshShell(model);
         },
@@ -5745,6 +8222,8 @@ pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
     if (std.mem.eql(u8, keyboard.key, "escape")) {
         if (app_handle) |app| {
             if (app.model.palette_open) return .close_palette;
+            if (app.model.script_editor_open) return .scripts_editor_close;
+            if (app.model.deploy_editor_open) return .deploy_editor_close;
             if (app.model.file_editor_open) return .file_editor_close;
             if (app.model.files_dialog_kind != .none) return .files_dialog_close;
             if (app.model.settings_open) return .close_settings;
@@ -5905,12 +8384,15 @@ pub fn prepare(init: std.process.Init) void {
     if (data_dir.len > 0) {
         if (history_journal) |*j| j.deinit();
         history_journal = logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir) catch null;
+        initAutomationStoresForDir(init.io, data_dir) catch {};
     }
 }
 
 pub fn loadInitialProfiles(model: *Model) void {
     reloadProfiles(model);
     rebuildHistoryAndAuditViews(model);
+    reloadScripts(model);
+    reloadDeployProfiles(model);
 }
 
 pub fn setAppHandle(app: *OarsApp) void {
@@ -5947,6 +8429,7 @@ pub fn shutdown() void {
         model.trust_terminal_key = 0;
     }
     deinitHistoryJournal();
+    deinitAutomationStores();
     reapRetiredConnections(true);
     transport_connections = [_]?*Connection{null} ** max_terminal_keys;
     app_handle = null;
@@ -6007,4 +8490,67 @@ pub fn verifyLogsChannelQueueForTest() !void {
     defer resp.deinit(conn.allocator);
     try std.testing.expect(resp.ok);
     try std.testing.expectEqual(key, resp.key);
+}
+
+pub fn verifyOpsCmdChannelQueueForTest() !void {
+    const conn = try Connection.create(std.heap.page_allocator);
+    defer conn.destroy();
+
+    const key = try conn.sendOpsCmd(.script_run, "sc-42", "bash -c 'uptime'", 64 * 1024);
+    try std.testing.expectEqual(@as(u64, 1), key);
+    try std.testing.expectError(error.Busy, conn.sendOpsCmd(.deploy_step, "0", "echo hi", 4096));
+
+    var req = conn.takeOpsCmdRequest() orelse return error.MissingRequest;
+    defer req.deinit(conn.allocator);
+    try std.testing.expectEqual(key, req.key);
+    try std.testing.expectEqual(OpsCmdTag.script_run, req.tag);
+    try std.testing.expectEqualStrings("sc-42", req.item_id);
+    try std.testing.expectEqualStrings("bash -c 'uptime'", req.command);
+    try std.testing.expectEqual(@as(usize, 64 * 1024), req.max_bytes);
+
+    conn.setOpsCmdResponse(.{
+        .key = key,
+        .tag = .script_run,
+        .item_id = try conn.allocator.dupe(u8, "sc-42"),
+        .ok = true,
+        .exit_code = 0,
+        .output = try conn.allocator.dupe(u8, "up 12 days\n"),
+    });
+    var resp = conn.takeOpsCmdResponse() orelse return error.MissingResponse;
+    defer resp.deinit(conn.allocator);
+    try std.testing.expect(resp.ok);
+    try std.testing.expectEqual(key, resp.key);
+    try std.testing.expectEqual(OpsCmdTag.script_run, resp.tag);
+    try std.testing.expectEqual(@as(i32, 0), resp.exit_code);
+    try std.testing.expectEqualStrings("up 12 days\n", resp.output);
+}
+
+pub fn takeMockConnectionOpsCmdForTest(model: *Model, tab_index: usize) ?OpsCmdRequest {
+    if (tab_index >= model.tabs_len) return null;
+    const conn = model.tabs[tab_index].session.connection orelse return null;
+    return conn.takeOpsCmdRequest();
+}
+
+pub fn completeMockConnectionOpsCmdForTest(
+    model: *Model,
+    tab_index: usize,
+    key: u64,
+    tag: OpsCmdTag,
+    item_id: []const u8,
+    ok: bool,
+    exit_code: i32,
+    output: []const u8,
+    error_text: []const u8,
+) !void {
+    if (tab_index >= model.tabs_len) return error.InvalidTab;
+    const conn = model.tabs[tab_index].session.connection orelse return error.NotConnected;
+    conn.setOpsCmdResponse(.{
+        .key = key,
+        .tag = tag,
+        .item_id = if (item_id.len > 0) try conn.allocator.dupe(u8, item_id) else &.{},
+        .ok = ok,
+        .exit_code = exit_code,
+        .output = if (output.len > 0) try conn.allocator.dupe(u8, output) else &.{},
+        .error_text = if (error_text.len > 0) try conn.allocator.dupe(u8, error_text) else &.{},
+    });
 }

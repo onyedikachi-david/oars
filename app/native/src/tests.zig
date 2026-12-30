@@ -1084,3 +1084,76 @@ test "history and audit journal wire into Overview, Activity, per-server History
     app_module.detachMockConnectionForTest(&model, 0);
     main.update(&model, .{ .close_tab = 0 }, &fx);
 }
+
+test "ops_cmd channel, scripts CRUD, broadcast, deploy profiles, and automation Liquid Glass views render cleanly" {
+    try app_module.verifyOpsCmdChannelQueueForTest();
+
+    var threaded = std.Io.Threaded.init(testing.allocator, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    try app_module.initAutomationStoresForDir(io, dir_path);
+    defer app_module.deinitAutomationStores();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+
+    // 1. Top-level Automation section renders Scripts and Deploy tabs.
+    main.update(&model, .show_automation, &fx);
+    var tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .button, "New Script");
+
+    // 2. Create a saved script via editor modal.
+    main.update(&model, .scripts_open_new, &fx);
+    main.update(&model, .{ .scripts_editor_name_edit = .{ .insert_text = "Restart Nginx" } }, &fx);
+    main.update(&model, .{ .scripts_editor_desc_edit = .{ .insert_text = "Reloads nginx safely" } }, &fx);
+    main.update(&model, .{ .scripts_editor_body_edit = .{ .insert_text = "sudo systemctl reload nginx" } }, &fx);
+    main.update(&model, .scripts_editor_save, &fx);
+    try testing.expect(!model.script_editor_visible());
+    try testing.expectEqual(@as(usize, 1), model.scripts_rows().len);
+
+    // 3. Open server tab, switch to Scripts view, and render cleanly.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .set_pane_scripts = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].is_scripts);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "Restart Nginx");
+
+    // Verify Command Palette includes Scripts and Deploy.
+    main.update(&model, .open_palette, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "Scripts");
+    _ = try expectByText(tree.root, .list_item, "Deploy");
+    main.update(&model, .close_palette, &fx);
+
+    // 4. Switch to Deploy view, create a deployment profile, and verify plan preview renders.
+    main.update(&model, .{ .set_pane_deploy = 1 }, &fx);
+    try testing.expect(model.slot_a0()[0].is_deploy);
+    main.update(&model, .deploy_open_new, &fx);
+    main.update(&model, .{ .deploy_editor_name_edit = .{ .insert_text = "api-web" } }, &fx);
+    main.update(&model, .{ .deploy_editor_repo_edit = .{ .insert_text = "https://github.com/example/api-web.git" } }, &fx);
+    main.update(&model, .{ .deploy_editor_folder_edit = .{ .insert_text = "/srv/api-web" } }, &fx);
+    main.update(&model, .{ .deploy_editor_domain_edit = .{ .insert_text = "api.example.com" } }, &fx);
+    main.update(&model, .deploy_editor_save, &fx);
+    try testing.expect(!model.deploy_editor_visible());
+    try testing.expectEqual(@as(usize, 1), model.deploy_profile_rows().len);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "api-web");
+
+    // 5. Switch Automation section to Deploy tab and render cleanly.
+    main.update(&model, .{ .close_tab = 0 }, &fx);
+    main.update(&model, .show_automation, &fx);
+    main.update(&model, .automation_tab_deploy, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "api-web");
+}
