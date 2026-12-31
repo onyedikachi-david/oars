@@ -3,8 +3,8 @@
  *
  * libssh2 ships without a usable config header for manual builds
  * (autotools/CMake generate libssh2_config.h from the .in template).
- * This is our generated equivalent: a minimal POSIX + mbedTLS
- * configuration that builds with zig cc on macOS and Linux.
+ * This is our generated equivalent: a minimal POSIX/Windows + mbedTLS
+ * configuration that builds with zig cc on macOS, Linux and Windows.
  */
 #ifndef OARS_LIBSSH2_CONFIG_H
 #define OARS_LIBSSH2_CONFIG_H
@@ -22,6 +22,19 @@
 #define HAVE_INTTYPES_H 1
 #define HAVE_SYS_TYPES_H 1
 #define HAVE_ERRNO_H 1
+#define HAVE_SYS_STAT_H 1
+
+/* Functions libssh2 uses for formatting and parsing. */
+#define HAVE_SNPRINTF 1
+#define HAVE_STRTOLL 1
+
+#ifdef _WIN32
+/* Winsock headers and functions. */
+#define HAVE_WINSOCK2_H 1
+#define HAVE_WS2TCPIP_H 1
+#define HAVE_WINDOWS_H 1
+#define HAVE_SELECT 1
+#else
 #define HAVE_FCNTL_H 1
 #define HAVE_DLFCN_H 1
 #define HAVE_ALLOCA_H 1
@@ -35,7 +48,6 @@
 #define HAVE_SYS_SELECT_H 1
 #define HAVE_SYS_TIME_H 1
 #define HAVE_SYS_IOCTL_H 1
-#define HAVE_SYS_STAT_H 1
 #define HAVE_SYS_UN_H 1
 #define HAVE_SYS_UIO_H 1
 
@@ -43,9 +55,8 @@
 #define HAVE_GETTIMEOFDAY 1
 #define HAVE_POLL 1
 #define HAVE_SELECT 1
-#define HAVE_SNPRINTF 1
-#define HAVE_STRTOLL 1
 #define HAVE_O_NONBLOCK 1
+#endif
 
 /* explicit_bzero/memset_s are feature-test-gated on macOS and Zig's
    clang does not enable the macro that exposes them; libssh2 falls

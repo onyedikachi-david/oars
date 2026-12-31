@@ -1,39 +1,46 @@
 {
-  "version": "0.4.0",
-  "build": "ReleaseFast",
-  "date": "2026-09-09",
+  "version": "0.8.0",
+  "build": "ReleaseFast (Native)",
+  "date": "2026-12-31",
   "hardware": "Apple M1",
   "ramGiB": 8,
   "os": "macOS 15.5",
   "unit": "MiB",
-  "warmupSeconds": 30,
-  "sampleWindowSeconds": 60,
+  "warmupSeconds": 10,
+  "sampleWindowSeconds": 24,
+  "previousBaseline": {
+    "version": "0.4.0",
+    "label": "WebView edition",
+    "startup": 133.8,
+    "idle15": 291.3,
+    "monitor15": 396.3
+  },
   "rows": [
     {
       "id": "startup",
       "label": "No connections",
       "detail": "App open, no SSH sessions",
-      "median": 133.77337646484375,
-      "min": 133.64837646484375,
-      "max": 133.82025146484375,
+      "median": 61.2421875,
+      "min": 59.515625,
+      "max": 64.765625,
       "sampleCount": 12
     },
     {
       "id": "idle15",
       "label": "15 connections",
       "detail": "Idle SSH \u00b7 four panes visible",
-      "median": 291.32940673828125,
-      "min": 285.00909423828125,
-      "max": 300.99346923828125,
+      "median": 72.1640625,
+      "min": 71.265625,
+      "max": 73.5,
       "sampleCount": 12
     },
     {
       "id": "monitor15",
       "label": "With monitoring",
       "detail": "15 SSH \u00b7 one live monitor",
-      "median": 396.3062438964844,
-      "min": 366.64996337890625,
-      "max": 409.50933837890625,
+      "median": 73.1328125,
+      "min": 69.0625,
+      "max": 82.75,
       "sampleCount": 12
     }
   ]

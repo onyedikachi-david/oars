@@ -91,4 +91,5 @@ perf.data*
 /PRODUCT.md
 **/.hallmark/
 /native-sdk/
+.native-sdk/
 frontend/dist-operations/

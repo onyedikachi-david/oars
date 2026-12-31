@@ -1,0 +1,45 @@
+{
+  "version": "0.8.0",
+  "description": "Native SSH fleet manager with terminal, live monitor, SFTP, logs, VNC, and reviewed AI tools.",
+  "homepage": "https://getoars.app",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/onyedikachi-david/oars/releases/download/v0.8.0/oars-native-v0.8.0-windows-x86_64.zip",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "arm64": {
+      "url": "https://github.com/onyedikachi-david/oars/releases/download/v0.8.0/oars-native-v0.8.0-windows-arm64.zip",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "extract_dir": "oars-native-windows",
+  "bin": [
+    [
+      "bin/oars-native.exe",
+      "oars"
+    ]
+  ],
+  "shortcuts": [
+    [
+      "bin/oars-native.exe",
+      "Oars"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/onyedikachi-david/oars"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/onyedikachi-david/oars/releases/download/v$version/oars-native-v$version-windows-x86_64.zip"
+      },
+      "arm64": {
+        "url": "https://github.com/onyedikachi-david/oars/releases/download/v$version/oars-native-v$version-windows-arm64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS"
+    }
+  }
+}

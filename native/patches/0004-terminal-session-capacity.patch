@@ -1,0 +1,70 @@
+diff -ruN a/src/root.zig b/src/root.zig
+--- a/src/root.zig	2026-12-24 04:25:35
++++ b/src/root.zig	2026-12-24 04:25:35
+@@ -49,6 +49,8 @@
+ pub const UiApp = runtime.UiApp;
+ pub const UiAppWithFeatures = runtime.UiAppWithFeatures;
+ pub const UiAppFeatures = runtime.UiAppFeatures;
++pub const terminal_sessions_enabled = runtime.terminal_sessions_enabled;
++pub const max_terminal_sessions = runtime.max_terminal_sessions;
+ pub const Effects = runtime.Effects;
+ pub const EffectLine = runtime.EffectLine;
+ pub const EffectExit = runtime.EffectExit;
+diff -ruN a/src/runtime/terminal_session.zig b/src/runtime/terminal_session.zig
+--- a/src/runtime/terminal_session.zig	2026-12-24 04:17:08
++++ b/src/runtime/terminal_session.zig	2026-12-24 04:25:28
+@@ -41,8 +41,13 @@
+ 
+ pub const enabled = term_vt.enabled;
+ 
+-/// One session per pty slot: the effects engine's own table bound.
+-pub const max_sessions: usize = effects.max_effect_ptys;
++/// One session per terminal surface the app binds. External sessions
++/// (SSH, serial, tests) ride the app's own transport and are not capped
++/// by the local PTY effect table (`effects.max_effect_ptys`), which
++/// sizes only the framework's spawn slots; the workspace can hold one
++/// session per pane (16 panes in Oars). Local effect PTYs still fit
++/// because the table is never smaller than that bound.
++pub const max_sessions: usize = @max(16, effects.max_effect_ptys);
+ 
+ /// The journaled pty verbs the store drives, type-erased so this module
+ /// never names the Msg-generic engine: the app loop wraps its engine.
+diff -ruN a/src/runtime/terminal_session_tests.zig b/src/runtime/terminal_session_tests.zig
+--- a/src/runtime/terminal_session_tests.zig	2026-12-24 04:17:08
++++ b/src/runtime/terminal_session_tests.zig	2026-12-24 04:25:28
+@@ -484,3 +484,35 @@
+     const ended = resolveGrid(&store, 9) orelse return error.TestExpectedGrid;
+     try testing.expect(!ended.running);
+ }
++
++test "external terminal sessions exceed the local PTY effect table" {
++    if (comptime !terminal_session.enabled) return error.SkipZigTest;
++    // The workspace opens one external session per pane (up to 16), so
++    // the store's capacity must not be tied to the live effect PTY table
++    // (`effects.max_effect_ptys`, 4). Sessions beyond that bound each
++    // keep their own emulator, output, and transport key.
++    try testing.expect(terminal_session.max_sessions > effects.max_effect_ptys);
++    var store = TerminalSessions.init(testing.allocator);
++    defer store.deinit();
++    store.beginBuild(.{});
++
++    const keys = [_]u64{ 101, 102, 103, 104, 105, 106, 107, 108 };
++    for (keys, 0..) |key, index| {
++        store.feedExternal(key, if (index == 0) "first pane" else if (index == keys.len - 1) "last pane" else "peer pane");
++    }
++    for (keys, 0..) |key, index| {
++        const grid = resolveGrid(&store, key) orelse return error.TestExpectedGrid;
++        const expected = if (index == 0) "first pane" else if (index == keys.len - 1) "last pane" else "peer pane";
++        try testing.expect(grid.running);
++        try testing.expect(std.mem.indexOf(u8, gridText(grid), expected) != null);
++    }
++
++    store.feedExternalExit(keys[0]);
++    store.feedExternal(keys[0], "respawned pane");
++    const respawned = resolveGrid(&store, keys[0]) orelse return error.TestExpectedGrid;
++    try testing.expect(std.mem.indexOf(u8, gridText(respawned), "respawned pane") != null);
++    try testing.expect(std.mem.indexOf(u8, gridText(respawned), "first pane") == null);
++    // The other sessions still hold their own grids after the reuse.
++    const last = resolveGrid(&store, keys[keys.len - 1]) orelse return error.TestExpectedGrid;
++    try testing.expect(std.mem.indexOf(u8, gridText(last), "last pane") != null);
++}

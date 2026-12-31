@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Oars"
+    Manufacturer="Oars"
+    Version="$(var.Version)"
+    Language="1033"
+    UpgradeCode="A9F7D2E4-6B31-4C8E-9D15-2F4A8C7B1E03">
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perUser"
+      Description="Oars Native SSH Fleet Manager"
+      Comments="Oars $(var.Version)" />
+
+    <MajorUpgrade
+      Schedule="afterInstallInitialize"
+      DowngradeErrorMessage="A newer version of Oars is already installed." />
+
+    <Media Id="1" Cabinet="oars.cab" EmbedCab="yes" />
+
+    <Icon Id="OarsIcon.ico" SourceFile="$(var.PkgDir)/app-icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="OarsIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://getoars.app" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/onyedikachi-david/oars" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="Oars">
+          <Directory Id="BinDir" Name="bin" />
+          <Directory Id="ResourcesDir" Name="resources" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Oars" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="RootFiles" Guid="B2D4E6F8-1A2B-4C3D-8E4F-5A6B7C8D9E01">
+        <RegistryValue Root="HKCU" Key="Software\Oars\Install" Name="RootFiles" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AppIconIco" Source="$(var.PkgDir)/app-icon.ico" />
+        <File Id="PackageManifestZon" Source="$(var.PkgDir)/package-manifest.zon" />
+        <File Id="ReadmeTxt" Source="$(var.PkgDir)/README.txt" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="BinDir">
+      <Component Id="MainExecutable" Guid="C3E5F7A9-2B3C-4D4E-9F5A-6B7C8D9E0F12">
+        <RegistryValue Root="HKCU" Key="Software\Oars\Install" Name="MainExecutable" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="OarsNativeExe" Source="$(var.PkgDir)/bin/oars-native.exe" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ResourcesDir">
+      <Component Id="ResourceFiles" Guid="D4F6A8B0-3C4D-4E5F-8A6B-7C8D9E0F1A23">
+        <RegistryValue Root="HKCU" Key="Software\Oars\Install" Name="ResourceFiles" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AppIconPng" Source="$(var.PkgDir)/resources/icon.png" />
+        <File Id="AssetManifestZon" Source="$(var.PkgDir)/resources/asset-manifest.zon" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="E5A7B9C1-4D5E-4F6A-9B7C-8D9E0F1A2B34">
+        <Shortcut
+          Id="StartMenuOarsShortcut"
+          Name="Oars"
+          Description="Oars Native SSH Fleet Manager"
+          Target="[BinDir]oars-native.exe"
+          WorkingDirectory="INSTALLDIR"
+          Icon="OarsIcon.ico" />
+        <RemoveFolder Id="CleanUpShortCut" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Oars\Install" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="Oars" Level="1">
+      <ComponentRef Id="RootFiles" />
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ResourceFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Product>
+</Wix>

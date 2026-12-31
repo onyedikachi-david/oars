@@ -6,16 +6,16 @@
 //! dead server cannot hang the app.
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+const is_windows = builtin.os.tag == .windows;
+const SocketHandle = if (is_windows) usize else std.posix.fd_t;
 
 pub const c = @cImport({
     @cInclude("libssh2.h");
     @cInclude("libssh2_sftp.h");
-    // Spec 18 jump tunnels: socketpair for the local tunnel bridge.
-    @cInclude("sys/socket.h");
-    @cInclude("sys/un.h");
-    @cInclude("unistd.h");
-    @cInclude("fcntl.h");
-    @cInclude("poll.h");
+    // POSIX sockets on macOS/Linux, Winsock on Windows.
+    @cInclude("oars_socket.h");
 });
 
 pub const Error = error{
@@ -72,6 +72,25 @@ fn checkDeadline(io: std.Io, deadline: i128) Error!void {
     if (nowNs(io) >= deadline) return error.Timeout;
 }
 
+fn setNonBlocking(fd: SocketHandle) Error!void {
+    if (comptime is_windows) {
+        var mode: c_ulong = 1;
+        const FIONBIO: c_long = @bitCast(@as(u32, 0x8004667E));
+        if (c.ioctlsocket(@intCast(fd), FIONBIO, &mode) != 0) return error.ConnectionFailed;
+    } else {
+        const flags = c.fcntl(fd, c.F_GETFL);
+        if (flags < 0 or c.fcntl(fd, c.F_SETFL, @as(c_int, flags | c.O_NONBLOCK)) < 0) return error.ConnectionFailed;
+    }
+}
+
+fn closeSocket(fd: SocketHandle) void {
+    if (comptime is_windows) {
+        _ = c.closesocket(@intCast(fd));
+    } else {
+        _ = c.close(fd);
+    }
+}
+
 /// A live SSH session bound to one socket. Owns the socket while
 /// `socket_open` and the libssh2 handle while `session_open`;
 /// `disconnect` releases whichever half was established, so partial
@@ -79,7 +98,7 @@ fn checkDeadline(io: std.Io, deadline: i128) Error!void {
 pub const Session = struct {
     allocator: std.mem.Allocator,
     raw: *c.LIBSSH2_SESSION,
-    socket: std.posix.fd_t,
+    socket: SocketHandle,
     socket_open: bool = false,
     session_open: bool = false,
     /// Optional stop signal: checked by every deadline loop so a disconnect
@@ -163,34 +182,87 @@ pub const Session = struct {
         const addr = try self.resolveAddress(io, host, port);
         try self.checkStop();
         const deadline = deadlineFromNow(io, handshake_timeout_ms);
-        const family = std.Io.Threaded.posixAddressFamily(&addr);
-        const fd = c.socket(family, c.SOCK_STREAM, 0);
-        if (fd < 0) return error.ConnectionFailed;
-        self.socket = fd;
-        self.socket_open = true;
-        const flags = c.fcntl(fd, c.F_GETFL);
-        if (flags < 0 or c.fcntl(fd, c.F_SETFL, @as(c_int, flags | c.O_NONBLOCK)) < 0) return error.ConnectionFailed;
-        var storage: std.Io.Threaded.PosixAddress = undefined;
-        const length = std.Io.Threaded.addressToPosix(&addr, &storage);
-        const result = c.connect(fd, @ptrCast(&storage.any), length);
-        if (result != 0) {
-            switch (std.posix.errno(result)) {
-                .INPROGRESS, .AGAIN, .INTR => {},
-                else => return error.ConnectionFailed,
+
+        if (comptime is_windows) {
+            return self.connectWindows(io, addr, deadline);
+        } else {
+            const family = std.Io.Threaded.posixAddressFamily(&addr);
+            const fd = c.socket(family, c.SOCK_STREAM, 0);
+            if (fd < 0) return error.ConnectionFailed;
+            self.socket = fd;
+            self.socket_open = true;
+            try setNonBlocking(fd);
+            var storage: std.Io.Threaded.PosixAddress = undefined;
+            const length = std.Io.Threaded.addressToPosix(&addr, &storage);
+            const result = c.connect(fd, @ptrCast(&storage.any), length);
+            if (result != 0) {
+                switch (std.posix.errno(result)) {
+                    .INPROGRESS, .AGAIN, .INTR => {},
+                    else => return error.ConnectionFailed,
+                }
+                while (true) {
+                    try checkDeadline(io, deadline);
+                    try self.checkStop();
+                    var event = c.struct_pollfd{ .fd = fd, .events = c.POLLOUT, .revents = 0 };
+                    const ready = c.poll(&event, 1, poll_interval_ms);
+                    if (ready < 0) {
+                        if (std.posix.errno(ready) == .INTR) continue;
+                        return error.ConnectionFailed;
+                    }
+                    if (ready == 0) continue;
+                    var socket_error: c_int = 0;
+                    var error_size: c.socklen_t = @sizeOf(c_int);
+                    if (c.getsockopt(fd, c.SOL_SOCKET, c.SO_ERROR, &socket_error, &error_size) != 0 or socket_error != 0) return error.ConnectionFailed;
+                    break;
+                }
             }
+            try self.handshake(io, deadline);
+        }
+    }
+
+    fn connectWindows(self: *Session, io: std.Io, addr: std.Io.net.IpAddress, deadline: i128) Error!void {
+        const family: c_int = switch (addr) {
+            .ip4 => c.AF_INET,
+            .ip6 => c.AF_INET6,
+        };
+        const fd = c.socket(family, c.SOCK_STREAM, c.IPPROTO_TCP);
+        if (fd == c.INVALID_SOCKET) return error.ConnectionFailed;
+        self.socket = @intCast(fd);
+        self.socket_open = true;
+        try setNonBlocking(self.socket);
+
+        const result: c_int = switch (addr) {
+            .ip4 => |value| blk: {
+                const storage = std.os.windows.ws2_32.sockaddr.in{
+                    .port = std.mem.nativeToBig(u16, value.port),
+                    .addr = @bitCast(value.bytes),
+                };
+                break :blk c.connect(@intCast(fd), @ptrCast(&storage), @sizeOf(@TypeOf(storage)));
+            },
+            .ip6 => |value| blk: {
+                const storage = std.os.windows.ws2_32.sockaddr.in6{
+                    .port = std.mem.nativeToBig(u16, value.port),
+                    .flowinfo = 0,
+                    .addr = value.bytes,
+                    .scope_id = 0,
+                };
+                break :blk c.connect(@intCast(fd), @ptrCast(&storage), @sizeOf(@TypeOf(storage)));
+            },
+        };
+
+        if (result == -1) {
+            const code = c.WSAGetLastError();
+            if (code != c.WSAEWOULDBLOCK and code != c.WSAEINPROGRESS) return error.ConnectionFailed;
             while (true) {
                 try checkDeadline(io, deadline);
                 try self.checkStop();
-                var event = c.struct_pollfd{ .fd = fd, .events = c.POLLOUT, .revents = 0 };
-                const ready = c.poll(&event, 1, poll_interval_ms);
-                if (ready < 0) {
-                    if (std.posix.errno(ready) == .INTR) continue;
-                    return error.ConnectionFailed;
-                }
+                var event = c.WSAPOLLFD{ .fd = @intCast(fd), .events = c.POLLWRNORM, .revents = 0 };
+                const ready = c.WSAPoll(&event, 1, poll_interval_ms);
+                if (ready == -1) return error.ConnectionFailed;
                 if (ready == 0) continue;
                 var socket_error: c_int = 0;
-                var error_size: c.socklen_t = @sizeOf(c_int);
-                if (c.getsockopt(fd, c.SOL_SOCKET, c.SO_ERROR, &socket_error, &error_size) != 0 or socket_error != 0) return error.ConnectionFailed;
+                var error_size: c_int = @sizeOf(c_int);
+                if (c.getsockopt(@intCast(fd), c.SOL_SOCKET, c.SO_ERROR, @ptrCast(&socket_error), &error_size) != 0 or socket_error != 0) return error.ConnectionFailed;
                 break;
             }
         }
@@ -200,11 +272,10 @@ pub const Session = struct {
     /// Spec 18: runs the SSH handshake over an existing socket — the
     /// local end of a jump-host tunnel (the target's SSH runs inside
     /// the jump's SSH). The caller owns the fd; `deinit` closes it.
-    pub fn connectFd(self: *Session, io: std.Io, fd: std.posix.socket_t) Error!void {
+    pub fn connectFd(self: *Session, io: std.Io, fd: SocketHandle) Error!void {
         self.socket = fd;
         self.socket_open = true;
-        const flags = c.fcntl(fd, c.F_GETFL);
-        if (flags < 0 or c.fcntl(fd, c.F_SETFL, @as(c_int, flags | c.O_NONBLOCK)) < 0) return error.ConnectionFailed;
+        try setNonBlocking(fd);
         try self.handshake(io, deadlineFromNow(io, handshake_timeout_ms));
     }
 
@@ -217,7 +288,7 @@ pub const Session = struct {
         c.libssh2_session_set_blocking(self.raw, 0);
 
         while (true) {
-            const rc = c.libssh2_session_handshake(self.raw, @intCast(self.socket));
+            const rc = c.libssh2_session_handshake(self.raw, self.socket);
             if (rc == 0) break;
             if (!isEagain(rc)) {
                 return error.Protocol;
@@ -545,9 +616,10 @@ pub const Session = struct {
             self.session_open = false;
         }
         if (self.socket_open) {
-            io.vtable.netClose(io.userdata, @as([]const i32, &.{self.socket}));
+            closeSocket(self.socket);
             self.socket_open = false;
         }
+        _ = io;
     }
 
     pub fn deinitGlobal() void {
@@ -827,6 +899,7 @@ test "host key algorithms use readable trust-dialog labels" {
 }
 
 test "TCP accepting non-SSH listener times out within the connection deadline" {
+    if (comptime is_windows) return error.SkipZigTest;
     initGlobal();
     const io = std.testing.io;
     const fd = c.socket(c.AF_INET, c.SOCK_STREAM, 0);

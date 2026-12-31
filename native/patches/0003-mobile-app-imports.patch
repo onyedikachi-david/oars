@@ -1,0 +1,93 @@
+diff --git a/build.zig b/build.zig
+index eae1634..76fc4bb 100644
+--- a/build.zig
++++ b/build.zig
+@@ -48,6 +48,7 @@ const SigningMode = enum {
+ };
+ 
+ pub const AppOptions = @import("build/app.zig").AppOptions;
++pub const MobileImport = @import("build/app.zig").MobileImport;
+ pub const addApp = @import("build/app.zig").addApp;
+ pub const AppArtifacts = @import("build/app.zig").AppArtifacts;
+ pub const addAppArtifacts = @import("build/app.zig").addAppArtifacts;
+diff --git a/build/app.zig b/build/app.zig
+index afefdcb..1a74e8a 100644
+--- a/build/app.zig
++++ b/build/app.zig
+@@ -126,6 +126,17 @@ pub const AppOptions = struct {
+     /// The core is staged through the ordinary app build, including compiled
+     /// TypeScript wiring, before addMobileLib consumes it.
+     mobile_lib: bool = false,
++    /// Extra modules the mobile app entry imports (for example an app's
++    /// native core module). They are added to the internal mobile `app`
++    /// module before the embed library is built.
++    mobile_imports: []const MobileImport = &.{},
++    /// Build-time factory for mobile-only imports. Called after the target
++    /// and optimize mode are resolved, so the modules match the host.
++    mobile_imports_fn: ?*const fn (b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) []const MobileImport = null,
++    /// Mobile app entry. Null uses `main`, so a desktop wrapper can live
++    /// in `src/main.zig` while the embed host loads the app definition
++    /// from another file.
++    mobile_main: ?[]const u8 = null,
+     /// Explicit manifest path. Null auto-detects app.json first, then app.zon,
+     /// so older owned build.zig files can adopt JSON without a build edit.
+     manifest: ?[]const u8 = null,
+@@ -1585,6 +1596,11 @@ pub const MobileSceneOption = enum {
+     webview,
+ };
+ 
++pub const MobileImport = struct {
++    name: []const u8,
++    module: *std.Build.Module,
++};
++
+ pub const MobileLibOptions = struct {
+     name: []const u8,
+     /// Mobile app entry (the `"app"` module the embed host drives); must
+@@ -1612,6 +1628,9 @@ pub const MobileLibOptions = struct {
+     /// Frozen registered-image pixel budget. Standard app builds infer it
+     /// from app.zon; low-level embedders default to the SDK's 1 MiB tier.
+     max_image_pixel_bytes: usize = 1024 * 1024,
++    /// Extra modules the app entry imports. Added to the internal mobile
++    /// `app` module before the embed library is built.
++    mobile_imports: []const MobileImport = &.{},
+     /// A TypeScript core's staged mobile wiring: set by `addAppArtifacts`
+     /// when the tree carries src/core.ts. The `app` module roots at the
+     /// staged mobile entry instead of `main`, and the compiled core (and
+@@ -1703,6 +1722,7 @@ fn addMobileLibWithTarget(b: *std.Build, dep: *std.Build.Dependency, target: std
+             break :ts_app mod;
+         } else localModule(b, target, optimize, options.main);
+         app_mod.addImport("native_sdk", native_sdk_mod);
++        for (options.mobile_imports) |entry| app_mod.addImport(entry.name, entry.module);
+         exports_mod.addImport("app", app_mod);
+     }
+     if (options.ts_core) |ts| {
+@@ -1883,9 +1903,10 @@ pub fn addAppArtifacts(b: *std.Build, dep: *std.Build.Dependency, app_options: A
+     // roots the library's app module at the staged mobile wiring and
+     // merges the compiled archives into it.
+     if (app_options.mobile_lib or target.result.os.tag == .ios or target.result.abi.isAndroid()) {
++        const mobile_imports = if (app_options.mobile_imports_fn) |factory| factory(b, target, optimize) else app_options.mobile_imports;
+         addMobileLibWithTarget(b, dep, target, optimize, .{
+             .name = app_options.name,
+-            .main = appPath(b, app_options.app_root, app_options.main),
++            .main = appPath(b, app_options.app_root, app_options.mobile_main orelse app_options.main),
+             .store_capability = app_config.store_capability,
+             .relational_capability = app_config.relational_capability,
+             .relational_migrations = relational_migrations,
+@@ -1894,6 +1915,7 @@ pub fn addAppArtifacts(b: *std.Build, dep: *std.Build.Dependency, app_options: A
+             .filesystem_permission = app_config.filesystem_permission,
+             .credentials_service = app_config.app_id,
+             .max_image_pixel_bytes = app_config.max_image_pixel_bytes,
++            .mobile_imports = mobile_imports,
+             .ts_core = if (ts_stage) |stage| .{
+                 .main_root = stage.mobile_root,
+                 .app_markup_root = stage.app_markup_root,
+@@ -2287,6 +2309,8 @@ fn appModule(b: *std.Build, dep: *std.Build.Dependency, target: std.Build.Resolv
+         localModule(b, target, optimize, appPath(b, app_options.app_root, app_options.main));
+     app_mod.addImport("native_sdk", native_sdk_mod);
+     app_mod.addImport("runner", runner_mod);
++    const app_imports = if (app_options.mobile_imports_fn) |factory| factory(b, target, optimize) else app_options.mobile_imports;
++    for (app_imports) |entry| app_mod.addImport(entry.name, entry.module);
+     if (ts_stage != null) {
+         // The wiring derives scene/identity/security from app.zon itself.
+         app_mod.addImport("app_manifest_zon", manifest_mod);

@@ -3,20 +3,49 @@ export const sponsorUrl = "https://github.com/sponsors/onyedikachi-david";
 export const downloadsApiUrl = "/api/downloads";
 export const githubReleasesApiUrl = "https://api.github.com/repos/onyedikachi-david/oars/releases?per_page=100";
 
+export type DownloadPlatform = "macos" | "windows" | "linux";
+
+export function detectUserPlatform(): DownloadPlatform {
+  if (typeof navigator === "undefined") return "macos";
+  const ua = `${navigator.userAgent || ""} ${navigator.platform || ""}`.toLowerCase();
+  if (ua.includes("win")) return "windows";
+  if (ua.includes("linux") && !ua.includes("android")) return "linux";
+  return "macos";
+}
+
 // CI publishes these stable aliases alongside each versioned release asset.
 export const downloads = {
-  macos: `${githubUrl}/releases/latest/download/oars-macos.zip`,
-  linux: `${githubUrl}/releases/latest/download/oars-linux-x86_64.tar.gz`,
+  macos: `${githubUrl}/releases/latest/download/oars-native-macos-arm64.zip`,
+  macosArm64: `${githubUrl}/releases/latest/download/oars-native-macos-arm64.zip`,
+  macosX64: `${githubUrl}/releases/latest/download/oars-native-macos-x86_64.zip`,
+  windows: `${githubUrl}/releases/latest/download/oars-native-windows-x86_64-setup.exe`,
+  windowsExe: `${githubUrl}/releases/latest/download/oars-native-windows-x86_64-setup.exe`,
+  windowsMsi: `${githubUrl}/releases/latest/download/oars-native-windows-x86_64.msi`,
+  windowsZip: `${githubUrl}/releases/latest/download/oars-native-windows-x86_64.zip`,
+  windowsArm64Exe: `${githubUrl}/releases/latest/download/oars-native-windows-arm64-setup.exe`,
+  windowsArm64Msi: `${githubUrl}/releases/latest/download/oars-native-windows-arm64.msi`,
+  linux: `${githubUrl}/releases/latest/download/oars-native-linux-x86_64.tar.gz`,
+  linuxX64: `${githubUrl}/releases/latest/download/oars-native-linux-x86_64.tar.gz`,
+  linuxArm64: `${githubUrl}/releases/latest/download/oars-native-linux-arm64.tar.gz`,
+  legacyMacos: `${githubUrl}/releases/latest/download/oars-macos.zip`,
+  legacyLinux: `${githubUrl}/releases/latest/download/oars-linux-x86_64.tar.gz`,
+};
+
+export const packageManagerCommands = {
+  winget: "winget install Oars.Oars",
+  scoop: "scoop bucket add oars https://github.com/onyedikachi-david/oars && scoop install oars",
 };
 
 export interface DownloadStats {
   total: number;
   macos: number;
+  windows: number;
   linux: number;
 }
 
-const ARCHIVE_PATTERN = /\.(?:zip|tar\.gz)$/i;
-const STORAGE_KEY = "oars:download-stats:v1";
+const PACKAGE_PATTERN = /\.(?:zip|tar\.gz|dmg|exe|msi)$/i;
+const EXCLUDED_ASSET_PATTERN = /winget-manifests/i;
+const STORAGE_KEY = "oars:download-stats:v2";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const numberFormatter = new Intl.NumberFormat("en-US");
 
@@ -33,10 +62,11 @@ interface GithubRelease {
 export function summarizeReleases(releases: unknown): DownloadStats {
   let total = 0;
   let macos = 0;
+  let windows = 0;
   let linux = 0;
 
   if (!Array.isArray(releases)) {
-    return { total, macos, linux };
+    return { total, macos, windows, linux };
   }
 
   for (const release of releases as GithubRelease[]) {
@@ -44,17 +74,19 @@ export function summarizeReleases(releases: unknown): DownloadStats {
     for (const asset of release.assets) {
       const name = typeof asset?.name === "string" ? asset.name : "";
       const count = Number(asset?.download_count) || 0;
-      if (!ARCHIVE_PATTERN.test(name) || count <= 0) continue;
+      if (!PACKAGE_PATTERN.test(name) || EXCLUDED_ASSET_PATTERN.test(name) || count <= 0) continue;
       total += count;
       if (/macos/i.test(name)) {
         macos += count;
+      } else if (/windows/i.test(name)) {
+        windows += count;
       } else if (/linux/i.test(name)) {
         linux += count;
       }
     }
   }
 
-  return { total, macos, linux };
+  return { total, macos, windows, linux };
 }
 
 export function formatDownloadCount(count: number): string {
@@ -91,12 +123,13 @@ function writeCachedStats(stats: DownloadStats): void {
   }
 }
 
-export function recordLocalDownload(platform: "macos" | "linux"): void {
+export function recordLocalDownload(platform: DownloadPlatform): void {
   const cached = readCachedStats();
   if (!cached) return;
   writeCachedStats({
     total: cached.total + 1,
     macos: platform === "macos" ? cached.macos + 1 : cached.macos,
+    windows: platform === "windows" ? cached.windows + 1 : cached.windows,
     linux: platform === "linux" ? cached.linux + 1 : cached.linux,
   });
 }
@@ -116,6 +149,7 @@ export async function fetchDownloadStats(signal?: AbortSignal): Promise<Download
         const stats: DownloadStats = {
           total: data.total,
           macos: typeof data.macos === "number" ? data.macos : 0,
+          windows: typeof data.windows === "number" ? data.windows : 0,
           linux: typeof data.linux === "number" ? data.linux : 0,
         };
         writeCachedStats(stats);

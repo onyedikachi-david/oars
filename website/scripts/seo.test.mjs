@@ -10,7 +10,7 @@ const meta = name => html.match(new RegExp(`<meta\\s+(?:name|property)="${name.r
 
 test('initial HTML includes real content, navigation and one main heading', () => {
   assert.equal((html.match(/<h1(?:\s|>)/g) ?? []).length, 1);
-  for (const text of ['Your servers.', 'SSH', 'Download for macOS', 'Download for Linux', 'What’s next for Oars.', 'Which operating systems are supported?']) assert.ok(html.includes(text), `Missing prerendered content: ${text}`);
+  for (const text of ['Your servers.', 'SSH', 'Download for macOS', 'Download for Windows', 'Download for Linux', 'Legacy WebView edition', 'What’s next for Oars.', 'Which operating systems are supported?']) assert.ok(html.includes(text), `Missing prerendered content: ${text}`);
   assert.ok(!html.includes('<div id="root"></div>'));
   assert.ok(!html.includes('/src/main.tsx'));
 });
@@ -45,7 +45,7 @@ test('structured data describes the shipped app without invented ratings', () =>
   const schema = JSON.parse(scripts[0][1]);
   const app = schema['@graph'].find(item => item['@type'] === 'SoftwareApplication');
   assert.equal(app.name, 'Oars');
-  assert.deepEqual(app.operatingSystem, ['macOS', 'Linux']);
+  assert.deepEqual(app.operatingSystem, ['macOS', 'Windows', 'Linux']);
   assert.equal(app.offers.price, '0');
   assert.equal(app.aggregateRating, undefined);
   assert.equal(app.review, undefined);
@@ -57,16 +57,19 @@ test('public media and page anchors referenced by generated HTML exist', async (
   for (const [,anchor] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(anchor), `Missing anchor ${anchor}`);
   assert.equal((await readFile(resolve(dist, '404.html'), 'utf8')).includes('content="noindex, follow"'), true);
 });
-test('download counter sums release archives and excludes SHA256SUMS and drafts', async () => {
+test('download counter sums release archives and excludes SHA256SUMS, winget manifests, and drafts', async () => {
   const sampleReleases = [
     {
       draft: false,
       assets: [
         { name: 'oars-macos.zip', download_count: 42 },
-        { name: 'oars-v0.8.0-macos.zip', download_count: 18 },
-        { name: 'oars-v0.8.0-macos-x86_64.zip', download_count: 5 },
+        { name: 'oars-native-v0.8.0-macos-arm64.zip', download_count: 18 },
+        { name: 'oars-native-v0.8.0-macos-x86_64.dmg', download_count: 5 },
+        { name: 'oars-native-v0.8.0-windows-x86_64-setup.exe', download_count: 20 },
+        { name: 'oars-native-v0.8.0-windows-x86_64.msi', download_count: 7 },
+        { name: 'oars-winget-manifests-v0.8.0.zip', download_count: 33 },
         { name: 'oars-linux-x86_64.tar.gz', download_count: 15 },
-        { name: 'oars-v0.8.0-linux-x86_64.tar.gz', download_count: 10 },
+        { name: 'oars-native-v0.8.0-linux-x86_64.tar.gz', download_count: 10 },
         { name: 'SHA256SUMS', download_count: 99 },
       ],
     },
@@ -75,10 +78,10 @@ test('download counter sums release archives and excludes SHA256SUMS and drafts'
       assets: [{ name: 'oars-macos.zip', download_count: 500 }],
     },
   ];
-  assert.deepEqual(summarizeReleases(sampleReleases), { total: 90, macos: 65, linux: 25 });
+  assert.deepEqual(summarizeReleases(sampleReleases), { total: 117, macos: 65, windows: 27, linux: 25 });
   const fetched = await fetchAllReleaseStats(async () => ({
     ok: true,
     json: async () => sampleReleases,
   }));
-  assert.deepEqual(fetched, { total: 90, macos: 65, linux: 25 });
+  assert.deepEqual(fetched, { total: 117, macos: 65, windows: 27, linux: 25 });
 });

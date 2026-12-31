@@ -1,14 +1,16 @@
 const RELEASES_URL = "https://api.github.com/repos/onyedikachi-david/oars/releases?per_page=100";
-const ARCHIVE_PATTERN = /\.(?:zip|tar\.gz)$/i;
+const PACKAGE_PATTERN = /\.(?:zip|tar\.gz|dmg|exe|msi)$/i;
+const EXCLUDED_ASSET_PATTERN = /winget-manifests/i;
 const MAX_PAGES = 5;
 
 export function summarizeReleases(releases) {
   let total = 0;
   let macos = 0;
+  let windows = 0;
   let linux = 0;
 
   if (!Array.isArray(releases)) {
-    return { total, macos, linux };
+    return { total, macos, windows, linux };
   }
 
   for (const release of releases) {
@@ -16,17 +18,19 @@ export function summarizeReleases(releases) {
     for (const asset of release.assets) {
       const name = typeof asset?.name === "string" ? asset.name : "";
       const count = Number(asset?.download_count) || 0;
-      if (!ARCHIVE_PATTERN.test(name) || count <= 0) continue;
+      if (!PACKAGE_PATTERN.test(name) || EXCLUDED_ASSET_PATTERN.test(name) || count <= 0) continue;
       total += count;
       if (/macos/i.test(name)) {
         macos += count;
+      } else if (/windows/i.test(name)) {
+        windows += count;
       } else if (/linux/i.test(name)) {
         linux += count;
       }
     }
   }
 
-  return { total, macos, linux };
+  return { total, macos, windows, linux };
 }
 
 export async function fetchAllReleaseStats(fetchImpl = fetch, token = process.env.GITHUB_TOKEN) {

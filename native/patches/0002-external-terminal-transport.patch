@@ -1,0 +1,224 @@
+diff --git a/src/runtime/terminal_session.zig b/src/runtime/terminal_session.zig
+index 808265e..d136cb6 100644
+--- a/src/runtime/terminal_session.zig
++++ b/src/runtime/terminal_session.zig
+@@ -72,6 +72,16 @@ pub const PointerSelectionResult = struct {
+     selection_active: bool = false,
+ };
+ 
++/// An application-owned byte transport for terminal sessions that do not
++/// come from a local PTY (SSH, serial, a websocket, a test feeder). The
++/// store keeps the emulator and the widget contract; only the bytes and
++/// the window size cross this seam.
++pub const ExternalTransport = struct {
++    context: *anyopaque,
++    write: *const fn (context: *anyopaque, key: u64, bytes: []const u8) bool,
++    resize: *const fn (context: *anyopaque, key: u64, cols: u16, rows: u16) void,
++};
++
+ pub const TerminalSessions = if (enabled) EnabledStore else DisabledStore;
+ 
+ /// The stub-build store: every entry point compiles against the same
+@@ -89,6 +99,24 @@ const DisabledStore = struct {
+         _ = self;
+         _ = gateway;
+     }
++    pub fn setExternalTransport(self: *DisabledStore, transport: ExternalTransport) void {
++        _ = self;
++        _ = transport;
++    }
++    pub fn isExternal(self: *const DisabledStore, pty: u64) bool {
++        _ = self;
++        _ = pty;
++        return false;
++    }
++    pub fn feedExternal(self: *DisabledStore, pty: u64, bytes: []const u8) void {
++        _ = self;
++        _ = pty;
++        _ = bytes;
++    }
++    pub fn feedExternalExit(self: *DisabledStore, pty: u64) void {
++        _ = self;
++        _ = pty;
++    }
+     pub fn beginBuild(self: *DisabledStore, tokens: canvas.DesignTokens) void {
+         _ = self;
+         _ = tokens;
+@@ -168,7 +196,13 @@ const EnabledStore = struct {
+     /// no `<terminal>` pay nothing.
+     threaded: ?*std.Io.Threaded = null,
+     entries: [max_sessions]Entry = @splat(.{}),
++    /// The dispatching gateway installed by `setGateway`: it routes a
++    /// key to the external transport when the key was fed externally,
++    /// and to the effects PTY gateway otherwise.
+     gateway: ?PtyGateway = null,
++    effects_gateway: ?PtyGateway = null,
++    external_transport: ?ExternalTransport = null,
++    external_keys: [max_sessions]u64 = @splat(0),
+     /// The tokens the CURRENT build resolves snapshots with, stamped by
+     /// `beginBuild` (the palette's theme mapping needs them). Valid for
+     /// the duration of one build — exactly the window `resolve` runs in.
+@@ -196,7 +230,86 @@ const EnabledStore = struct {
+     }
+ 
+     pub fn setGateway(self: *EnabledStore, gateway: PtyGateway) void {
+-        self.gateway = gateway;
++        self.effects_gateway = gateway;
++        self.gateway = .{
++            .context = @ptrCast(self),
++            .write = dispatchWrite,
++            .resize = dispatchResize,
++        };
++    }
++
++    /// Register the transport for sessions fed with `feedExternal`.
++    /// The effects PTY gateway stays installed for local PTY keys.
++    pub fn setExternalTransport(self: *EnabledStore, transport: ExternalTransport) void {
++        self.external_transport = transport;
++    }
++
++    pub fn isExternal(self: *const EnabledStore, pty: u64) bool {
++        if (pty == 0) return false;
++        for (self.external_keys) |key| {
++            if (key == pty) return true;
++        }
++        return false;
++    }
++
++    fn markExternal(self: *EnabledStore, pty: u64) void {
++        if (pty == 0) return;
++        for (&self.external_keys) |*key| {
++            if (key.* == pty) return;
++            if (key.* == 0) {
++                key.* = pty;
++                return;
++            }
++        }
++    }
++
++    fn dispatchWrite(context: *anyopaque, key: u64, bytes: []const u8) bool {
++        const self: *EnabledStore = @ptrCast(@alignCast(context));
++        if (self.isExternal(key)) {
++            const transport = self.external_transport orelse return false;
++            return transport.write(transport.context, key, bytes);
++        }
++        const gateway = self.effects_gateway orelse return false;
++        return gateway.write(gateway.context, key, bytes);
++    }
++
++    fn dispatchResize(context: *anyopaque, key: u64, cols: u16, rows: u16) void {
++        const self: *EnabledStore = @ptrCast(@alignCast(context));
++        if (self.isExternal(key)) {
++            const transport = self.external_transport orelse return;
++            transport.resize(transport.context, key, cols, rows);
++            return;
++        }
++        const gateway = self.effects_gateway orelse return;
++        gateway.resize(gateway.context, key, cols, rows);
++    }
++
++    /// Feed output from an application-owned transport into the session
++    /// bound to `pty`. The caller must run this on the store's loop
++    /// thread, like every other store method.
++    pub fn feedExternal(self: *EnabledStore, pty: u64, bytes: []const u8) void {
++        if (pty == 0 or bytes.len == 0) return;
++        const session = self.ensureSession(pty) orelse return;
++        self.markExternal(pty);
++        if (session.ended) session.resetForRespawn();
++        session.feedOutput(self.gateway, pty, bytes);
++        session.snapshot_dirty = true;
++    }
++
++    /// End an externally fed session exactly like the PTY exit tap: no
++    /// further bytes can land, queued outbound is dropped counted, and
++    /// the published grid reports a stopped session.
++    pub fn feedExternalExit(self: *EnabledStore, pty: u64) void {
++        const session = self.find(pty) orelse return;
++        self.markExternal(pty);
++        session.ended = true;
++        session.grid.running = false;
++        session.outbound_dropped += session.outbound_len;
++        session.outbound_dropped += session.response_len;
++        session.outbound_head = 0;
++        session.outbound_len = 0;
++        session.clearResponses();
++        session.snapshot_dirty = true;
+     }
+ 
+     pub fn beginBuild(self: *EnabledStore, tokens: canvas.DesignTokens) void {
+diff --git a/src/runtime/terminal_session_tests.zig b/src/runtime/terminal_session_tests.zig
+index 951dbaa..3f7c382 100644
+--- a/src/runtime/terminal_session_tests.zig
++++ b/src/runtime/terminal_session_tests.zig
+@@ -448,3 +448,39 @@ test "the wide-cell spacer extends its primary's background in the published sna
+     try testing.expect(row.cells[1].bg != null);
+     try testing.expectEqual(row.cells[0].bg.?.r, row.cells[1].bg.?.r);
+ }
++
++test "an external transport feeds a session and receives input and resize" {
++    if (comptime !terminal_session.enabled) return error.SkipZigTest;
++    var store = TerminalSessions.init(testing.allocator);
++    defer store.deinit();
++    store.beginBuild(.{});
++
++    var pty_gateway = TestGateway{ .gpa = testing.allocator };
++    defer pty_gateway.deinit();
++    var external = TestGateway{ .gpa = testing.allocator };
++    defer external.deinit();
++    store.setGateway(pty_gateway.gateway());
++    store.setExternalTransport(.{
++        .context = @ptrCast(&external),
++        .write = TestGateway.writeFn,
++        .resize = TestGateway.resizeFn,
++    });
++
++    store.feedExternal(9, "hello\r\n");
++    const grid = resolveGrid(&store, 9) orelse return error.TestExpectedGrid;
++    try testing.expect(std.mem.indexOf(u8, gridText(grid), "hello") != null);
++
++    try testing.expect(store.textInput(9, "ls\r"));
++    try testing.expect(std.mem.indexOf(u8, external.written.items, "ls\r") != null);
++    try testing.expectEqual(@as(usize, 0), pty_gateway.written.items.len);
++
++    _ = store.reconcile(9, 0, 100, 40);
++    const resized = external.resized orelse return error.TestExpectedResize;
++    try testing.expectEqual(@as(u16, 100), resized.cols);
++    try testing.expectEqual(@as(u16, 40), resized.rows);
++    try testing.expectEqual(@as(usize, 0), pty_gateway.resize_count);
++
++    store.feedExternalExit(9);
++    const ended = resolveGrid(&store, 9) orelse return error.TestExpectedGrid;
++    try testing.expect(!ended.running);
++}
+diff --git a/src/runtime/ui_app.zig b/src/runtime/ui_app.zig
+index aab7e6a..76d7d32 100644
+--- a/src/runtime/ui_app.zig
++++ b/src/runtime/ui_app.zig
+@@ -1720,6 +1720,27 @@ pub fn UiAppWithFeatures(comptime ModelT: type, comptime MsgT: type, comptime fe
+             self.effects.ptyResize(key, cols, rows);
+         }
+ 
++        /// Install the byte transport for terminal sessions that do not
++        /// come from a local PTY. Call this before the first terminal
++        /// build; the store keeps the emulator, grid, selection, IME,
++        /// and scrollback.
++        pub fn setTerminalTransport(self: *Self, transport: terminal_session.ExternalTransport) void {
++            self.terminal_sessions.setExternalTransport(transport);
++        }
++
++        /// Feed output bytes from the external transport into the
++        /// terminal session bound to `key`. Loop-thread only, like every
++        /// other store call.
++        pub fn feedTerminalBytes(self: *Self, key: u64, bytes: []const u8) void {
++            self.terminal_sessions.feedExternal(key, bytes);
++        }
++
++        /// End an externally fed terminal session. The grid reports a
++        /// stopped session and queued input is dropped.
++        pub fn feedTerminalExit(self: *Self, key: u64) void {
++            self.terminal_sessions.feedExternalExit(key);
++        }
++
+         /// Session-replay control (`App.replay_fn`): arm the effects
+         /// channel into replay mode before the first replayed event, and
+         /// feed journaled results into the stub executor. `.timer`
