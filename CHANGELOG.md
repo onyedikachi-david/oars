@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/onyedikachi-david/oars/compare/v0.8.0...v0.9.0) (2026-12-31)
+
+
+### Added
+
+* **native:** full desktop feature parity, Exa Phase 1/2, Liquid Glass UI, and CPU/RAM optimization ([#25](https://github.com/onyedikachi-david/oars/issues/25)) ([4db2493](https://github.com/onyedikachi-david/oars/commit/4db24939d788c183303073c21c3b383a524940ea))
+* **website:** add TryMacApps badge for directory listing ([#20](https://github.com/onyedikachi-david/oars/issues/20)) ([7795b6e](https://github.com/onyedikachi-david/oars/commit/7795b6e250cb44486f75218f9f8d2d44ec483826))
+* **website:** add Vercel Web Analytics ([#23](https://github.com/onyedikachi-david/oars/issues/23)) ([810f2e9](https://github.com/onyedikachi-david/oars/commit/810f2e92cab9d6430c88efee7cc07c66851774e6))
+* **website:** redesign landing page with Swell layout and brass accent ([#24](https://github.com/onyedikachi-david/oars/issues/24)) ([94a3fcc](https://github.com/onyedikachi-david/oars/commit/94a3fcc2c40304a24fe52a793c506c68ba51eac1))
+* **website:** track and display release download counts ([#22](https://github.com/onyedikachi-david/oars/issues/22)) ([147d693](https://github.com/onyedikachi-david/oars/commit/147d693088ec3b19088c810e4649c9bedf3fa1e8))
+
+
+### Fixed
+
+* **ci:** build cached native CLI with baseline CPU instructions ([a2f04b2](https://github.com/onyedikachi-david/oars/commit/a2f04b2912ae425eacd6b0f5e0e9517bd1746346))
+* **ci:** serialize macos-26 jobs and deflake LogsTab integration tests ([a21b143](https://github.com/onyedikachi-david/oars/commit/a21b14313a72c732a8f0ea3847ad90d33acfd042))
+
 ## [0.8.0](https://github.com/onyedikachi-david/oars/compare/v0.7.0...v0.8.0) (2026-09-24)
 
 
