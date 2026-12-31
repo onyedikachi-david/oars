@@ -2,20 +2,30 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
-        <title>oars-0.8.0-macos-ReleaseFast</title>
+        <title>oars-0.9.0-macos-ReleaseFast</title>
         <item>
-            <title>0.8.0</title>
-            <pubDate>Thu, 24 Sep 2026 11:31:15 +0000</pubDate>
-            <sparkle:version>0.8.0</sparkle:version>
-            <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+            <title>0.9.0</title>
+            <pubDate>Thu, 31 Dec 2026 15:07:58 +0000</pubDate>
+            <sparkle:version>0.9.0</sparkle:version>
+            <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
             <description sparkle:format="plain-text"><![CDATA[Added
 
-* website: add roadmap, SEO, and branded social previews (#18) (602c9d8)]]></description>
-            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.8.0/oars-v0.8.0-macos-x86_64.zip" length="5179589" type="application/octet-stream" sparkle:edSignature="O7gJbB4B1m3zxr4ySkPBNb2ysc/KUUjNR57OhS4qLsblknRfEkcxRyWfyDAupAJORYP8diQudwhuSphHsNJFBQ=="></enclosure>
+* native: full desktop feature parity, Exa Phase 1/2, Liquid Glass UI, and CPU/RAM optimization (#25) (4db2493)
+* website: add TryMacApps badge for directory listing (#20) (7795b6e)
+* website: add Vercel Web Analytics (#23) (810f2e9)
+* website: redesign landing page with Swell layout and brass accent (#24) (94a3fcc)
+* website: track and display release download counts (#22) (147d693)
+
+
+Fixed
+
+* ci: build cached native CLI with baseline CPU instructions (a2f04b2)
+* ci: serialize macos-26 jobs and deflake LogsTab integration tests (a21b143)]]></description>
+            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.9.0/oars-v0.9.0-macos-x86_64.zip" length="5179752" type="application/octet-stream" sparkle:edSignature="cCepjCgq4sZE/29fkXMzWVZSOobKcgUxNXHSLtgxTAjofbOXq0txaYIGqRt/hUEWRO9iZIGXBlsMQHJcPzrzAg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: I+MeX/J6HyAUz6siFnwpyZJcac0ntiuX8nBWA5rBoDbyIjbKZbTeBo7idGt5lEBN+fowQQ8aLIFd4+TJtIYMAA==
-length: 1239
+edSignature: 6FniVlu1l6VgdN3gBm1J+YR3phPzG08rP5AwvV4sDyfU+HQQFOYVaS706uvMnn/pPOtthDO7tMgVPbcPmg19BQ==
+length: 1711
 -->
