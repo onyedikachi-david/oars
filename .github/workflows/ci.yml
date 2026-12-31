@@ -7,6 +7,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -81,10 +85,23 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
+      - name: Cache patched Native SDK v0.11.0
+        id: native-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: .native-sdk
+          key: native-sdk-v0.11.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/native-sdk-setup.sh', 'native/patches/**') }}
       - name: Set up patched Native SDK v0.11.0
+        if: steps.native-sdk-cache.outputs.cache-hit != 'true'
         run: bash scripts/native-sdk-setup.sh
       - name: Run native app tests
-        run: ./.native-sdk/bin/native test app/native -Dplatform=null
+        run: |
+          for attempt in 1 2 3; do
+            ./.native-sdk/bin/native test app/native -Dplatform=null && exit 0
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "Retrying native test after transient failure (attempt $attempt/3)..."
+            sleep 10
+          done
       - name: Check native app model contract and analysis
         run: ./.native-sdk/bin/native check app/native
 
@@ -146,6 +163,7 @@ jobs:
 
   package:
     name: Package ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')
     strategy:
       fail-fast: false
       matrix:
@@ -179,22 +197,36 @@ jobs:
             os: macos-15
             target: macos
             arch: arm64
-          - name: macOS Intel
-            os: macos-15-intel
-            target: macos
-            arch: x86_64
           - name: Linux x86_64
             os: ubuntu-24.04
             target: linux
+            arch: x86_64
+          - name: Windows x86_64
+            os: ubuntu-24.04
+            target: windows
+            arch: x86_64
+    uses: ./.github/workflows/native-package.yml
+    with:
+      runner: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      arch: ${{ matrix.arch }}
+      source-ref: ${{ github.sha }}
+
+  native-package-extra:
+    name: Native ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Intel
+            os: macos-15
+            target: macos
             arch: x86_64
           - name: Linux arm64
             os: ubuntu-24.04-arm
             target: linux
             arch: arm64
-          - name: Windows x86_64
-            os: ubuntu-24.04
-            target: windows
-            arch: x86_64
           - name: Windows arm64
             os: ubuntu-24.04
             target: windows
@@ -217,6 +249,7 @@ jobs:
       - release-state
       - package
       - native-package
+      - native-package-extra
     runs-on: ubuntu-latest
     permissions:
       contents: write

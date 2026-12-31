@@ -67,7 +67,15 @@ jobs:
             sudo apt-get install --yes --no-install-recommends zip
           fi
 
+      - name: Cache patched Native SDK v0.11.0
+        id: native-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: .native-sdk
+          key: native-sdk-v0.11.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/native-sdk-setup.sh', 'native/patches/**') }}
+
       - name: Set up patched Native SDK v0.11.0
+        if: steps.native-sdk-cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash scripts/native-sdk-setup.sh
 
@@ -76,11 +84,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./.native-sdk/bin/native build app/native
+          ZIG_TARGET="aarch64-macos"
+          if [ "$PACKAGE_ARCH" = "x86_64" ]; then
+            ZIG_TARGET="x86_64-macos"
+          fi
+          for attempt in 1 2 3; do
+            ./.native-sdk/bin/native build app/native -Dtarget="$ZIG_TARGET" && break
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "Retrying macOS native build after transient fetch failure (attempt $attempt/3)..."
+            sleep 10
+          done
           (
             cd app/native
             ../../.native-sdk/bin/native package \
               --target macos \
+              --binary zig-out/bin/oars-native \
               --signing adhoc \
               --archive \
               --output zig-out/pkg/oars-native.app
@@ -104,7 +122,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./.native-sdk/bin/native build app/native -Dplatform=linux
+          for attempt in 1 2 3; do
+            ./.native-sdk/bin/native build app/native -Dplatform=linux && break
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "Retrying Linux native build after transient fetch failure (attempt $attempt/3)..."
+            sleep 10
+          done
           if [ "$PACKAGE_ARCH" = "x86_64" ]; then
             file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*x86-64'
           else
@@ -138,7 +161,12 @@ jobs:
           if [ "$PACKAGE_ARCH" = "arm64" ]; then
             ZIG_TARGET="aarch64-windows"
           fi
-          ./.native-sdk/bin/native build app/native -Dtarget="$ZIG_TARGET" -Dplatform=windows
+          for attempt in 1 2 3; do
+            ./.native-sdk/bin/native build app/native -Dtarget="$ZIG_TARGET" -Dplatform=windows && break
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "Retrying Windows native build after transient fetch failure (attempt $attempt/3)..."
+            sleep 10
+          done
           file app/native/zig-out/bin/oars-native.exe | grep -i 'PE32+'
           (
             cd app/native
@@ -163,7 +191,12 @@ jobs:
           set -euo pipefail
           (
             cd app/native
-            zig build lib -Dtarget=aarch64-ios -Doptimize=ReleaseFast
+            for attempt in 1 2 3; do
+              zig build lib -Dtarget=aarch64-ios -Doptimize=ReleaseFast && break
+              [ "$attempt" -eq 3 ] && exit 1
+              echo "Retrying iOS native build after transient fetch failure (attempt $attempt/3)..."
+              sleep 10
+            done
             ../../.native-sdk/bin/native package \
               --target ios \
               --binary zig-out/lib/liboars-native.a \
