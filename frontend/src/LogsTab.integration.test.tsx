@@ -105,7 +105,7 @@ describe("LogsTab Integration Suite", () => {
     await waitFor(() => expect((screen.getByLabelText("Lines to load") as HTMLButtonElement).disabled).toBe(false));
     // Change line count to 500
     await user.click(screen.getByLabelText("Lines to load"));
-    await user.click(screen.getByRole("option", { name: "500 lines" }));
+    await user.click(await screen.findByRole("option", { name: "500 lines" }));
 
     await waitFor(() => {
       expect(readSpy).toHaveBeenCalledWith(
@@ -124,8 +124,9 @@ describe("LogsTab Integration Suite", () => {
     const sourceBtn = await getRailSourceButton(/access\.log/i);
     fireEvent.click(sourceBtn);
 
-    // Click Follow button
+    // Click Follow button once the initial log read settles and enables it.
     const followBtn = await screen.findByRole("button", { name: /Follow/i });
+    await waitFor(() => expect((followBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(followBtn);
 
     await waitFor(() => {
@@ -165,6 +166,7 @@ describe("LogsTab Integration Suite", () => {
     fireEvent.click(sourceBtn);
 
     const followBtn = await screen.findByRole("button", { name: /Follow/i });
+    await waitFor(() => expect((followBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(followBtn);
 
     expect(await screen.findByText("Live")).toBeTruthy();
@@ -188,6 +190,7 @@ describe("LogsTab Integration Suite", () => {
     fireEvent.click(sourceBtn);
 
     const followBtn = await screen.findByRole("button", { name: /Follow/i });
+    await waitFor(() => expect((followBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(followBtn);
 
     // Follow status shows Live and records dropped lines in state
@@ -291,8 +294,9 @@ describe("LogsTab Integration Suite", () => {
     const sourceBtn = await getRailSourceButton(/access\.log/i);
     fireEvent.click(sourceBtn);
 
-    // Click Clear button in toolbar
+    // Click Clear button in toolbar once the initial log read settles.
     const clearToolbarBtn = await screen.findByRole("button", { name: /Clear/i });
+    await waitFor(() => expect((clearToolbarBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(clearToolbarBtn);
 
     // Modal appears
