@@ -140,8 +140,9 @@ jobs:
             file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*(aarch64|ARM aarch64)'
           fi
           smoke_status=0
-          OARS_NATIVE_DATA_DIR=/tmp/oars-native-linux-smoke \
-            timeout 5s dbus-run-session -- xvfb-run -a app/native/zig-out/bin/oars-native \
+          GTK_A11Y=none GSK_RENDERER=cairo OARS_NATIVE_DATA_DIR=/tmp/oars-native-linux-smoke \
+            timeout 5s dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" \
+            app/native/zig-out/bin/oars-native \
             >/tmp/oars-native-linux-smoke.log 2>&1 || smoke_status=$?
           if [ "$smoke_status" -ne 0 ] && [ "$smoke_status" -ne 124 ]; then
             echo "Linux smoke check exited unexpectedly with status $smoke_status" >&2
