@@ -148,6 +148,7 @@ const ConfigDocument = struct {
 pub const ConfigError = error{
     InvalidDomains,
     InvalidConfig,
+    StaleRevision,
     StoreCorrupt,
     StoreAccess,
     StoreQuarantineFailed,
@@ -172,7 +173,8 @@ pub const ConfigStore = struct {
             return error.StoreAccess;
         };
         defer self.allocator.free(bytes);
-        var parsed = std.json.parseFromSlice(ConfigDocument, self.allocator, bytes, .{ .allocate = .alloc_always }) catch {
+        var parsed = std.json.parseFromSlice(ConfigDocument, self.allocator, bytes, .{ .allocate = .alloc_always }) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
             quarantineFile(self.allocator, io, self.path) catch return error.StoreQuarantineFailed;
             return error.StoreCorrupt;
         };
@@ -239,7 +241,6 @@ pub const ConfigStore = struct {
             .test_status = if (region_changed) .stale else current.test_status,
             .tested_at_ms = if (region_changed) null else current.tested_at_ms,
         };
-        errdefer next.deinit(self.allocator);
         try self.writeLocked(io, &next);
         return next;
     }
@@ -249,8 +250,9 @@ pub const ConfigStore = struct {
         defer self.mutex.unlock();
         var current = try self.loadLocked(io);
         errdefer current.deinit(self.allocator);
+        const new_origin = self.allocator.dupe(u8, current.region.baseUrl()) catch return error.OutOfMemory;
         if (current.credential_origin) |old| self.allocator.free(old);
-        current.credential_origin = self.allocator.dupe(u8, current.region.baseUrl()) catch return error.OutOfMemory;
+        current.credential_origin = new_origin;
         current.credential_generation += 1;
         current.test_status = .stale;
         current.tested_at_ms = null;
@@ -267,18 +269,32 @@ pub const ConfigStore = struct {
             self.allocator.free(old);
             current.credential_origin = null;
         }
-        current.credential_generation = 0;
         current.test_status = .untested;
         current.tested_at_ms = null;
         try self.writeLocked(io, &current);
         return current;
     }
 
-    pub fn recordTestResult(self: *ConfigStore, io: std.Io, status: provider.TestStatus, tested_at_ms: i64) ConfigError!ExaConfig {
+    pub fn recordTestResult(
+        self: *ConfigStore,
+        io: std.Io,
+        expected_region: ExaRegion,
+        expected_revision: u64,
+        expected_credential_generation: u64,
+        status: provider.TestStatus,
+        tested_at_ms: i64,
+    ) ConfigError!ExaConfig {
         lockSpin(&self.mutex);
         defer self.mutex.unlock();
         var current = try self.loadLocked(io);
         errdefer current.deinit(self.allocator);
+        if (current.region != expected_region or
+            current.revision != expected_revision or
+            current.credential_generation != expected_credential_generation or
+            !current.isCredentialBound())
+        {
+            return error.StaleRevision;
+        }
         current.test_status = status;
         current.tested_at_ms = tested_at_ms;
         try self.writeLocked(io, &current);
@@ -873,7 +889,8 @@ pub fn validatePublicHttpsUrl(raw_url: []const u8) Error![]const u8 {
     if (authority[0] == '[') {
         const close = std.mem.indexOfScalar(u8, authority, ']') orelse return error.InvalidUrl;
         host = authority[1..close];
-        if (isPrivateOrLoopbackIpv6(host)) return error.InvalidUrl;
+        const parsed = parseIpv6(host) orelse return error.InvalidUrl;
+        if (isPrivateOrLoopbackIpv6Bytes(parsed)) return error.InvalidUrl;
         return url;
     }
     if (std.mem.lastIndexOfScalar(u8, authority, ':')) |colon| {
@@ -1170,9 +1187,25 @@ pub fn scanQueryForLeaks(
         findings.deinit(allocator);
     }
 
-    // 1. PEM private key markers
-    if (indexOfIgnoreCase(query, "-----BEGIN ") != null and indexOfIgnoreCase(query, "PRIVATE KEY") != null) {
-        try appendUniqueFinding(allocator, &findings, .secret_pem, "-----BEGIN PRIVATE KEY-----", "Query contains a PEM private key block");
+    // 1. PEM private key blocks (record the full key range, including truncated blocks)
+    {
+        var search_pos: usize = 0;
+        while (indexOfPosIgnoreCase(query, search_pos, "-----BEGIN ")) |begin_idx| {
+            const line_end = indexOfPosIgnoreCase(query, begin_idx + "-----BEGIN ".len, "-----");
+            const header_slice = if (line_end) |le| query[begin_idx .. le + 5] else query[begin_idx..];
+            if (indexOfIgnoreCase(header_slice, "PRIVATE KEY") != null) {
+                var end_idx: usize = query.len;
+                if (indexOfPosIgnoreCase(query, begin_idx + "-----BEGIN ".len, "-----END ")) |end_marker| {
+                    if (indexOfPosIgnoreCase(query, end_marker + "-----END ".len, "-----")) |end_close| {
+                        end_idx = end_close + 5;
+                    }
+                }
+                try appendUniqueFinding(allocator, &findings, .secret_pem, query[begin_idx..end_idx], "Query contains a PEM private key block");
+                search_pos = end_idx;
+            } else {
+                search_pos = begin_idx + "-----BEGIN ".len;
+            }
+        }
     }
 
     // 2. Bearer token pattern (`Bearer <token>`)
@@ -1210,14 +1243,38 @@ pub fn scanQueryForLeaks(
         const token = std.mem.trim(u8, raw_token, "\"'(),;[]<>");
         if (token.len == 0) continue;
 
-        // URL userinfo (scheme://user:pass@host)
+        // URL userinfo, query/fragment credential parameters, and authority host extraction
+        var url_host: ?[]const u8 = null;
         if (std.mem.indexOf(u8, token, "://")) |scheme_idx| {
             const after_scheme = token[scheme_idx + 3 ..];
-            const slash = std.mem.indexOfScalar(u8, after_scheme, '/') orelse after_scheme.len;
-            const auth = after_scheme[0..slash];
+            const auth_end = std.mem.indexOfAny(u8, after_scheme, "/?#") orelse after_scheme.len;
+            const auth = after_scheme[0..auth_end];
+            var host_slice = auth;
             if (std.mem.indexOfScalar(u8, auth, '@')) |at| {
                 if (std.mem.indexOfScalar(u8, auth[0..at], ':') != null) {
                     try appendUniqueFinding(allocator, &findings, .secret_assignment, token, "Query contains embedded URL credentials");
+                }
+                host_slice = auth[at + 1 ..];
+            }
+            if (host_slice.len > 0) url_host = stripOptionalPort(host_slice);
+
+            if (std.mem.indexOfAny(u8, after_scheme, "?#")) |qf_start| {
+                const qf = after_scheme[qf_start + 1 ..];
+                var param_it = std.mem.tokenizeAny(u8, qf, "&#?");
+                while (param_it.next()) |param| {
+                    if (std.mem.indexOfScalar(u8, param, '=')) |peq| {
+                        const pkey = param[0..peq];
+                        const pval = param[peq + 1 ..];
+                        if (pval.len > 0) {
+                            if (isSecretKeyName(pkey)) {
+                                try appendUniqueFinding(allocator, &findings, .secret_assignment, param, "Query contains a URL credential parameter");
+                            } else if (looksLikeJwt(pval)) {
+                                try appendUniqueFinding(allocator, &findings, .secret_jwt, pval, "Query contains a JSON Web Token (JWT)");
+                            } else if (hasSecretPrefix(pval)) {
+                                try appendUniqueFinding(allocator, &findings, .secret_token, pval, "Query contains an API key or secret token");
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1241,8 +1298,8 @@ pub fn scanQueryForLeaks(
             try appendUniqueFinding(allocator, &findings, .secret_token, token, "Query contains an API key or secret token");
         }
 
-        // Strip optional port for IP / host checks
-        const host_part = stripOptionalPort(token);
+        // Strip optional port (or use extracted URL authority host) for IP / host checks
+        const host_part = url_host orelse stripOptionalPort(token);
         if (parseIpv4(host_part)) |octets| {
             if (isPrivateOrReservedIpv4(octets)) {
                 try appendUniqueFinding(allocator, &findings, .private_ip, host_part, "Query contains a private or link-local IPv4 address");
@@ -1596,19 +1653,95 @@ fn isPrivateOrReservedIpv4(o: [4]u8) bool {
     return false;
 }
 
-fn isPrivateOrLoopbackIpv6(host: []const u8) bool {
-    if (std.mem.eql(u8, host, "::1") or std.mem.eql(u8, host, "::")) return true;
-    if (std.mem.indexOfScalar(u8, host, ':') == null) return false;
-    if (host.len >= 4) {
-        if (std.ascii.startsWithIgnoreCase(host, "fe80:") or
-            std.ascii.startsWithIgnoreCase(host, "fc") or
-            std.ascii.startsWithIgnoreCase(host, "fd"))
-        {
-            const colon = std.mem.indexOfScalar(u8, host, ':') orelse return false;
-            return colon >= 2 and colon <= 4;
-        }
+fn parseIpv6(raw_host: []const u8) ?[16]u8 {
+    // Strip optional zone ID (e.g. fe80::1%en0)
+    const host = if (std.mem.indexOfScalar(u8, raw_host, '%')) |z| raw_host[0..z] else raw_host;
+    if (host.len < 2 or std.mem.indexOfScalar(u8, host, ':') == null) return null;
+
+    var head: [8]u16 = undefined;
+    var head_len: usize = 0;
+    var tail: [8]u16 = undefined;
+    var tail_len: usize = 0;
+    var seen_double = false;
+
+    const double_pos = std.mem.indexOf(u8, host, "::");
+    const left_part = if (double_pos) |dp| host[0..dp] else host;
+    const right_part = if (double_pos) |dp| host[dp + 2 ..] else "";
+    if (double_pos != null) {
+        seen_double = true;
+        if (std.mem.indexOf(u8, right_part, "::") != null) return null;
     }
+
+    const parseSection = struct {
+        fn run(section: []const u8, dest: *[8]u16, count: *usize, allow_ipv4: bool) bool {
+            if (section.len == 0) return true;
+            var it = std.mem.splitScalar(u8, section, ':');
+            while (it.next()) |part| {
+                if (part.len == 0) return false;
+                if (std.mem.indexOfScalar(u8, part, '.') != null) {
+                    // Must be the final token and valid IPv4
+                    if (!allow_ipv4 or it.next() != null or count.* + 2 > 8) return false;
+                    const v4 = parseIpv4(part) orelse return false;
+                    dest[count.*] = (@as(u16, v4[0]) << 8) | v4[1];
+                    dest[count.* + 1] = (@as(u16, v4[2]) << 8) | v4[3];
+                    count.* += 2;
+                    return true;
+                }
+                if (part.len > 4 or count.* >= 8) return false;
+                dest[count.*] = std.fmt.parseInt(u16, part, 16) catch return false;
+                count.* += 1;
+            }
+            return true;
+        }
+    }.run;
+
+    if (!parseSection(left_part, &head, &head_len, !seen_double)) return null;
+    if (seen_double) {
+        if (!parseSection(right_part, &tail, &tail_len, true)) return null;
+        if (head_len + tail_len > 7) return null;
+    } else if (head_len != 8) {
+        return null;
+    }
+
+    var words: [8]u16 = .{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    for (0..head_len) |idx| words[idx] = head[idx];
+    const tail_start = 8 - tail_len;
+    for (0..tail_len) |idx| words[tail_start + idx] = tail[idx];
+
+    var bytes: [16]u8 = undefined;
+    for (0..8) |idx| {
+        bytes[idx * 2] = @intCast(words[idx] >> 8);
+        bytes[idx * 2 + 1] = @intCast(words[idx] & 0xff);
+    }
+    return bytes;
+}
+
+fn isPrivateOrLoopbackIpv6Bytes(b: [16]u8) bool {
+    const all_zero_prefix = std.mem.allEqual(u8, b[0..12], 0);
+    // Unspecified (::) and loopback (::1)
+    if (all_zero_prefix and b[12] == 0 and b[13] == 0 and b[14] == 0 and (b[15] == 0 or b[15] == 1)) return true;
+    // IPv4-compatible (::/96)
+    if (all_zero_prefix and isPrivateOrReservedIpv4(b[12..16].*)) return true;
+    // IPv4-mapped (::ffff:0:0/96)
+    if (std.mem.allEqual(u8, b[0..10], 0) and b[10] == 0xff and b[11] == 0xff) {
+        return isPrivateOrReservedIpv4(b[12..16].*);
+    }
+    // NAT64 well-known prefix (64:ff9b::/96)
+    if (b[0] == 0x00 and b[1] == 0x64 and b[2] == 0xff and b[3] == 0x9b and std.mem.allEqual(u8, b[4..12], 0)) {
+        return isPrivateOrReservedIpv4(b[12..16].*);
+    }
+    // Unique local addresses (fc00::/7)
+    if ((b[0] & 0xfe) == 0xfc) return true;
+    // Link-local (fe80::/10)
+    if (b[0] == 0xfe and (b[1] & 0xc0) == 0x80) return true;
+    // Multicast (ff00::/8)
+    if (b[0] == 0xff) return true;
     return false;
+}
+
+fn isPrivateOrLoopbackIpv6(host: []const u8) bool {
+    const parsed = parseIpv6(host) orelse return false;
+    return isPrivateOrLoopbackIpv6Bytes(parsed);
 }
 
 fn isInternalHostname(host: []const u8) bool {

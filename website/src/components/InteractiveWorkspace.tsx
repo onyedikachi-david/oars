@@ -150,17 +150,21 @@ export function InteractiveWorkspace() {
     setTypedChars(0);
     setShowOutput(false);
     let pos = 0;
+    let outputTimer: number | undefined;
     const typeTimer = window.setInterval(() => {
       pos += 2;
       if (pos >= command.cmd.length) {
         setTypedChars(command.cmd.length);
         window.clearInterval(typeTimer);
-        window.setTimeout(() => setShowOutput(true), 120);
+        outputTimer = window.setTimeout(() => setShowOutput(true), 120);
       } else {
         setTypedChars(pos);
       }
     }, 24);
-    return () => window.clearInterval(typeTimer);
+    return () => {
+      window.clearInterval(typeTimer);
+      if (outputTimer !== undefined) window.clearTimeout(outputTimer);
+    };
   }, [serverIndex, cmdIndex, command.cmd]);
 
   const handleSelectServer = (idx: number) => {

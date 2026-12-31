@@ -318,11 +318,11 @@ pub const Workspace = struct {
         defer self.subsystem.exa_limiter.release();
 
         const res = ai.exa.testConnection(self.allocator, self.io, cfg.region, secret, cancellation, self.exa_http) catch |err| {
-            var failed_cfg = self.subsystem.exa_config.recordTestResult(self.io, .failed, nowMs(self.io)) catch null;
+            var failed_cfg = self.subsystem.exa_config.recordTestResult(self.io, cfg.region, cfg.revision, cfg.credential_generation, .failed, nowMs(self.io)) catch null;
             if (failed_cfg) |*c| c.deinit(self.allocator);
             return err;
         };
-        var passed_cfg = self.subsystem.exa_config.recordTestResult(self.io, .passed, nowMs(self.io)) catch null;
+        var passed_cfg = self.subsystem.exa_config.recordTestResult(self.io, cfg.region, cfg.revision, cfg.credential_generation, .passed, nowMs(self.io)) catch null;
         if (passed_cfg) |*c| c.deinit(self.allocator);
         return res;
     }

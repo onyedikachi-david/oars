@@ -60,5 +60,7 @@
   .memory-section { grid-template-columns: 1fr; gap: 28px; padding-block: 48px; }
   .memory-copy p { max-width: 520px; }
   .memory-chart { padding: 24px 20px; }
+  .memory-chart__row { grid-template-columns: 1fr; gap: 8px; }
+  .memory-chart__value-group { justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .memory-chart__marks--replay { animation: none; } .memory-chart__replay { transition: none; } }

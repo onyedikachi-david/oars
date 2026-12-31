@@ -139,10 +139,20 @@ jobs:
           else
             file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*(aarch64|ARM aarch64)'
           fi
+          smoke_status=0
           OARS_NATIVE_DATA_DIR=/tmp/oars-native-linux-smoke \
             timeout 5s dbus-run-session -- xvfb-run -a app/native/zig-out/bin/oars-native \
-            >/tmp/oars-native-linux-smoke.log 2>&1 || true
-          grep -q "gpu_surface_frame" /tmp/oars-native-linux-smoke.log || cat /tmp/oars-native-linux-smoke.log
+            >/tmp/oars-native-linux-smoke.log 2>&1 || smoke_status=$?
+          if [ "$smoke_status" -ne 0 ] && [ "$smoke_status" -ne 124 ]; then
+            echo "Linux smoke check exited unexpectedly with status $smoke_status" >&2
+            cat /tmp/oars-native-linux-smoke.log >&2 || true
+            exit "$smoke_status"
+          fi
+          if ! grep -q "gpu_surface_frame" /tmp/oars-native-linux-smoke.log; then
+            echo "Linux smoke check did not emit gpu_surface_frame" >&2
+            cat /tmp/oars-native-linux-smoke.log >&2 || true
+            exit 1
+          fi
           (
             cd app/native
             ../../.native-sdk/bin/native package \

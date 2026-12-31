@@ -420,14 +420,30 @@ export default function App() {
             <p className="download-lead">Choose your platform to download Oars Native — free, local-first, and open source.</p>
 
             <div className="os-tabs" role="tablist" aria-label="Choose operating system">
-              {(["macos", "windows", "linux"] as const).map((os) => (
+              {(["macos", "windows", "linux"] as const).map((os, idx, all) => (
                 <button
                   key={os}
+                  id={`os-tab-${os}`}
                   type="button"
                   role="tab"
                   aria-selected={downloadTab === os}
+                  aria-controls="os-download-panel"
+                  tabIndex={downloadTab === os ? 0 : -1}
                   className={downloadTab === os ? "active" : ""}
                   onClick={() => setDownloadTab(os)}
+                  onKeyDown={(e) => {
+                    let nextIdx: number | null = null;
+                    if (e.key === "ArrowRight") nextIdx = (idx + 1) % all.length;
+                    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + all.length) % all.length;
+                    else if (e.key === "Home") nextIdx = 0;
+                    else if (e.key === "End") nextIdx = all.length - 1;
+                    if (nextIdx !== null) {
+                      e.preventDefault();
+                      const nextOs = all[nextIdx];
+                      setDownloadTab(nextOs);
+                      document.getElementById(`os-tab-${nextOs}`)?.focus();
+                    }
+                  }}
                 >
                   <span>{PLATFORM_META[os].label}</span>
                   {os === userOs && <em className="os-detected">Detected</em>}
@@ -435,7 +451,7 @@ export default function App() {
               ))}
             </div>
 
-            <div className="download-panel" role="tabpanel">
+            <div className="download-panel" id="os-download-panel" role="tabpanel" aria-labelledby={`os-tab-${downloadTab}`}>
               {downloadTab === "macos" && (
                 <div className="download-panel__inner">
                   <div className="download-panel__primary">

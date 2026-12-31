@@ -283,24 +283,41 @@ jobs:
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
         run: gh release upload "$RELEASE_TAG" release-assets/* --clobber --repo "${{ github.repository }}"
       - name: Update Scoop bucket manifest on main
+        continue-on-error: true
         env:
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
         run: |
-          if ! git diff --quiet -- bucket/oars.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/windows-manifests/oars-scoop.json" ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B scoop-bucket-update origin/main
+            cp "$RUNNER_TEMP/windows-manifests/oars-scoop.json" bucket/oars.json
+            if git diff --quiet -- bucket/oars.json; then
+              exit 0
+            fi
             git add bucket/oars.json
             git commit -m "chore(scoop): update bucket manifest for ${RELEASE_TAG} [skip ci]"
-            git push origin HEAD:main
-          fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Retrying Scoop bucket push after concurrent update on main (attempt $attempt/3)..."
+            sleep 5
+          done
+          exit 1
       - name: Submit Winget PR to microsoft/winget-pkgs
+        continue-on-error: true
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
         if: env.WINGET_TOKEN != ''
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: Oars.Oars
-          version: ${{ needs.release-state.outputs.tag_name }}
+          release-tag: ${{ needs.release-state.outputs.tag_name }}
           installers-regex: 'oars-native-v.*-windows-.*-setup\.exe$'
           token: ${{ secrets.WINGET_GITHUB_TOKEN }}
 

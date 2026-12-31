@@ -331,8 +331,10 @@ fn validDocument(document: Document) bool {
     }
     for (document.credential_bindings, 0..) |binding, index| {
         if (!validId(binding.provider_id) or binding.generation == 0) return false;
-        const normalized = normalizeBaseUrl(binding.origin) catch return false;
-        if (!std.mem.eql(u8, normalized, binding.origin)) return false;
+        if (binding.origin.len > 0) {
+            const normalized = normalizeBaseUrl(binding.origin) catch return false;
+            if (!std.mem.eql(u8, normalized, binding.origin)) return false;
+        }
         for (document.credential_bindings[index + 1 ..]) |other| if (std.mem.eql(u8, binding.provider_id, other.provider_id)) return false;
     }
     return true;
@@ -408,7 +410,7 @@ pub const Store = struct {
     }
 
     fn migrateLegacy(self: *Store, io: std.Io, content: []const u8) Error!std.json.Parsed(Document) {
-        var legacy = std.json.parseFromSlice(LegacyProvider, self.allocator, content, .{}) catch return error.StoreCorrupt;
+        var legacy = std.json.parseFromSlice(LegacyProvider, self.allocator, content, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.StoreCorrupt;
         defer legacy.deinit();
         const adapter: Adapter = if (std.mem.eql(u8, legacy.value.adapter, "openai_compatible") or std.mem.eql(u8, legacy.value.adapter, "custom")) .openai_chat_completions else return error.StoreCorrupt;
         const role: InstructionRole = if (std.mem.eql(u8, legacy.value.capabilities.instruction_role, "developer")) .developer else if (std.mem.eql(u8, legacy.value.capabilities.instruction_role, "system")) .system else return error.StoreCorrupt;
@@ -442,8 +444,10 @@ pub const Store = struct {
             return error.StoreAccess;
         };
         errdefer self.allocator.free(content);
-        const parsed = std.json.parseFromSlice(Document, self.allocator, content, .{ .allocate = .alloc_always }) catch {
-            const migrated = self.migrateLegacy(io, content) catch {
+        const parsed = std.json.parseFromSlice(Document, self.allocator, content, .{ .allocate = .alloc_always }) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            const migrated = self.migrateLegacy(io, content) catch |merr| {
+                if (merr == error.OutOfMemory) return error.OutOfMemory;
                 quarantine(self.allocator, io, self.path) catch return error.StoreQuarantineFailed;
                 return error.StoreCorrupt;
             };
@@ -653,10 +657,16 @@ pub const Store = struct {
         var bindings = std.ArrayList(CredentialBinding).empty;
         defer bindings.deinit(self.allocator);
         try bindings.ensureTotalCapacity(self.allocator, loaded.parsed.value.credential_bindings.len);
+        var changed_any = false;
         for (loaded.parsed.value.credential_bindings) |binding| {
-            if (!std.mem.eql(u8, binding.provider_id, provider_id)) bindings.appendAssumeCapacity(binding);
+            if (std.mem.eql(u8, binding.provider_id, provider_id)) {
+                if (binding.origin.len > 0) changed_any = true;
+                // Retain the monotonic generation counter with empty origin so
+                // re-binding never repeats a previously tested generation.
+                bindings.appendAssumeCapacity(.{ .provider_id = binding.provider_id, .origin = "", .generation = binding.generation });
+            } else bindings.appendAssumeCapacity(binding);
         }
-        if (bindings.items.len == loaded.parsed.value.credential_bindings.len) return;
+        if (!changed_any) return;
         var providers = std.ArrayList(Public).empty;
         defer providers.deinit(self.allocator);
         try providers.ensureTotalCapacity(self.allocator, loaded.parsed.value.providers.len);

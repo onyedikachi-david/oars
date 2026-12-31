@@ -94,6 +94,7 @@ pub const Store = struct {
     recovered_tail: bool = false,
     quarantine_path: ?[]u8 = null,
     next_sequence: u64 = 1,
+    file_size: u64 = 0,
     records: std.ArrayList(Record) = .empty,
 
     pub fn deinit(self: *Store) void {
@@ -120,7 +121,12 @@ pub const Store = struct {
         self.records.ensureUnusedCapacity(self.allocator, 1) catch return error.OutOfMemory;
         const line = serializeRecord(self.allocator, &owned) catch |err| return err;
         defer self.allocator.free(line);
-        appendLine(io, self.path, line) catch return error.StoreAccess;
+        if (self.file_size + line.len > max_journal_bytes) return error.StoreUnavailable;
+        appendLine(io, self.path, line) catch |err| {
+            if (err == error.RollbackFailed) self.available = false;
+            return error.StoreAccess;
+        };
+        self.file_size += line.len;
         self.records.appendAssumeCapacity(owned);
         self.next_sequence += 1;
         return sequence;
@@ -146,8 +152,14 @@ pub const Store = struct {
             defer self.allocator.free(line);
             bytes.writer.writeAll(line) catch return error.OutOfMemory;
         }
+        const batch_bytes = bytes.writer.buffered();
+        if (self.file_size + batch_bytes.len > max_journal_bytes) return error.StoreUnavailable;
         self.records.ensureUnusedCapacity(self.allocator, inputs.len) catch return error.OutOfMemory;
-        appendLine(io, self.path, bytes.writer.buffered()) catch return error.StoreAccess;
+        appendLine(io, self.path, batch_bytes) catch |err| {
+            if (err == error.RollbackFailed) self.available = false;
+            return error.StoreAccess;
+        };
+        self.file_size += batch_bytes.len;
         for (owned) |record| self.records.appendAssumeCapacity(record);
         const first_sequence = self.next_sequence;
         self.next_sequence += inputs.len;
@@ -187,7 +199,9 @@ pub const Store = struct {
             defer self.allocator.free(line);
             output.writer.writeAll(line) catch return error.OutOfMemory;
         }
-        rewriteAtomically(self.allocator, io, self.path, output.writer.buffered(), ".compact") catch return error.StoreAccess;
+        const compacted = output.writer.buffered();
+        rewriteAtomically(self.allocator, io, self.path, compacted, ".compact") catch return error.StoreAccess;
+        self.file_size = compacted.len;
         while (self.records.items.len > 0) {
             if (self.records.items[0].sequence >= retain_from_sequence) break;
             var removed = self.records.orderedRemove(0);
@@ -197,44 +211,72 @@ pub const Store = struct {
 
     fn ensureLoadedLocked(self: *Store, io: std.Io) Error!void {
         if (self.loaded) return;
-        self.loaded = true;
         const bytes = std.Io.Dir.cwd().readFileAlloc(io, self.path, self.allocator, .limited(max_journal_bytes)) catch |err| {
-            if (err == error.FileNotFound) return;
+            if (err == error.FileNotFound) {
+                self.file_size = 0;
+                self.loaded = true;
+                return;
+            }
+            if (err == error.OutOfMemory) return error.OutOfMemory;
             self.available = false;
+            self.loaded = true;
             return error.StoreAccess;
         };
         defer self.allocator.free(bytes);
+
+        var staged: std.ArrayList(Record) = .empty;
+        errdefer {
+            for (staged.items) |*record| record.deinit(self.allocator);
+            staged.deinit(self.allocator);
+        }
+
         var start: usize = 0;
         var last_sequence: u64 = 0;
+        var final_size: u64 = bytes.len;
         while (start < bytes.len) {
             const relative_end = std.mem.indexOfScalar(u8, bytes[start..], '\n');
             if (relative_end == null) {
                 try self.recoverTailLocked(io, bytes[0..start], bytes[start..]);
+                final_size = start;
                 break;
             }
             const end = start + relative_end.?;
             const line = bytes[start..end];
             if (line.len == 0) {
                 try self.markCorruptLocked(io);
+                for (staged.items) |*record| record.deinit(self.allocator);
+                staged.deinit(self.allocator);
+                self.loaded = true;
                 return;
             }
-            var record = parseRecord(self.allocator, line) catch {
+            var record = parseRecord(self.allocator, line) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
                 try self.markCorruptLocked(io);
+                for (staged.items) |*record| record.deinit(self.allocator);
+                staged.deinit(self.allocator);
+                self.loaded = true;
                 return;
             };
             if (record.sequence <= last_sequence) {
                 record.deinit(self.allocator);
                 try self.markCorruptLocked(io);
+                for (staged.items) |*r| r.deinit(self.allocator);
+                staged.deinit(self.allocator);
+                self.loaded = true;
                 return;
             }
             last_sequence = record.sequence;
-            self.records.append(self.allocator, record) catch {
+            staged.append(self.allocator, record) catch {
                 record.deinit(self.allocator);
                 return error.OutOfMemory;
             };
             start = end + 1;
         }
+        self.records.deinit(self.allocator);
+        self.records = staged;
         self.next_sequence = last_sequence + 1;
+        self.file_size = final_size;
+        self.loaded = true;
     }
 
     fn recoverTailLocked(self: *Store, io: std.Io, prefix: []const u8, tail: []const u8) Error!void {
@@ -355,9 +397,28 @@ fn appendLine(io: std.Io, path: []const u8, bytes: []const u8) !void {
         try cwd.createFile(io, path, .{ .truncate = false, .permissions = .fromMode(0o600) });
     defer file.close(io);
     const end = (try file.stat(io)).size;
-    try file.writePositionalAll(io, bytes, end);
-    if (builtin.os.tag != .windows) try file.setPermissions(io, .fromMode(0o600));
-    try file.sync(io);
+    var wrote = false;
+    errdefer if (wrote) {
+        file.setLength(io, end) catch {};
+    };
+    file.writePositionalAll(io, bytes, end) catch {
+        file.setLength(io, end) catch return error.RollbackFailed;
+        return error.WriteFailed;
+    };
+    wrote = true;
+    if (builtin.os.tag != .windows) {
+        file.setPermissions(io, .fromMode(0o600)) catch {
+            file.setLength(io, end) catch return error.RollbackFailed;
+            file.sync(io) catch return error.RollbackFailed;
+            return error.PermissionFailed;
+        };
+    }
+    file.sync(io) catch {
+        file.setLength(io, end) catch return error.RollbackFailed;
+        file.sync(io) catch return error.RollbackFailed;
+        return error.SyncFailed;
+    };
+    wrote = false;
 }
 
 fn writeOwned(io: std.Io, path: []const u8, bytes: []const u8) !void {
