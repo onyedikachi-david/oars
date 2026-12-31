@@ -17,8 +17,15 @@ export function useDeployPreflight(
 
   const preflightGeneration = useRef(0);
   const preflightIdRef = useRef<number | null>(null);
+  const lastSelectedIdRef = useRef<string | undefined>(selected?.id);
 
   useEffect(() => {
+    const prevId = lastSelectedIdRef.current;
+    lastSelectedIdRef.current = selected?.id;
+    // Only reset/cancel when switching away from a previously selected app.
+    // On initial list load (undefined -> first app), a passive effect running
+    // after paint must not cancel a preflight the user just started for it.
+    if (prevId == null || prevId === selected?.id) return;
     preflightGeneration.current += 1;
     const preflightId = preflightIdRef.current;
     preflightIdRef.current = null;
