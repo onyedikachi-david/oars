@@ -59,8 +59,14 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libsecret-1-0 libgstreamer1.0-0 xvfb dbus-x11
 
+      - name: Install Windows packaging tools on Linux
+        if: runner.os == 'Linux' && inputs.target == 'windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends zip nsis wixl
+
       - name: Install zip tool on Linux
-        if: runner.os == 'Linux' && (inputs.target == 'windows' || inputs.target == 'android')
+        if: runner.os == 'Linux' && inputs.target == 'android'
         run: |
           if ! command -v zip >/dev/null 2>&1; then
             sudo apt-get update
@@ -175,14 +181,11 @@ jobs:
               --binary zig-out/bin/oars-native.exe \
               --output zig-out/pkg/oars-native-windows
           )
-          mkdir -p app/native/zig-out/release
-          (
-            cd app/native/zig-out/pkg
-            zip -rq "../release/oars-native-${PACKAGE_LABEL}-windows-${PACKAGE_ARCH}.zip" oars-native-windows
-          )
-          cp \
-            "app/native/zig-out/release/oars-native-${PACKAGE_LABEL}-windows-${PACKAGE_ARCH}.zip" \
-            "app/native/zig-out/release/oars-native-windows-${PACKAGE_ARCH}.zip"
+          bash scripts/package-windows.sh \
+            app/native/zig-out/pkg/oars-native-windows \
+            app/native/zig-out/release \
+            "${PACKAGE_LABEL#v}" \
+            "$PACKAGE_ARCH"
 
       - name: Build and package iOS native bundle
         if: inputs.target == 'ios'

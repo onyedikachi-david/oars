@@ -254,12 +254,25 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - name: Download packaged artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: oars-*
           path: release-assets
           merge-multiple: true
+      - name: Generate Winget and Scoop manifests
+        env:
+          RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
+        run: |
+          python3 scripts/generate-windows-manifests.py \
+            --assets release-assets \
+            --out "$RUNNER_TEMP/windows-manifests" \
+            --version "${RELEASE_TAG#v}" \
+            --repo "${{ github.repository }}" \
+            --bucket-out bucket/oars.json
+          cp "$RUNNER_TEMP/windows-manifests"/oars-scoop*.json release-assets/
+          cp "$RUNNER_TEMP/windows-manifests"/oars-winget-manifests-*.zip release-assets/
       - name: Generate checksums
         run: |
           (cd release-assets && sha256sum *) > "$RUNNER_TEMP/SHA256SUMS"
@@ -269,6 +282,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
         run: gh release upload "$RELEASE_TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+      - name: Update Scoop bucket manifest on main
+        env:
+          RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
+        run: |
+          if ! git diff --quiet -- bucket/oars.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bucket/oars.json
+            git commit -m "chore(scoop): update bucket manifest for ${RELEASE_TAG} [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Submit Winget PR to microsoft/winget-pkgs
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Oars.Oars
+          version: ${{ needs.release-state.outputs.tag_name }}
+          installers-regex: 'oars-native-v.*-windows-.*-setup\.exe$'
+          token: ${{ secrets.WINGET_GITHUB_TOKEN }}
 
   publish-updates:
     name: Publish signed update feeds
