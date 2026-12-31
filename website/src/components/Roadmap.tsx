@@ -14,7 +14,7 @@ const planned: { icon: IconName; title: string; description: string }[] = [
   { icon: "tunnel", title: "SSH tunnels", description: "Saved local, remote, and SOCKS tunnels for databases and private services." },
   { icon: "shield", title: "Security reports", description: "Hardening checks, suggested fixes, and exportable reports." },
   { icon: "process", title: "Process management", description: "Inspect, restart, reload, and stop PM2 processes and system services." },
-  { icon: "ai", title: "AI web search & MCP", description: "Current documentation and external tools in reviewed AI workflows." },
+  { icon: "ai", title: "MCP & custom AI tools", description: "Connect external MCP servers and tools to reviewed AI workflows." },
 ];
 const exploring: { icon: IconName; title: string; description: string }[] = [
   { icon: "team", title: "Team workspaces", description: "Encrypted sync, shared vaults, terminal collaboration, SSO, and two-factor controls." },
@@ -53,10 +53,10 @@ export function Roadmap() {
       <section className="roadmap-lane roadmap-lane--next" aria-labelledby="roadmap-next">
         <header className="roadmap-lane-heading"><div><span className="roadmap-stage-dot" aria-hidden="true" /><h3 id="roadmap-next">Coming next</h3><span className="roadmap-count">2</span></div><p>Our next priorities.</p></header>
         <ul className="roadmap-cards">
-          <li className="roadmap-card roadmap-card--featured"><div className="roadmap-card-title"><RoadmapIcon name="windows" /><h4>Oars for Windows</h4></div><p>Your Linux servers, in one workspace on your Windows PC.</p><div className="roadmap-platform-note">macOS & Linux are available today.</div></li>
           <li className="roadmap-card roadmap-card--featured"><div className="roadmap-card-title"><RoadmapIcon name="bell" /><h4>Desktop notifications</h4></div><p>Know when a server or job needs your attention while Oars is connected.</p><div className="roadmap-tags" aria-label="Planned notification controls"><span>Thresholds</span><span>Quiet hours</span><span>Grouped alerts</span></div>
             <details className="roadmap-alert-details"><summary><span>6 types of alerts</span><span className="roadmap-chevron" aria-hidden="true" /></summary><ul>{alerts.map(alert => <li key={alert.title}><strong>{alert.title}</strong><p>{alert.description}</p></li>)}</ul></details>
           </li>
+          <li className="roadmap-card roadmap-card--featured"><div className="roadmap-card-title"><RoadmapIcon name="shield" /><h4>Signed &amp; notarized releases</h4></div><p>Apple Developer ID notarization for macOS and Authenticode signing for Windows installers.</p><div className="roadmap-platform-note">Native macOS, Windows &amp; Linux are available today.</div></li>
         </ul>
       </section>
       <section className="roadmap-lane" aria-labelledby="roadmap-planned">

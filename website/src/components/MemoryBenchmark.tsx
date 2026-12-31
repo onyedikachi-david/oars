@@ -12,12 +12,12 @@ export function MemoryBenchmark() {
     <div className="feature-copy memory-copy">
       <span className="section-label">A little space for a lot of servers</span>
       <h2 id="memory-title">15 connections.<br />About 300 MiB.</h2>
-      <p>From an empty workspace to live monitoring, here’s how Oars’s memory use changed in our MacBook Air test.</p>
+      <p>Measured on the previous WebView release in our MacBook Air test — and the new native app drops the embedded WebView completely for an even lighter footprint.</p>
       <a className="inline-link" href="/benchmarks/oars-memory-v0.4.0.png" download>Download the chart <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" /></svg></a>
     </div>
     <figure className="memory-chart" aria-label="Oars memory benchmark">
       <div className="memory-chart__heading">
-        <div><h3>Memory in use</h3><p>Whole app, including WebKit helpers</p></div>
+        <div><h3>Memory in use</h3><p>WebView baseline (incl. WebKit helpers) · native benchmark coming soon</p></div>
         <span className="memory-chart__version">v{benchmark.version}</span>
       </div>
       <ol className="memory-chart__rows" aria-label="Measured memory use">
