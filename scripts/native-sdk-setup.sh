@@ -35,7 +35,7 @@ done
 
 (
     cd "$SRC"
-    zig build cli -Doptimize=Debug
+    zig build cli -Doptimize=Debug -Dcpu=baseline
 )
 
 mkdir -p "$SDK_DIR/bin"
