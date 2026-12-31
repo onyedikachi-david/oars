@@ -220,7 +220,7 @@ jobs:
       matrix:
         include:
           - name: macOS Intel
-            os: macos-15
+            os: macos-15-intel
             target: macos
             arch: x86_64
           - name: Linux arm64
@@ -231,15 +231,23 @@ jobs:
             os: ubuntu-24.04
             target: windows
             arch: arm64
-          - name: iOS arm64
-            os: macos-15
-            target: ios
-            arch: arm64
     uses: ./.github/workflows/native-package.yml
     with:
       runner: ${{ matrix.os }}
       target: ${{ matrix.target }}
       arch: ${{ matrix.arch }}
+      source-ref: ${{ github.sha }}
+
+  native-package-ios:
+    name: Native iOS arm64
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')
+    needs:
+      - native-package
+    uses: ./.github/workflows/native-package.yml
+    with:
+      runner: macos-15
+      target: ios
+      arch: arm64
       source-ref: ${{ github.sha }}
 
   publish-release:
@@ -250,6 +258,7 @@ jobs:
       - package
       - native-package
       - native-package-extra
+      - native-package-ios
     runs-on: ubuntu-latest
     permissions:
       contents: write
