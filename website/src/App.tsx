@@ -54,6 +54,7 @@ function CopyCommand({ label, command }: { label: string; command: string }) {
   </div>;
 }
 const modes = [
+  { id: "monitor", title: "Live monitor", icon: "terminal", shot: "monitor", caption: "CPU, memory, storage, and processes at a glance — no agent needed." },
   { id: "files", title: "Files & operations", icon: "files", shot: "files", caption: "Your files. Both sides of the connection." },
   { id: "logs", title: "Logs & history", icon: "terminal", shot: "logs", caption: "From a log line to the answer you need." },
   { id: "desktop", title: "Remote desktop", icon: "desktop", shot: "desktop", caption: "A Linux desktop, right inside your workspace." },

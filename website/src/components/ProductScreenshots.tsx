@@ -1,12 +1,13 @@
 import { useState } from "react";
 
 const screenshots = {
-  files: { title: "Files", caption: "Local and remote files, side by side.", alt: "Oars file manager showing local folders alongside a remote Linux filesystem. Private file names are redacted." },
-  logs: { title: "Logs", caption: "Find a source, inspect its output, and follow new lines.", alt: "Oars log viewer with a source list, search controls, and server log output. Connection details are redacted." },
-  ai: { title: "AI assistance", caption: "Keep the conversation and reviewed commands together.", alt: "Oars AI workspace with a provider, reviewed Docker command, and conversation. Private identifiers and infrastructure details are redacted." },
-  deploy: { title: "Deployments", caption: "Start with a repository. Review the plan before a deployment.", alt: "Oars deployment workspace ready to add its first application." },
-  history: { title: "History", caption: "Return to recorded commands and their outcomes.", alt: "Oars command history with recorded times, exit codes, and replay controls. Private connection information is redacted." },
-  desktop: { title: "Remote desktop", caption: "An XFCE desktop, connected through an SSH tunnel.", alt: "Oars displaying a connected XFCE remote desktop in its server workspace. Server addresses are redacted." },
+  monitor: { title: "Monitor", caption: "Live CPU, memory, storage, sparklines, and top processes over SSH.", alt: "Oars Native system monitor displaying live processor, memory, and storage metrics, resource activity chart, and top processes table." },
+  files: { title: "Files", caption: "Local and remote files, side by side.", alt: "Oars Native file manager showing local folders alongside a remote Linux filesystem over SFTP." },
+  logs: { title: "Logs", caption: "Find a source, inspect its output, and follow new lines.", alt: "Oars Native log viewer with discovered Nginx log sources, search filters, and live log stream." },
+  ai: { title: "AI assistance", caption: "Keep reviewed context, web docs lookup, and commands together.", alt: "Oars Native AI workspace with reviewed server context, Exa docs lookup, and prompt suggestions." },
+  deploy: { title: "Deployments", caption: "Start with a repository. Review the plan before a deployment.", alt: "Oars Native deployment workspace ready to add and preflight an application." },
+  history: { title: "History", caption: "Return to recorded commands and their outcomes.", alt: "Oars command history with recorded times, exit codes, and replay controls." },
+  desktop: { title: "Remote desktop", caption: "An XFCE desktop, connected through an SSH tunnel.", alt: "Oars displaying a connected XFCE remote desktop in its server workspace." },
   fullscreen: { title: "Full screen", caption: "Give the remote desktop room to work.", alt: "An XFCE desktop in Oars full-screen mode with connection and scaling controls." },
 } as const;
 export type ScreenshotName = keyof typeof screenshots;
@@ -22,7 +23,7 @@ export function ProductShot({ name, priority = false, caption = true }: { name: 
 }
 
 export function ScreenshotGallery() {
-  const [selected, setSelected] = useState<ScreenshotName>("files");
+  const [selected, setSelected] = useState<ScreenshotName>("monitor");
   return <div className="product-gallery">
     <div className="product-gallery__bar"><span>Inside Oars</span><div className="product-gallery__choices" role="group" aria-label="Choose a product screenshot">{(Object.keys(screenshots) as ScreenshotName[]).map(name => <button key={name} type="button" aria-pressed={selected === name} aria-controls="product-gallery-image" onClick={() => setSelected(name)}>{screenshots[name].title}</button>)}</div></div>
     <div id="product-gallery-image" className="product-gallery__stage"><ProductShot key={selected} name={selected} /></div>
