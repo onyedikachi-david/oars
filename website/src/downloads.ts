@@ -5,6 +5,14 @@ export const githubReleasesApiUrl = "https://api.github.com/repos/onyedikachi-da
 
 export type DownloadPlatform = "macos" | "windows" | "linux";
 
+export function detectUserPlatform(): DownloadPlatform {
+  if (typeof navigator === "undefined") return "macos";
+  const ua = `${navigator.userAgent || ""} ${navigator.platform || ""}`.toLowerCase();
+  if (ua.includes("win")) return "windows";
+  if (ua.includes("linux") && !ua.includes("android")) return "linux";
+  return "macos";
+}
+
 // CI publishes these stable aliases alongside each versioned release asset.
 export const downloads = {
   macos: `${githubUrl}/releases/latest/download/oars-native-macos-arm64.zip`,
