@@ -2024,7 +2024,7 @@
           <row grow="1" gap="8" cross="center">
             <icon name="settings" width="14" height="14" foreground="text_muted" />
             <text grow="1" size="sm">Settings</text>
-            <text size="sm" foreground="text_muted"><span mono="true" scale="0.82">Cmd+,</span></text>
+            <text size="sm" foreground="text_muted"><span mono="true" scale="0.82">{settings_shortcut}</span></text>
           </row>
         </list-item>
         <column gap="0" padding="4">

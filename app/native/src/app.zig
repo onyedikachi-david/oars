@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const native_sdk = @import("native_sdk");
 const core = @import("oars_core");
 const monitor = core.monitor;
@@ -124,7 +125,7 @@ const shell_views = [_]native_sdk.ShellView{
 const shell_windows = [_]native_sdk.ShellWindow{.{
     .label = "main",
     .title = "Oars",
-    .titlebar = .hidden_inset_tall,
+    .titlebar = if (builtin.os.tag == .windows) .standard else .hidden_inset_tall,
     .width = window_width,
     .height = window_height,
     .min_width = 960,
@@ -2077,8 +2078,8 @@ pub const Model = struct {
     terminal_scrollback_limit: u32 = 10_000,
     terminal_copy_on_select: bool = false,
     terminal_visual_bell: bool = true,
-    chrome_top: f32 = 52,
-    chrome_leading_inset: f32 = 76,
+    chrome_top: f32 = if (builtin.os.tag == .windows) 44 else 52,
+    chrome_leading_inset: f32 = if (builtin.os.tag == .windows) 0 else 76,
     chrome_trailing_inset: f32 = 0,
 
     pub const view_unbound = .{
@@ -2845,6 +2846,10 @@ pub const Model = struct {
 
     pub fn chrome_trailing(model: *const Model) f32 {
         return model.chrome_trailing_inset;
+    }
+
+    pub fn settings_shortcut(_: *const Model) []const u8 {
+        return if (builtin.os.tag == .macos) "Cmd+," else "Ctrl+,";
     }
 
     pub fn is_terminal(model: *const Model) bool {
@@ -15737,7 +15742,8 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             showToast(model, "Fleet refreshed");
         },
         .chrome_changed => |chrome| {
-            model.chrome_top = @max(52.0, chrome.insets.top);
+            const min_header: f32 = if (builtin.os.tag == .windows) 44.0 else 52.0;
+            model.chrome_top = @max(min_header, chrome.insets.top);
             model.chrome_leading_inset = chrome.insets.left;
             model.chrome_trailing_inset = chrome.insets.right;
         },
