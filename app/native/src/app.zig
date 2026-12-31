@@ -137,6 +137,7 @@ pub const Route = enum { terminal, files, monitor, logs, scripts, deploy, keys, 
 
 pub const Section = enum { overview, servers, activity, automation, security, backups, ai_context };
 pub const SettingsSection = enum { appearance, terminal, updates, data, credentials, ai_exa };
+pub const ThemePreference = enum { system, light, dark };
 pub const TerminalCursorStyle = enum { block, bar, underline };
 
 pub const max_tabs: usize = 16;
@@ -162,6 +163,10 @@ const Session = struct {
     pending_credential_key: u64 = 0,
     monitor_snapshot: monitor.Snapshot = .{},
     monitor_cpu_sample: ?monitor.CpuSample = null,
+    monitor_cpu_history: [60]f32 = [_]f32{std.math.nan(f32)} ** 60,
+    monitor_mem_history: [60]f32 = [_]f32{std.math.nan(f32)} ** 60,
+    monitor_disk_history: [60]f32 = [_]f32{std.math.nan(f32)} ** 60,
+    monitor_sample_count: u32 = 0,
     monitor_pending: bool = false,
     monitor_key: u64 = 0,
     monitor_ticks: u32 = 0,
@@ -236,7 +241,7 @@ const Session = struct {
     }
 
     fn vncProbeSummary(self: *const Session) []const u8 {
-        if (self.vnc_probe_summary_len == 0) return "Click Probe VNC to inspect remote VNC servers, displays, and desktop readiness.";
+        if (self.vnc_probe_summary_len == 0) return "Click Probe to inspect remote VNC servers, displays, and desktop readiness.";
         return self.vnc_probe_summary_buf[0..self.vnc_probe_summary_len];
     }
 
@@ -438,6 +443,28 @@ const Session = struct {
         self.setStatus(message);
     }
 
+    fn recordMonitorSample(self: *Session) void {
+        const cpu_val: f32 = @max(0, @min(100, self.monitor_snapshot.cpu.utilization_pct orelse 0));
+        const mem_val: f32 = if (self.monitor_snapshot.mem.total_bytes > 0)
+            @floatCast(@min(100.0, (@as(f64, @floatFromInt(self.monitor_snapshot.mem.used_bytes)) * 100.0) / @as(f64, @floatFromInt(self.monitor_snapshot.mem.total_bytes))))
+        else
+            0;
+        const disk_val: f32 = if (self.monitor_snapshot.disk.total_bytes > 0)
+            @floatCast(@min(100.0, (@as(f64, @floatFromInt(self.monitor_snapshot.disk.used_bytes)) * 100.0) / @as(f64, @floatFromInt(self.monitor_snapshot.disk.total_bytes))))
+        else
+            0;
+        var i: usize = 0;
+        while (i + 1 < self.monitor_cpu_history.len) : (i += 1) {
+            self.monitor_cpu_history[i] = self.monitor_cpu_history[i + 1];
+            self.monitor_mem_history[i] = self.monitor_mem_history[i + 1];
+            self.monitor_disk_history[i] = self.monitor_disk_history[i + 1];
+        }
+        self.monitor_cpu_history[self.monitor_cpu_history.len - 1] = cpu_val;
+        self.monitor_mem_history[self.monitor_mem_history.len - 1] = mem_val;
+        self.monitor_disk_history[self.monitor_disk_history.len - 1] = disk_val;
+        self.monitor_sample_count +|= 1;
+    }
+
     fn clearPendingCredential(self: *Session) void {
         self.pending_auth = .none;
         self.pending_profile_len = 0;
@@ -453,6 +480,10 @@ const Session = struct {
         self.monitor_key = 0;
         self.monitor_loaded = false;
         self.monitor_cpu_sample = null;
+        self.monitor_cpu_history = [_]f32{std.math.nan(f32)} ** 60;
+        self.monitor_mem_history = [_]f32{std.math.nan(f32)} ** 60;
+        self.monitor_disk_history = [_]f32{std.math.nan(f32)} ** 60;
+        self.monitor_sample_count = 0;
         self.clearFilesEntries();
         self.files_path_len = 0;
         self.files_error_len = 0;
@@ -532,7 +563,51 @@ pub const FleetRow = struct {
     count: u32 = 0,
     online: u32 = 0,
     errors: u32 = 0,
+
+    pub fn chevron_icon(self: *const FleetRow) []const u8 {
+        return if (self.collapsed) "chevron-right" else "chevron-down";
+    }
+
+    pub fn rollup_text(self: *const FleetRow, arena: std.mem.Allocator) []const u8 {
+        if (self.errors > 0) {
+            return std.fmt.allocPrint(arena, "{d} online · {d} err · {d}", .{ self.online, self.errors, self.count }) catch "";
+        }
+        return std.fmt.allocPrint(arena, "{d} online · {d}", .{ self.online, self.count }) catch "";
+    }
 };
+
+pub const ProcessViewRow = struct {
+    pid: u32 = 0,
+    pid_text: []const u8 = "",
+    name: []const u8 = "",
+    cpu_text: []const u8 = "--",
+    mem_text: []const u8 = "--",
+};
+
+fn formatBytesHuman(arena: std.mem.Allocator, bytes: u64) []const u8 {
+    if (bytes == 0) return "0 B";
+    const gib: f64 = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0 * 1024.0);
+    if (gib >= 1.0) return std.fmt.allocPrint(arena, "{d:.1} GiB", .{gib}) catch "0 GiB";
+    const mib: f64 = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
+    if (mib >= 1.0) return std.fmt.allocPrint(arena, "{d:.0} MiB", .{mib}) catch "0 MiB";
+    const kib: f64 = @as(f64, @floatFromInt(bytes)) / 1024.0;
+    if (kib >= 1.0) return std.fmt.allocPrint(arena, "{d:.0} KiB", .{kib}) catch "0 KiB";
+    return std.fmt.allocPrint(arena, "{d} B", .{bytes}) catch "0 B";
+}
+
+fn formatUptimeHuman(arena: std.mem.Allocator, seconds: u64) []const u8 {
+    if (seconds == 0) return "--";
+    const days = seconds / 86400;
+    const hours = (seconds % 86400) / 3600;
+    const mins = (seconds % 3600) / 60;
+    if (days > 0) {
+        if (hours > 0) return std.fmt.allocPrint(arena, "{d}d {d}h", .{ days, hours }) catch "--";
+        return std.fmt.allocPrint(arena, "{d}d", .{days}) catch "--";
+    }
+    if (hours > 0) return std.fmt.allocPrint(arena, "{d}h {d}m", .{ hours, mins }) catch "--";
+    if (mins > 0) return std.fmt.allocPrint(arena, "{d}m", .{mins}) catch "--";
+    return std.fmt.allocPrint(arena, "{d}s", .{seconds}) catch "--";
+}
 
 pub const PaneDragEvent = struct {
     sourceId: u64 = 0,
@@ -554,8 +629,10 @@ pub const PaneView = struct {
     terminal_key: u64 = 0,
     terminal_label: []const u8 = "Terminal",
     active: bool = false,
+    show_active_bar: bool = false,
     focused: bool = false,
     connected: bool = false,
+    disconnected: bool = true,
     connecting: bool = false,
     attention: bool = false,
     failed: bool = false,
@@ -592,7 +669,7 @@ pub const PaneView = struct {
     vnc_desktop_name: []const u8 = "",
     vnc_has_desktop_name: bool = false,
     vnc_probe_done: bool = false,
-    vnc_probe_summary: []const u8 = "Click Probe VNC to inspect remote VNC servers, displays, and desktop readiness.",
+    vnc_probe_summary: []const u8 = "Click Probe to inspect remote VNC servers, displays, and desktop readiness.",
     vnc_setup_plan: []const u8 = "",
     vnc_has_setup_plan: bool = false,
     vnc_has_error: bool = false,
@@ -609,14 +686,42 @@ pub const PaneView = struct {
     has_peers: bool = false,
     can_duplicate: bool = true,
     drop_highlighted: bool = false,
+    monitor_loaded: bool = false,
     monitor_has_error: bool = false,
     monitor_error_text: []const u8 = "",
     monitor_cpu_percent: u32 = 0,
     monitor_mem_percent: u32 = 0,
     monitor_disk_percent: u32 = 0,
+    monitor_cpu_fraction: f32 = 0,
+    monitor_mem_fraction: f32 = 0,
+    monitor_disk_fraction: f32 = 0,
     monitor_cores: u32 = 0,
     monitor_load_1: f32 = 0,
+    monitor_load_5: f32 = 0,
+    monitor_load_15: f32 = 0,
     monitor_uptime_seconds: u64 = 0,
+    monitor_mem_used_bytes: u64 = 0,
+    monitor_mem_total_bytes: u64 = 0,
+    monitor_mem_avail_bytes: u64 = 0,
+    monitor_swap_used_bytes: u64 = 0,
+    monitor_swap_total_bytes: u64 = 0,
+    monitor_disk_used_bytes: u64 = 0,
+    monitor_disk_total_bytes: u64 = 0,
+    monitor_disk_avail_bytes: u64 = 0,
+    monitor_sample_count: u32 = 0,
+    monitor_has_samples: bool = false,
+    monitor_overall_healthy: bool = true,
+    monitor_overall_watch: bool = false,
+    monitor_overall_high: bool = false,
+    monitor_cpu_healthy: bool = true,
+    monitor_cpu_watch: bool = false,
+    monitor_cpu_high: bool = false,
+    monitor_mem_healthy: bool = true,
+    monitor_mem_watch: bool = false,
+    monitor_mem_high: bool = false,
+    monitor_disk_healthy: bool = true,
+    monitor_disk_watch: bool = false,
+    monitor_disk_high: bool = false,
     files_path: []const u8 = ".",
     files_loading: bool = false,
     files_has_error: bool = false,
@@ -654,6 +759,82 @@ pub const PaneView = struct {
     logs_lines_200: bool = true,
     logs_lines_500: bool = false,
     logs_lines_1000: bool = false,
+
+    pub fn monitor_uptime_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return formatUptimeHuman(arena, self.monitor_uptime_seconds);
+    }
+
+    pub fn monitor_cpu_subtitle(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        if (!self.monitor_loaded) return "Waiting for probe";
+        const up = formatUptimeHuman(arena, self.monitor_uptime_seconds);
+        return std.fmt.allocPrint(arena, "{d} cores · Uptime {s}", .{ self.monitor_cores, up }) catch "Waiting for probe";
+    }
+
+    pub fn monitor_mem_summary(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        if (self.monitor_mem_total_bytes == 0) return "Waiting for probe";
+        const used = formatBytesHuman(arena, self.monitor_mem_used_bytes);
+        const total = formatBytesHuman(arena, self.monitor_mem_total_bytes);
+        return std.fmt.allocPrint(arena, "{s} of {s} used", .{ used, total }) catch "Waiting for probe";
+    }
+
+    pub fn monitor_mem_avail_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return if (self.monitor_mem_total_bytes == 0) "--" else formatBytesHuman(arena, self.monitor_mem_avail_bytes);
+    }
+
+    pub fn monitor_swap_used_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return if (self.monitor_mem_total_bytes == 0) "--" else formatBytesHuman(arena, self.monitor_swap_used_bytes);
+    }
+
+    pub fn monitor_swap_total_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return if (self.monitor_mem_total_bytes == 0) "--" else formatBytesHuman(arena, self.monitor_swap_total_bytes);
+    }
+
+    pub fn monitor_disk_summary(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        if (self.monitor_disk_total_bytes == 0) return "Waiting for probe";
+        const used = formatBytesHuman(arena, self.monitor_disk_used_bytes);
+        const total = formatBytesHuman(arena, self.monitor_disk_total_bytes);
+        return std.fmt.allocPrint(arena, "{s} of {s} used", .{ used, total }) catch "Waiting for probe";
+    }
+
+    pub fn monitor_disk_avail_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return if (self.monitor_disk_total_bytes == 0) "--" else formatBytesHuman(arena, self.monitor_disk_avail_bytes);
+    }
+
+    pub fn monitor_load_1_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return std.fmt.allocPrint(arena, "{d:.2}", .{self.monitor_load_1}) catch "0.00";
+    }
+
+    pub fn monitor_load_5_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return std.fmt.allocPrint(arena, "{d:.2}", .{self.monitor_load_5}) catch "0.00";
+    }
+
+    pub fn monitor_load_15_text(self: *const PaneView, arena: std.mem.Allocator) []const u8 {
+        return std.fmt.allocPrint(arena, "{d:.2}", .{self.monitor_load_15}) catch "0.00";
+    }
+
+    pub fn monitor_overall_label(self: *const PaneView) []const u8 {
+        if (self.monitor_overall_high) return "High";
+        if (self.monitor_overall_watch) return "Watch";
+        return "Healthy";
+    }
+
+    pub fn monitor_cpu_state_label(self: *const PaneView) []const u8 {
+        if (self.monitor_cpu_high) return "High";
+        if (self.monitor_cpu_watch) return "Watch";
+        return "Healthy";
+    }
+
+    pub fn monitor_mem_state_label(self: *const PaneView) []const u8 {
+        if (self.monitor_mem_high) return "High";
+        if (self.monitor_mem_watch) return "Watch";
+        return "Healthy";
+    }
+
+    pub fn monitor_disk_state_label(self: *const PaneView) []const u8 {
+        if (self.monitor_disk_high) return "High";
+        if (self.monitor_disk_watch) return "Watch";
+        return "Healthy";
+    }
 };
 
 pub const GroupTabView = struct {
@@ -1354,6 +1535,9 @@ pub const Msg = union(enum) {
     exa_dismiss_leak_warning,
     exa_attach_result: usize,
     ai_composer_edit: canvas.TextInputEvent,
+    ai_prompt_disk,
+    ai_prompt_services,
+    ai_prompt_load,
     ai_send_message,
     ai_cancel_turn,
     ai_clear_chat,
@@ -1365,9 +1549,11 @@ pub const Msg = union(enum) {
     ai_web_proposal_redact,
     ai_web_proposal_approve,
     ai_web_proposal_reject,
+    theme_system,
     theme_light,
     theme_dark,
     toggle_theme,
+    system_appearance_changed: bool,
     shell_notice,
     toggle_sidebar,
     fleet_filter_edit: canvas.TextInputEvent,
@@ -1497,7 +1683,9 @@ pub const Model = struct {
     toast_len: usize = 0,
     toast_ticks: u32 = 0,
     drain_timer_mode: DrainMode = .off,
-    dark: bool = true,
+    theme_pref: ThemePreference = .system,
+    system_dark: bool = false,
+    dark: bool = false,
     status_line: []const u8 = "Ready",
     password_buffer: canvas.TextBuffer(128) = .{},
     editor_open: bool = false,
@@ -2328,6 +2516,8 @@ pub const Model = struct {
         "toast_len",
         "toast_ticks",
         "drain_timer_mode",
+        "theme_pref",
+        "system_dark",
         "dark",
         "is_settings",
         "is_agent",
@@ -2359,6 +2549,7 @@ pub const Model = struct {
         "monitor_load_1",
         "monitor_uptime_seconds",
         "monitor_processes",
+        "section_eyebrow",
     };
 
     fn activeSlot(model: *const Model) ?*const TabSlot {
@@ -2641,11 +2832,11 @@ pub const Model = struct {
     }
 
     pub fn sidebar_width(model: *const Model) f32 {
-        return if (model.sidebar_collapsed) 76 else 208;
+        return if (model.sidebar_collapsed) 60 else 216;
     }
 
     pub fn header_height(model: *const Model) f32 {
-        return @max(52.0, model.chrome_top);
+        return @max(40.0, model.chrome_top);
     }
 
     pub fn chrome_leading(model: *const Model) f32 {
@@ -2708,12 +2899,16 @@ pub const Model = struct {
         return model.settings_open;
     }
 
+    pub fn is_system_theme(model: *const Model) bool {
+        return model.theme_pref == .system;
+    }
+
     pub fn is_light(model: *const Model) bool {
-        return !model.dark;
+        return model.theme_pref == .light;
     }
 
     pub fn is_dark(model: *const Model) bool {
-        return model.dark;
+        return model.theme_pref == .dark;
     }
 
     pub fn trust_fingerprint(model: *const Model) []const u8 {
@@ -2987,10 +3182,40 @@ pub const Model = struct {
         return model.slot_peers[index][0..model.slot_peer_lens[index]];
     }
 
-    fn slotProcessesSlice(model: *const Model, slot: workspace.SlotId) []const monitor.Process {
+    fn slotProcessesSlice(model: *const Model, slot: workspace.SlotId, arena: std.mem.Allocator) []const ProcessViewRow {
         const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
         if (tab_index >= model.tabs_len) return &.{};
-        return model.tabs[tab_index].session.monitor_snapshot.processes;
+        const procs = model.tabs[tab_index].session.monitor_snapshot.processes;
+        if (procs.len == 0) return &.{};
+        const out = arena.alloc(ProcessViewRow, procs.len) catch return &.{};
+        for (procs, 0..) |proc, i| {
+            out[i] = .{
+                .pid = proc.pid,
+                .pid_text = std.fmt.allocPrint(arena, "{d}", .{proc.pid}) catch "",
+                .name = proc.name,
+                .cpu_text = if (proc.cpu) |v| (std.fmt.allocPrint(arena, "{d:.1}%", .{v}) catch "--") else "--",
+                .mem_text = if (proc.mem) |v| (std.fmt.allocPrint(arena, "{d:.1}%", .{v}) catch "--") else "--",
+            };
+        }
+        return out;
+    }
+
+    fn slotCpuSeries(model: *const Model, slot: workspace.SlotId) []const f32 {
+        const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
+        if (tab_index >= model.tabs_len) return &.{};
+        return &model.tabs[tab_index].session.monitor_cpu_history;
+    }
+
+    fn slotMemSeries(model: *const Model, slot: workspace.SlotId) []const f32 {
+        const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
+        if (tab_index >= model.tabs_len) return &.{};
+        return &model.tabs[tab_index].session.monitor_mem_history;
+    }
+
+    fn slotDiskSeries(model: *const Model, slot: workspace.SlotId) []const f32 {
+        const tab_index = model.slot_tab_indices[@intFromEnum(slot)];
+        if (tab_index >= model.tabs_len) return &.{};
+        return &model.tabs[tab_index].session.monitor_disk_history;
     }
 
     pub fn slot_a0(model: *const Model) []const PaneView {
@@ -3050,23 +3275,80 @@ pub const Model = struct {
         return model.slotPeersSlice(.b2);
     }
 
-    pub fn slot_a0_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.a0);
+    pub fn slot_a0_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.a0, arena);
     }
-    pub fn slot_a1_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.a1);
+    pub fn slot_a1_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.a1, arena);
     }
-    pub fn slot_a2_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.a2);
+    pub fn slot_a2_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.a2, arena);
     }
-    pub fn slot_b0_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.b0);
+    pub fn slot_b0_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.b0, arena);
     }
-    pub fn slot_b1_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.b1);
+    pub fn slot_b1_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.b1, arena);
     }
-    pub fn slot_b2_processes(model: *const Model) []const monitor.Process {
-        return model.slotProcessesSlice(.b2);
+    pub fn slot_b2_processes(model: *const Model, arena: std.mem.Allocator) []const ProcessViewRow {
+        return model.slotProcessesSlice(.b2, arena);
+    }
+
+    pub fn slot_a0_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.a0);
+    }
+    pub fn slot_a1_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.a1);
+    }
+    pub fn slot_a2_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.a2);
+    }
+    pub fn slot_b0_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.b0);
+    }
+    pub fn slot_b1_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.b1);
+    }
+    pub fn slot_b2_cpu_series(model: *const Model) []const f32 {
+        return model.slotCpuSeries(.b2);
+    }
+
+    pub fn slot_a0_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.a0);
+    }
+    pub fn slot_a1_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.a1);
+    }
+    pub fn slot_a2_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.a2);
+    }
+    pub fn slot_b0_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.b0);
+    }
+    pub fn slot_b1_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.b1);
+    }
+    pub fn slot_b2_mem_series(model: *const Model) []const f32 {
+        return model.slotMemSeries(.b2);
+    }
+
+    pub fn slot_a0_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.a0);
+    }
+    pub fn slot_a1_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.a1);
+    }
+    pub fn slot_a2_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.a2);
+    }
+    pub fn slot_b0_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.b0);
+    }
+    pub fn slot_b1_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.b1);
+    }
+    pub fn slot_b2_disk_series(model: *const Model) []const f32 {
+        return model.slotDiskSeries(.b2);
     }
 
     fn slotFilesSlice(model: *const Model, slot: workspace.SlotId) []const RemoteFileRow {
@@ -4061,6 +4343,21 @@ pub const Model = struct {
         return model.ai_selected_provider_id_len > 0;
     }
 
+    pub fn ai_no_provider(model: *const Model) bool {
+        return model.ai_selected_provider_id_len == 0;
+    }
+
+    pub fn ai_cannot_send(model: *const Model) bool {
+        return model.ai_selected_provider_id_len == 0 or model.ai_turn_running;
+    }
+
+    pub fn ai_disclosure_note(model: *const Model, arena: std.mem.Allocator) []const u8 {
+        if (model.ai_selected_provider_id_len == 0) {
+            return "Configure an AI provider in Settings before sending prompts.";
+        }
+        return std.fmt.allocPrint(arena, "Only the reviewed snapshot and attached excerpts above are sent to {s}.", .{model.ai_selected_provider_label()}) catch "Only the reviewed snapshot and attached excerpts above are sent.";
+    }
+
     pub fn ai_provider_editing(model: *const Model) bool {
         return model.ai_provider_editing_id_len > 0;
     }
@@ -4628,8 +4925,10 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .terminal_key = pane_id,
         .terminal_label = if (active or model.tabs_len == 1) "Terminal" else server.name,
         .active = active,
+        .show_active_bar = active and model.tabs_len > 1,
         .focused = focused,
         .connected = session.state == .ready,
+        .disconnected = session.state != .ready,
         .connecting = session.state == .connecting,
         .attention = session.state == .attention,
         .failed = session.state == .failed,
@@ -4695,14 +4994,42 @@ fn buildPaneView(model: *const Model, tab_index: usize, group: workspace.GroupIn
         .has_peers = model.tabs_len > 1,
         .can_duplicate = model.tabs_len < max_tabs,
         .drop_highlighted = model.dragging_pane_id != 0 and model.drag_target_slot == slot_index,
+        .monitor_loaded = session.monitor_loaded,
         .monitor_has_error = session.monitor_snapshot.probe_error != null,
         .monitor_error_text = session.monitor_snapshot.probe_error orelse "",
         .monitor_cpu_percent = cpu_pct,
         .monitor_mem_percent = mem_pct,
         .monitor_disk_percent = disk_pct,
+        .monitor_cpu_fraction = @as(f32, @floatFromInt(cpu_pct)) / 100.0,
+        .monitor_mem_fraction = @as(f32, @floatFromInt(mem_pct)) / 100.0,
+        .monitor_disk_fraction = @as(f32, @floatFromInt(disk_pct)) / 100.0,
         .monitor_cores = session.monitor_snapshot.cpu.cores,
         .monitor_load_1 = session.monitor_snapshot.cpu.load_1,
+        .monitor_load_5 = session.monitor_snapshot.cpu.load_5,
+        .monitor_load_15 = session.monitor_snapshot.cpu.load_15,
         .monitor_uptime_seconds = session.monitor_snapshot.cpu.uptime_sec,
+        .monitor_mem_used_bytes = session.monitor_snapshot.mem.used_bytes,
+        .monitor_mem_total_bytes = session.monitor_snapshot.mem.total_bytes,
+        .monitor_mem_avail_bytes = session.monitor_snapshot.mem.available_bytes,
+        .monitor_swap_used_bytes = session.monitor_snapshot.mem.swap_used_bytes,
+        .monitor_swap_total_bytes = session.monitor_snapshot.mem.swap_total_bytes,
+        .monitor_disk_used_bytes = session.monitor_snapshot.disk.used_bytes,
+        .monitor_disk_total_bytes = session.monitor_snapshot.disk.total_bytes,
+        .monitor_disk_avail_bytes = session.monitor_snapshot.disk.available_bytes,
+        .monitor_sample_count = session.monitor_sample_count,
+        .monitor_has_samples = session.monitor_sample_count > 0,
+        .monitor_overall_high = cpu_pct >= 90 or mem_pct >= 90 or disk_pct >= 90,
+        .monitor_overall_watch = !(cpu_pct >= 90 or mem_pct >= 90 or disk_pct >= 90) and (cpu_pct >= 70 or mem_pct >= 75 or disk_pct >= 80),
+        .monitor_overall_healthy = cpu_pct < 70 and mem_pct < 75 and disk_pct < 80,
+        .monitor_cpu_high = cpu_pct >= 90,
+        .monitor_cpu_watch = cpu_pct >= 70 and cpu_pct < 90,
+        .monitor_cpu_healthy = cpu_pct < 70,
+        .monitor_mem_high = mem_pct >= 90,
+        .monitor_mem_watch = mem_pct >= 75 and mem_pct < 90,
+        .monitor_mem_healthy = mem_pct < 75,
+        .monitor_disk_high = disk_pct >= 90,
+        .monitor_disk_watch = disk_pct >= 80 and disk_pct < 90,
+        .monitor_disk_healthy = disk_pct < 80,
         .files_path = session.filesPath(),
         .files_loading = session.files_loading,
         .files_has_error = session.files_error_len > 0,
@@ -5361,7 +5688,7 @@ fn handlePaneDrag(model: *Model, event: PaneDragEvent) void {
     }
 
     const ws_x = model.sidebar_width() + 1.0;
-    const ws_y: f32 = model.header_height() + 1.0 + 52.0 + 1.0;
+    const ws_y: f32 = model.header_height() + 1.0 + 38.0 + 1.0;
     const ws_w = @max(1.0, event.viewWidth - ws_x);
     const ws_h = @max(1.0, event.viewHeight - ws_y - 34.0);
     const nx = (event.x - ws_x) / ws_w;
@@ -7113,6 +7440,7 @@ fn handleMonitorResponse(model: *Model, session: *Session, response: Connection.
     session.monitor_snapshot = result.snapshot;
     if (result.cpu_sample) |sample| session.monitor_cpu_sample = sample;
     session.monitor_loaded = true;
+    session.recordMonitorSample();
     noticeSession(model, session, "Monitor updated");
 }
 
@@ -11954,6 +12282,7 @@ fn drainVncSession(model: *Model, tab_index: usize, refresh_needed: *bool) void 
 
         if (now_connected and !was_connected) {
             session.vnc_error_len = 0;
+            model.status_line = "VNC connected";
             recordAuditEvent(model, "vnc.connect", model.tabs[tab_index].server_id, "rfb", "ok", session.vncDesktopName());
             showToast(model, "VNC connected");
         }
@@ -11965,6 +12294,7 @@ fn drainVncSession(model: *Model, tab_index: usize, refresh_needed: *bool) void 
             session.setVncError(err_msg);
             session.vnc_connected = false;
             session.vnc_connecting = false;
+            model.status_line = "VNC connection failed";
             releaseSessionVncMediaSink(session, null);
             recordAuditEvent(model, "vnc.connect", model.tabs[tab_index].server_id, "rfb", "error", err_msg);
             refresh_needed.* = true;
@@ -15224,6 +15554,9 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         },
         .exa_attach_result => |idx| attachExaResultByIndex(model, idx),
         .ai_composer_edit => |edit| model.ai_composer_buf.apply(edit),
+        .ai_prompt_disk => model.ai_composer_buf.set("Why is this server low on disk space?"),
+        .ai_prompt_services => model.ai_composer_buf.set("Check the services that need attention."),
+        .ai_prompt_load => model.ai_composer_buf.set("Explain the recent load and memory pressure."),
         .ai_send_message => sendAiComposerMessage(model),
         .ai_cancel_turn => cancelActiveAiTurn(model),
         .ai_clear_chat => clearAiConversation(model),
@@ -15239,9 +15572,27 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .ai_web_proposal_approve => approveAiWebToolProposal(model),
         .ai_web_proposal_reject => rejectAiWebToolProposal(model),
         .close_settings => model.settings_open = false,
-        .toggle_theme => model.dark = !model.dark,
-        .theme_light => model.dark = false,
-        .theme_dark => model.dark = true,
+        .system_appearance_changed => |is_dark_os| {
+            model.system_dark = is_dark_os;
+            if (model.theme_pref == .system) model.dark = is_dark_os;
+        },
+        .toggle_theme => {
+            const next_dark = !model.dark;
+            model.theme_pref = if (next_dark) .dark else .light;
+            model.dark = next_dark;
+        },
+        .theme_system => {
+            model.theme_pref = .system;
+            model.dark = model.system_dark;
+        },
+        .theme_light => {
+            model.theme_pref = .light;
+            model.dark = false;
+        },
+        .theme_dark => {
+            model.theme_pref = .dark;
+            model.dark = true;
+        },
         .shell_notice => showToast(model, "Multi-pane layout arrives with multi-session support"),
         .toggle_sidebar => model.sidebar_collapsed = !model.sidebar_collapsed,
         .fleet_filter_edit => |edit| {
@@ -15397,6 +15748,10 @@ pub fn onChrome(chrome: native_sdk.platform.WindowChrome) ?Msg {
     return .{ .chrome_changed = chrome };
 }
 
+pub fn onAppearance(appearance: native_sdk.platform.Appearance) ?Msg {
+    return .{ .system_appearance_changed = appearance.color_scheme == .dark };
+}
+
 pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
     if (keyboard.phase != .key_down) return null;
     if (keyboard.modifiers.hasCommandModifier() and std.ascii.eqlIgnoreCase(keyboard.key, "k")) return .open_palette;
@@ -15441,31 +15796,31 @@ const Palette = struct {
 
 // Apple Liquid Glass — Dark obsidian material (opaque surfaces prevent hover/press alpha bleed)
 const dark_palette = Palette{
-    .background = canvas.Color.rgb8(0x0b, 0x0f, 0x17),
-    .surface = canvas.Color.rgb8(0x18, 0x20, 0x2e),
-    .surface_subtle = canvas.Color.rgb8(0x12, 0x18, 0x24),
-    .surface_pressed = canvas.Color.rgb8(0x24, 0x2f, 0x42),
-    .text = canvas.Color.rgb8(0xf5, 0xf8, 0xfd),
-    .text_muted = canvas.Color.rgb8(0x94, 0xa3, 0xb8),
-    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x20),
+    .background = canvas.Color.rgb8(0x0a, 0x0e, 0x15),
+    .surface = canvas.Color.rgb8(0x15, 0x1c, 0x28),
+    .surface_subtle = canvas.Color.rgb8(0x10, 0x16, 0x20),
+    .surface_pressed = canvas.Color.rgb8(0x21, 0x2b, 0x3d),
+    .text = canvas.Color.rgb8(0xf1, 0xf5, 0xf9),
+    .text_muted = canvas.Color.rgb8(0x8e, 0x9d, 0xb5),
+    .border = canvas.Color.rgba8(0xff, 0xff, 0xff, 0x24),
     .accent = canvas.Color.rgb8(0x0a, 0x84, 0xff),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
     .destructive = canvas.Color.rgb8(0xff, 0x45, 0x3a),
     .success = canvas.Color.rgb8(0x30, 0xd1, 0x58),
     .warning = canvas.Color.rgb8(0xff, 0x9f, 0x0a),
     .info = canvas.Color.rgb8(0xbf, 0x5a, 0xf2),
-    .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x88),
-    .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x64),
+    .shadow = canvas.Color.rgba8(0x00, 0x00, 0x00, 0x80),
+    .scrim = canvas.Color.rgba8(0x04, 0x07, 0x0e, 0x6c),
 };
 
 // Apple Liquid Glass — Light porcelain material (opaque surfaces prevent hover/press alpha bleed)
 const light_palette = Palette{
-    .background = canvas.Color.rgb8(0xe5, 0xeb, 0xf3),
-    .surface = canvas.Color.rgb8(0xfc, 0xfd, 0xff),
-    .surface_subtle = canvas.Color.rgb8(0xf0, 0xf4, 0xfa),
-    .surface_pressed = canvas.Color.rgb8(0xdc, 0xe5, 0xf2),
-    .text = canvas.Color.rgb8(0x0b, 0x12, 0x20),
-    .text_muted = canvas.Color.rgb8(0x4b, 0x59, 0x6e),
+    .background = canvas.Color.rgb8(0xed, 0xf1, 0xf6),
+    .surface = canvas.Color.rgb8(0xff, 0xff, 0xff),
+    .surface_subtle = canvas.Color.rgb8(0xf4, 0xf7, 0xfb),
+    .surface_pressed = canvas.Color.rgb8(0xe3, 0xe9, 0xf3),
+    .text = canvas.Color.rgb8(0x0f, 0x17, 0x2a),
+    .text_muted = canvas.Color.rgb8(0x5c, 0x6b, 0x7f),
     .border = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x1c),
     .accent = canvas.Color.rgb8(0x00, 0x71, 0xe3),
     .accent_text = canvas.Color.rgb8(0xff, 0xff, 0xff),
@@ -15473,13 +15828,25 @@ const light_palette = Palette{
     .success = canvas.Color.rgb8(0x28, 0xcd, 0x41),
     .warning = canvas.Color.rgb8(0xff, 0x95, 0x00),
     .info = canvas.Color.rgb8(0xaf, 0x52, 0xde),
-    .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x18),
+    .shadow = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x14),
     .scrim = canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x38),
 };
 
 pub fn appTokens(model: *const Model) canvas.DesignTokens {
     var tokens = canvas.DesignTokens.theme(.{ .color_scheme = if (model.dark) .dark else .light });
     const palette = if (model.dark) dark_palette else light_palette;
+    const accent_wash = if (model.dark)
+        canvas.Color.rgba8(0x0a, 0x84, 0xff, 0x30)
+    else
+        canvas.Color.rgba8(0x00, 0x71, 0xe3, 0x1e);
+    const hover_wash = if (model.dark)
+        canvas.Color.rgba8(0xff, 0xff, 0xff, 0x10)
+    else
+        canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x0b);
+    const pressed_wash = if (model.dark)
+        canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1a)
+    else
+        canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x14);
     tokens.colors.background = palette.background;
     tokens.colors.surface = palette.surface;
     tokens.colors.surface_subtle = palette.surface_subtle;
@@ -15496,7 +15863,8 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.focus_ring = palette.accent;
     tokens.colors.shadow = palette.shadow;
     tokens.colors.scrim = palette.scrim;
-    tokens.radius = .{ .none = 0, .sm = 6, .md = 10, .lg = 14, .xl = 18 };
+    tokens.spacing = .{ .xs = 4, .sm = 8, .md = 12, .lg = 16, .xl = 20 };
+    tokens.radius = .{ .none = 0, .sm = 6, .md = 8, .lg = 12, .xl = 16 };
     // Keep modal dialogs and cards solid across rest, hover, and press states (never shift shade/opacity on pointer interaction).
     tokens.controls.dialog = .{
         .background = palette.surface,
@@ -15514,13 +15882,59 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
         .border = palette.border,
         .radius = tokens.radius.lg,
     };
+    tokens.controls.tabs = .{
+        .background = palette.surface_subtle,
+        .border = palette.border,
+        .radius = tokens.radius.md,
+    };
+    tokens.controls.segmented_control = .{
+        .active_background = palette.surface,
+        .border = palette.border,
+        .foreground = palette.text,
+        .radius = tokens.radius.sm,
+    };
+    tokens.controls.list_item = .{
+        .hover_background = hover_wash,
+        .active_background = accent_wash,
+        .pressed_background = pressed_wash,
+        .radius = tokens.radius.md,
+    };
+    tokens.controls.toggle_button = .{
+        .hover_background = hover_wash,
+        .active_background = accent_wash,
+        .pressed_background = pressed_wash,
+        .border = palette.border,
+        .radius = tokens.radius.md,
+    };
+    tokens.controls.button_secondary = .{
+        .background = palette.surface,
+        .hover_background = palette.surface_subtle,
+        .active_background = palette.surface_pressed,
+        .pressed_background = palette.surface_pressed,
+        .border = palette.border,
+    };
+    tokens.controls.button_outline = .{
+        .background = palette.surface,
+        .hover_background = palette.surface_subtle,
+        .active_background = palette.surface_pressed,
+        .pressed_background = palette.surface_pressed,
+        .border = palette.border,
+    };
+    tokens.controls.button_ghost = .{
+        .hover_background = hover_wash,
+        .pressed_background = pressed_wash,
+    };
+    tokens.controls.progress = .{
+        .background = palette.surface_pressed,
+        .active_background = palette.accent,
+    };
     // Disable CPU vImageBoxConvolve scrim/backdrop blur so modal scrolling stays 60-120 FPS and avoids ~48 MB transient blur buffers.
     tokens.blur = .{ .none = 0, .sm = 0, .md = 0, .scrim = 0 };
     tokens.shadow = .{
         .none = .{ .y = 0, .blur = 0, .spread = 0 },
-        .xs = .{ .y = 1, .blur = 3, .spread = 0 },
-        .sm = .{ .y = 6, .blur = 18, .spread = -4 },
-        .md = .{ .y = 18, .blur = 42, .spread = -10 },
+        .xs = .{ .y = 1, .blur = 2, .spread = 0 },
+        .sm = .{ .y = 4, .blur = 14, .spread = -4 },
+        .md = .{ .y = 16, .blur = 36, .spread = -8 },
     };
     tokens.motion = .{
         .fast_ms = 140,
@@ -15530,17 +15944,27 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
         .spring = .{ .mass = 1, .stiffness = 280, .damping = 26 },
     };
     tokens.metrics.spinner_style = .segmented;
+    tokens.metrics.control_height_sm = 26;
+    tokens.metrics.control_height = 30;
+    tokens.metrics.control_height_lg = 34;
+    tokens.metrics.row_extent = 26;
+    tokens.metrics.button_inset_sm = 8;
+    tokens.metrics.button_inset = 10;
+    tokens.metrics.button_inset_lg = 12;
+    tokens.metrics.button_label_sm_step = 1.0;
+    tokens.metrics.button_icon_gap = 5;
+    tokens.metrics.icon_text_step = 1;
     tokens.scroll.wheel_multiplier = 1.0;
     tokens.scroll.deceleration_per_second = 0.14;
     tokens.scroll.stop_velocity = 4;
     tokens.scroll.overscroll = .rubber_band;
-    tokens.typography.body_size = 13.5;
-    tokens.typography.button_size = 13;
-    tokens.typography.title_size = 18;
-    tokens.typography.heading_size = 28;
-    tokens.typography.display_size = 36;
+    tokens.typography.body_size = 12.5;
+    tokens.typography.button_size = 12;
+    tokens.typography.title_size = 15;
+    tokens.typography.heading_size = 22;
+    tokens.typography.display_size = 30;
     tokens.typography.label_size = @floatFromInt(model.terminal_font_size);
-    tokens.density = .regular;
+    tokens.density = .compact;
     return tokens;
 }
 
@@ -15583,7 +16007,10 @@ fn syncDrainTimer(model: *Model, fx: *Effects) void {
 }
 
 pub fn initFx(model: *Model, fx: *Effects) void {
-    app_handle = @fieldParentPtr("model", model);
+    const app: *OarsApp = @fieldParentPtr("model", model);
+    app_handle = app;
+    model.system_dark = app.system_appearance.color_scheme == .dark;
+    if (model.theme_pref == .system) model.dark = model.system_dark;
     syncDrainTimer(model, fx);
     if (ai_workspace != null) {
         requestStoredAiCredentials(model, fx);
@@ -15605,6 +16032,7 @@ pub fn mobileOptions() OarsApp.Options {
         .tokens_fn = appTokens,
         .on_key = onKey,
         .on_chrome = onChrome,
+        .on_appearance = onAppearance,
         .markup = .{ .source = app_markup },
     };
 }

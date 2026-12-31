@@ -546,7 +546,7 @@ test "duplicate pane opens an independent session and panes show independent vie
     main.update(&model, .{ .set_pane_monitor = 2 }, &fx);
     const tree = try buildTree(arena, &model);
     try testing.expectEqual(@as(usize, 1), countKind(tree.root, .terminal));
-    _ = try expectByText(tree.root, .text, "SYSTEM MONITOR");
+    _ = try expectByText(tree.root, .text, "Live resource use");
 }
 
 test "workspaces with more than four panes paginate and follow active tabs" {
@@ -1744,9 +1744,9 @@ test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach
     main.update(&model, .{ .open_server_ai = "1" }, &fx);
     try testing.expect(model.slot_a0()[0].is_ai);
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "AI ASSISTANT · prod-web-1");
-    _ = try expectByText(tree.root, .text, "REVIEWED CONTEXT");
-    _ = try expectByText(tree.root, .text, "CONVERSATION & REVIEWED TOOLS");
+    _ = try expectByText(tree.root, .text, "Ask about prod-web-1");
+    _ = try expectByText(tree.root, .text, "Shared context");
+    _ = try expectByText(tree.root, .text, "Conversation");
 
     // 3. Exa Phase 1 Leak Scanner Guard blocks sensitive query, then Redact & Search succeeds.
     model.exa_query_buf.set("nginx 502 error on prod-web-1 10.0.0.11 password=topsecret");
@@ -1755,7 +1755,7 @@ test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach
     try testing.expect(model.exa_leak_rows().len >= 2);
     try testing.expectEqual(@as(usize, 0), mock_exa.calls);
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "LEAK SCANNER GUARD");
+    _ = try expectByText(tree.root, .text, "Leak scanner guard");
     _ = try expectByText(tree.root, .button, "Redact & Search");
     _ = try expectByText(tree.root, .button, "Send anyway");
 
@@ -1795,7 +1795,7 @@ test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach
     try testing.expect(model.ai_cmd_proposal_is_destructive());
     try testing.expect(model.ai_cmd_proposal_hash_valid());
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "REVIEWED COMMAND PROPOSAL");
+    _ = try expectByText(tree.root, .text, "Reviewed command proposal");
     _ = try expectByText(tree.root, .text, "Destructive command — review carefully before approving");
 
     // Refuses without explicit destructive acknowledgement.
@@ -1830,7 +1830,7 @@ test "Slice 3.4: AI pane, AI Context, Exa leak guard + redaction, excerpt attach
     try testing.expect(model.ai_web_proposal_visible());
     try testing.expect(model.ai_web_proposal_leaks_detected());
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "REVIEWED EXA TOOL PROPOSAL · search_web_docs");
+    _ = try expectByText(tree.root, .text, "Reviewed Exa lookup · search_web_docs");
 
     main.update(&model, .ai_web_proposal_redact, &fx);
     try testing.expect(!model.ai_web_proposal_leaks_detected());
@@ -1889,11 +1889,10 @@ test "Slice 3.5: Remote Desktop VNC (12) probe, start, media-surface connected v
     try testing.expect(model.slot_a0()[0].vnc_disconnected);
     try testing.expect(model.slot_a0()[0].vnc_surface_key != 0);
     var tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "REMOTE DESKTOP VNC");
-    _ = try expectByText(tree.root, .text, "ENCRYPTED VNC TUNNEL");
-    _ = try expectByText(tree.root, .button, "Probe VNC");
+    _ = try expectByText(tree.root, .text, "Remote desktop tunnel · prod-web-1");
+    _ = try expectByText(tree.root, .button, "Probe");
     _ = try expectByText(tree.root, .button, "Start VNC");
-    _ = try expectByText(tree.root, .button, "Connect VNC");
+    _ = try expectByText(tree.root, .button, "Connect");
 
     // 2. Display/port parsing (`:2` -> port 5902, display 2).
     model.vnc_port_input.clear();
@@ -1932,7 +1931,7 @@ test "Slice 3.5: Remote Desktop VNC (12) probe, start, media-surface connected v
     try testing.expect(std.mem.indexOf(u8, model.slot_a0()[0].vnc_probe_summary, "5901") != null);
     try testing.expect(model.slot_a0()[0].vnc_has_setup_plan);
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "SETUP PLAN");
+    _ = try expectByText(tree.root, .text, "Setup plan");
 
     // 4. Start VNC requires password, then sends secureStartCommand with password only on stdin (never in command).
     main.update(&model, .{ .vnc_start_pane = 1 }, &fx);
@@ -1958,7 +1957,7 @@ test "Slice 3.5: Remote Desktop VNC (12) probe, start, media-surface connected v
     tree = try buildTree(arena, &model);
     try testing.expectEqual(@as(usize, 1), countKind(tree.root, .media_surface));
     _ = try expectByText(tree.root, .text, "prod-web-1:1 (XFCE)");
-    _ = try expectByText(tree.root, .button, "Disconnect VNC");
+    _ = try expectByText(tree.root, .button, "Disconnect");
 
     // 6. Scale Fit / 1:1, Fullscreen toggle, Ctrl+Alt+Del, Clipboard sync, and Disconnect VNC.
     main.update(&model, .{ .vnc_toggle_scale_pane = 1 }, &fx);
@@ -2203,19 +2202,19 @@ test "window chrome updates header height and leading/trailing insets cleanly" {
     // Verify Liquid Glass concentric radius ladder & refined desktop typography tokens.
     const tokens = app_module.appTokens(&model);
     try testing.expectApproxEqAbs(@as(f32, 6.0), tokens.radius.sm, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 10.0), tokens.radius.md, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 14.0), tokens.radius.lg, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 18.0), tokens.radius.xl, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 13.5), tokens.typography.body_size, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 13.0), tokens.typography.button_size, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 18.0), tokens.typography.title_size, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 28.0), tokens.typography.heading_size, 0.01);
-    try testing.expectApproxEqAbs(@as(f32, 36.0), tokens.typography.display_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 8.0), tokens.radius.md, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 12.0), tokens.radius.lg, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 16.0), tokens.radius.xl, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 12.5), tokens.typography.body_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 12.0), tokens.typography.button_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 15.0), tokens.typography.title_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 22.0), tokens.typography.heading_size, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 30.0), tokens.typography.display_size, 0.01);
 
     // Both expanded and collapsed sidebar states build and lay out cleanly under unified chrome.
     const layout_nodes = try arena.alloc(canvas.WidgetLayoutNode, 8192);
     const expanded_tree = try buildTree(arena, &model);
-    _ = try expectByText(expanded_tree.root, .text, "SSH FLEET");
+    _ = try expectByText(expanded_tree.root, .text, "LOCAL OPS");
     _ = try expectByText(expanded_tree.root, .text, "Quick actions");
     const expanded_layout = try canvas.layoutWidgetTree(expanded_tree.root, native_sdk.geometry.RectF.init(0, 0, 1280, 820), layout_nodes);
     try testing.expect(expanded_layout.nodes.len > 0);
@@ -2296,10 +2295,10 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     try testing.expectApproxEqAbs(@as(f32, 0.0), dark_tokens.blur.scrim, 0.001);
     main.update(&model, .theme_light, &fx);
 
-    // 2. Compact sidebar widths (208 expanded, 76 collapsed).
-    try testing.expectApproxEqAbs(@as(f32, 208.0), model.sidebar_width(), 0.01);
+    // 2. Compact sidebar widths (216 expanded, 60 collapsed).
+    try testing.expectApproxEqAbs(@as(f32, 216.0), model.sidebar_width(), 0.01);
     main.update(&model, .toggle_sidebar, &fx);
-    try testing.expectApproxEqAbs(@as(f32, 76.0), model.sidebar_width(), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 60.0), model.sidebar_width(), 0.01);
     main.update(&model, .toggle_sidebar, &fx);
 
     // 3. Server profile dialog keeps identical height across Password -> Key -> Agent AND keeps Save/Cancel strictly inside the dialog frame.
@@ -2364,11 +2363,11 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     try testing.expectApproxEqAbs(app_settings_rect.?.height, ai_settings_rect.?.height, 0.5);
     main.update(&model, .close_settings, &fx);
 
-    // 5. Opening a server pane surfaces VNC and AI directly in the pane quick-view bar.
+    // 5. Opening a server pane surfaces VNC and AI directly in the pane quick-view segmented bar.
     main.update(&model, .{ .open_server = "1" }, &fx);
     const server_tree = try buildTree(arena, &model);
-    _ = try expectByText(server_tree.root, .button, "VNC");
-    _ = try expectByText(server_tree.root, .button, "AI");
+    _ = try expectByText(server_tree.root, .segmented_control, "VNC");
+    _ = try expectByText(server_tree.root, .segmented_control, "AI");
 
     // 6. Conditional disclosure: Password/Key/Passphrase inputs appear strictly for their active mode; Jump Host hides with 0 candidates; Exa & AI provider forms hide until toggled/opened.
     var empty_model = main.initialModel();
@@ -2402,4 +2401,41 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     try testing.expect(empty_model.ai_provider_form_visible());
     main.update(&empty_model, .ai_provider_cancel, &fx);
     try testing.expect(!empty_model.ai_provider_form_visible());
+}
+
+test "theme follows system appearance on startup and live changes unless manually overridden" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Starts in System mode.
+    try testing.expect(model.is_system_theme());
+    try testing.expect(!model.dark);
+
+    // OS dark appearance updates resolved theme while in System mode.
+    const dark_ev = app_module.onAppearance(.{ .color_scheme = .dark }) orelse return error.MissingAppearanceMsg;
+    main.update(&model, dark_ev, &fx);
+    try testing.expect(model.is_system_theme());
+    try testing.expect(model.dark);
+
+    // OS light appearance switches back automatically.
+    const light_ev = app_module.onAppearance(.{ .color_scheme = .light }) orelse return error.MissingAppearanceMsg;
+    main.update(&model, light_ev, &fx);
+    try testing.expect(!model.dark);
+
+    // Manual override pins Dark even when OS reports Light.
+    main.update(&model, .theme_dark, &fx);
+    try testing.expect(model.is_dark());
+    try testing.expect(!model.is_system_theme());
+    main.update(&model, light_ev, &fx);
+    try testing.expect(model.dark);
+
+    // Returning to System mode immediately syncs to the last reported OS appearance (Light).
+    main.update(&model, .theme_system, &fx);
+    try testing.expect(model.is_system_theme());
+    try testing.expect(!model.dark);
 }

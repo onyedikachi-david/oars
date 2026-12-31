@@ -117,15 +117,14 @@ for _ in $(seq 1 100); do
     "$NATIVE" automate snapshot >/dev/null 2>&1 || true
     CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
     TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-    DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
     SETTINGS_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=listitem name="Settings".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-    MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
-    [ -n "$CONNECT_ID" ] && [ -n "$TERMINAL_ID" ] && [ -n "$DISCONNECT_ID" ] && [ -n "$SETTINGS_ID" ] && [ -n "$TERMINAL_TAB_ID" ] && [ -n "$MONITOR_TAB_ID" ] && break
+    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=tab name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    MONITOR_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=tab name="Monitor".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+    [ -n "$CONNECT_ID" ] && [ -n "$TERMINAL_ID" ] && [ -n "$SETTINGS_ID" ] && [ -n "$TERMINAL_TAB_ID" ] && [ -n "$MONITOR_TAB_ID" ] && break
     sleep 0.1
 done
 
-if [ -z "$CONNECT_ID" ] || [ -z "$TERMINAL_ID" ] || [ -z "$DISCONNECT_ID" ] || [ -z "$SETTINGS_ID" ] || [ -z "$TERMINAL_TAB_ID" ] || [ -z "$MONITOR_TAB_ID" ]; then
+if [ -z "$CONNECT_ID" ] || [ -z "$TERMINAL_ID" ] || [ -z "$SETTINGS_ID" ] || [ -z "$TERMINAL_TAB_ID" ] || [ -z "$MONITOR_TAB_ID" ]; then
     echo "could not find the native shell controls" >&2
     cat "$AUTOMATION/snapshot.txt" >&2
     exit 1
@@ -170,7 +169,7 @@ save_credential() {
     fi
     sleep 0.2
     "$NATIVE" automate snapshot >/dev/null
-    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
+    TERMINAL_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=tab name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
     if [ -n "$TERMINAL_TAB_ID" ]; then
         "$NATIVE" automate widget-click main-canvas "$TERMINAL_TAB_ID" >/dev/null
     fi
@@ -218,7 +217,7 @@ grep -q "Load " "$AUTOMATION/snapshot.txt" || {
 }
 
 # Verify live SFTP Files browser: browse, create folder, delete folder, toggle Local pane.
-FILES_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Files".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
+FILES_TAB_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=tab name="Files".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 if [ -z "$FILES_TAB_ID" ]; then
     echo "could not find Files tab button" >&2
     exit 1
@@ -269,6 +268,9 @@ if [ -n "$HIDE_LOCAL_ID" ]; then
     "$NATIVE" automate widget-click main-canvas "$HIDE_LOCAL_ID" >/dev/null
 fi
 
+"$NATIVE" automate assert 'role=button name="Disconnect"' >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
@@ -281,13 +283,17 @@ grep -q "$OARS_TEST_SSH_HOST" "$DATA_DIR/known_hosts.json" || {
     exit 1
 }
 
+"$NATIVE" automate assert 'role=button name="Connect"' >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$CONNECT_ID" >/dev/null
-"$NATIVE" automate assert "Connected" >/dev/null
+"$NATIVE" automate assert 'role=button name="Disconnect"' >/dev/null
 "$NATIVE" automate snapshot >/dev/null
 if grep -q 'name="Trust and connect"' "$AUTOMATION/snapshot.txt"; then
     echo "known host was not reused on the second connection" >&2
     exit 1
 fi
+DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
@@ -303,6 +309,9 @@ with open(path, "w", encoding="utf-8") as handle:
     json.dump(entries, handle)
 PY_JSON
 
+"$NATIVE" automate assert 'role=button name="Connect"' >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$CONNECT_ID" >/dev/null
 TRUST_ID=""
 for _ in $(seq 1 100); do
@@ -320,7 +329,9 @@ grep -q "The host key changed" "$AUTOMATION/snapshot.txt" || {
     exit 1
 }
 "$NATIVE" automate widget-click main-canvas "$TRUST_ID" >/dev/null
-"$NATIVE" automate assert "Connected" >/dev/null
+"$NATIVE" automate assert 'role=button name="Disconnect"' >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
@@ -383,16 +394,17 @@ sleep 0.2
 save_credential "$DEV_PASSPHRASE"
 "$NATIVE" automate snapshot >/dev/null
 KEY_CONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Connect".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
-KEY_DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
 TERMINAL_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=textbox name="Terminal".*/\1/p' "$AUTOMATION/snapshot.txt" | head -1)"
 "$NATIVE" automate widget-click main-canvas "$KEY_CONNECT_ID" >/dev/null
-"$NATIVE" automate assert "Connected" >/dev/null
+"$NATIVE" automate assert 'role=button name="Disconnect"' >/dev/null
 sleep 0.3
 "$NATIVE" automate widget-click main-canvas "$TERMINAL_ID" >/dev/null
 "$NATIVE" automate widget-action main-canvas "$TERMINAL_ID" focus >/dev/null
 "$NATIVE" automate widget-key main-canvas k "echo OARS_KEY_OK" >/dev/null
 "$NATIVE" automate widget-key main-canvas enter >/dev/null
 "$NATIVE" automate assert "OARS_KEY_OK" >/dev/null
+"$NATIVE" automate snapshot >/dev/null
+KEY_DISCONNECT_ID="$(sed -n 's/.*#\([0-9][0-9]*\) role=button name="Disconnect".*/\1/p' "$AUTOMATION/snapshot.txt" | tail -1)"
 "$NATIVE" automate widget-click main-canvas "$KEY_DISCONNECT_ID" >/dev/null
 "$NATIVE" automate assert "Disconnected" >/dev/null
 
