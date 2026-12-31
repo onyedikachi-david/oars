@@ -21,6 +21,10 @@
   --accent-border: rgba(29, 95, 209, 0.22);
   --success-soft: rgba(22, 163, 74, 0.12);
   --success-ink: #15803d;
+  --sponsor-soft: rgba(219, 39, 119, 0.1);
+  --sponsor-soft-hover: rgba(219, 39, 119, 0.16);
+  --sponsor-border: rgba(219, 39, 119, 0.28);
+  --sponsor-ink: #be185d;
   --bar-track: #e2e9f2;
   --bar-track-muted: #ebf0f6;
   --bar-webview: #94a3b8;
@@ -53,6 +57,10 @@
   --accent-border: rgba(79, 147, 255, 0.3);
   --success-soft: rgba(34, 197, 94, 0.16);
   --success-ink: #4ade80;
+  --sponsor-soft: rgba(244, 114, 182, 0.14);
+  --sponsor-soft-hover: rgba(244, 114, 182, 0.22);
+  --sponsor-border: rgba(244, 114, 182, 0.34);
+  --sponsor-ink: #f472b6;
   --bar-track: #1b2535;
   --bar-track-muted: #151e2c;
   --bar-webview: #4b5d76;
@@ -128,7 +136,7 @@ section[id] { scroll-margin-top: 96px; }
 .site-nav nav a:hover, .site-footer a:hover { color: var(--accent); }
 .nav-actions { margin-left: auto; gap: 10px; }
 
-.theme-toggle, .star-link {
+.sponsor-link, .theme-toggle, .star-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -144,12 +152,24 @@ section[id] { scroll-margin-top: 96px; }
   cursor: pointer;
   transition: background .14s ease, color .14s ease, border-color .14s ease, transform .1s ease;
 }
+.sponsor-link {
+  background: var(--sponsor-soft);
+  border-color: var(--sponsor-border);
+  color: var(--sponsor-ink);
+  font-weight: 600;
+}
+.sponsor-link:hover {
+  background: var(--sponsor-soft-hover);
+  border-color: var(--sponsor-ink);
+  color: var(--sponsor-ink);
+}
+.sponsor-link svg { fill: currentColor; width: 15px; height: 15px; }
 .theme-toggle:hover, .star-link:hover {
   background: var(--surface-hover);
   color: var(--ink);
   border-color: var(--border-strong);
 }
-.theme-toggle:active, .star-link:active { transform: scale(.97); }
+.sponsor-link:active, .theme-toggle:active, .star-link:active { transform: scale(.97); }
 .theme-toggle svg, .star-link svg { width: 15px; height: 15px; }
 
 /* Buttons */
@@ -242,8 +262,16 @@ h1 {
   flex-wrap: wrap;
   gap: 10px;
 }
-.hero-note {
+.hero-meta-row {
   margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+}
+.hero-note {
+  margin-top: 0;
   color: var(--ink-subtle);
   font-size: 13px;
 }
@@ -252,6 +280,25 @@ h1 {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.hero-sponsor-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--sponsor-soft);
+  border: 1px solid var(--sponsor-border);
+  color: var(--sponsor-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background .14s ease, border-color .14s ease, transform .1s ease;
+}
+.hero-sponsor-pill:hover {
+  background: var(--sponsor-soft-hover);
+  border-color: var(--sponsor-ink);
+}
+.hero-sponsor-pill:active { transform: scale(.97); }
+.hero-sponsor-pill svg { width: 14px; height: 14px; fill: currentColor; }
 
 /* Hero Workspace Stage */
 .hero-stage {
@@ -559,7 +606,17 @@ h3 { font-size: 18px; font-weight: 600; letter-spacing: -.02em; color: var(--ink
 .community-panel > svg { width: 26px; height: 26px; color: var(--accent); margin-bottom: 20px; }
 .community-panel h3 { font-size: 27px; line-height: 1.2; font-weight: 600; }
 .community-panel p { font-size: 15px; margin: 16px 0 22px; }
-.community-panel .inline-link { display: flex; width: fit-content; margin-top: 18px; }
+.community-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.cta-sponsor {
+  background: var(--sponsor-soft);
+  color: var(--sponsor-ink);
+  border: 1px solid var(--sponsor-border);
+}
+.cta-sponsor:hover {
+  background: var(--sponsor-soft-hover);
+  border-color: var(--sponsor-ink);
+}
+.cta-sponsor svg { fill: currentColor; }
 .launch-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; }
 .product-hunt-badge { display: block; width: 230px; max-width: 100%; }
 .smol-launchpad-badge { display: block; width: 145px; max-width: 100%; }

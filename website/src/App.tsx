@@ -23,11 +23,12 @@ const THEME_STORAGE_KEY = "oars:site-theme";
 function Icon({
   name,
 }: {
-  name: "download" | "star" | "arrow" | "terminal" | "desktop" | "files" | "copy" | "check" | "sun" | "moon" | "shield" | "sparkles" | "cpu";
+  name: "download" | "star" | "heart" | "arrow" | "terminal" | "desktop" | "files" | "copy" | "check" | "sun" | "moon" | "shield" | "sparkles" | "cpu";
 }) {
   const paths = {
     download: "M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4",
     star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z",
+    heart: "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z",
     arrow: "M5 12h14m-6-6 6 6-6 6",
     terminal: "m5 6 5 6-5 6m8 0h6",
     desktop: "M3 4h18v13H3ZM12 17v4m-4 0h8",
@@ -198,6 +199,14 @@ export default function App() {
             <a href="#faq">FAQ</a>
           </nav>
           <div className="nav-actions">
+            <a className="sponsor-link" href={sponsorUrl} aria-label="Sponsor Oars on GitHub">
+              <Icon name="heart" />
+              <span>Sponsor</span>
+            </a>
+            <a className="star-link" href={githubUrl} aria-label="Star Oars on GitHub">
+              <Icon name="star" />
+              <span>Star</span>
+            </a>
             <button
               type="button"
               className="theme-toggle"
@@ -208,10 +217,6 @@ export default function App() {
               <Icon name={theme === "dark" ? "sun" : "moon"} />
               <span>{theme === "dark" ? "Porcelain" : "Obsidian"}</span>
             </button>
-            <a className="star-link" href={githubUrl} aria-label="Star Oars on GitHub">
-              <Icon name="star" />
-              <span>Star</span>
-            </a>
             <a className="cta cta-small" href="#download">Download</a>
           </div>
         </header>
@@ -231,10 +236,16 @@ export default function App() {
               Native GPU-rendered SSH fleet management with Ghostty terminals, dual-pane SFTP, live monitoring, logs, VNC desktops, and reviewed AI — with zero embedded browser.
             </p>
             <DownloadButtons preferred={userOs} onDownload={handleDownload} />
-            <p className="hero-note">
-              Free &amp; MIT open source · 72 MiB at 15 SSH sessions{downloadSuffix} ·{" "}
-              <a href="#download">All formats &amp; legacy WebView</a>
-            </p>
+            <div className="hero-meta-row">
+              <p className="hero-note">
+                Free &amp; MIT open source · 72 MiB at 15 SSH sessions{downloadSuffix} ·{" "}
+                <a href="#download">All formats &amp; legacy WebView</a>
+              </p>
+              <a className="hero-sponsor-pill" href={sponsorUrl}>
+                <Icon name="heart" />
+                <span>Sponsor Oars</span>
+              </a>
+            </div>
 
             <div className="hero-stage">
               <div className="mode-picker" role="group" aria-label="Choose a workspace preview">
@@ -374,8 +385,10 @@ export default function App() {
             <Icon name="star" />
             <h3>Built in the open.<br />Better with you.</h3>
             <p>Found Oars useful? Star the repository, share feedback, or help shape upcoming releases.</p>
-            <a className="cta cta-primary" href={githubUrl}><Icon name="star" />Star Oars on GitHub</a>
-            <a className="inline-link" href={sponsorUrl}>Sponsor development <Icon name="arrow" /></a>
+            <div className="community-actions">
+              <a className="cta cta-primary" href={githubUrl}><Icon name="star" />Star Oars on GitHub</a>
+              <a className="cta cta-sponsor" href={sponsorUrl}><Icon name="heart" />Sponsor development</a>
+            </div>
             <div className="launch-badges">
               <a className="product-hunt-badge" href="https://www.producthunt.com/products/oars?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oars" target="_blank" rel="noopener noreferrer"><img alt="Oars - Your Linux servers, together in one local workspace | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1244223&amp;theme=light&amp;t=1788819703482" loading="lazy" decoding="async" /></a>
               <a className="smol-launchpad-badge" href="https://smollaunchpad.com/projects/oars?utm_source=badge" target="_blank" rel="noopener noreferrer"><img src="https://smollaunchpad.com/smollaunchpad/images/badges/featured-on-light.svg" alt="Featured on Smol LaunchPad" width="150" height="44" loading="lazy" decoding="async" /></a>
