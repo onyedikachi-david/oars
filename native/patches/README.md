@@ -89,6 +89,22 @@ respawns one key while the others keep their content. The app's
 `build.zig` adds this step and runs it with `native test` because the app
 opts into the real ghostty-backed `terminal_vt`.
 
+## 0005 - linux libsecret schema ABI
+
+`gtk_host.c` defined `native_sdk_secret_schema_t` with only `name`, `flags`,
+and `attributes[32]`, omitting `libsecret`'s trailing private fields
+(`gint reserved` and `gpointer reserved1..reserved7`), and placed
+`native_sdk_credential_schema` in `.rodata` (`static const`). When
+`libsecret`'s `_secret_schema_ref_if_nonstatic` inspected `schema->reserved`
+past the end of the struct, it read non-zero adjacent bytes and attempted an
+atomic increment inside read-only memory, causing a `SIGSEGV` on the first
+credential lookup on Linux.
+
+The patch appends the missing `reserved` and `reserved1..reserved7` fields
+(zero-initialized so `libsecret` treats the schema as static) and guards
+`native_sdk_load_secret_api` with `g_once_init_enter`/`g_once_init_leave` so
+concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
+
 ## Upstream status
 
 `0001` and `0002` are committed and pushed to the fork `onyedikachi-david/native`, rebased on current `vercel-labs/native` `main`:
@@ -98,7 +114,7 @@ opts into the real ghostty-backed `terminal_vt`.
 | `oars/live-media-surface` | `d8340aea` | `zig build test-canvas` 1148/1148 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/live-media-surface?expand=1 |
 | `oars/external-terminal-transport` | `237b7402` | `examples/workbench` tests 27/27 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/external-terminal-transport?expand=1 |
 
-`0003` and `0004` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
+`0003`, `0004`, and `0005` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
 
 Pull requests are not opened yet. Open them from the compare links, or ask for them to be opened.
 

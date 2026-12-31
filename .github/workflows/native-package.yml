@@ -129,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            ./.native-sdk/bin/native build app/native -Dplatform=linux && break
+            ./.native-sdk/bin/native build app/native -Dplatform=linux -Dcpu=baseline && break
             [ "$attempt" -eq 3 ] && exit 1
             echo "Retrying Linux native build after transient fetch failure (attempt $attempt/3)..."
             sleep 10
