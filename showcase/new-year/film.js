@@ -1,3 +1,7 @@
+// "dark" or "light": the theme the app was filmed in. build-light.sh swaps it.
+const THEME = "dark";
+const L = THEME === "light";
+const INK = L ? "#0f172a" : "#f4f2ee", SOFT = L ? "#52607a" : "#b9b5ac", G = L ? "246 248 252" : "6 6 7";
 const LOGO = "<svg\n   width=\"100%\"\n   height=\"100%\"\n   viewBox=\"172 172 680 680\"\n   role=\"img\"\n   aria-labelledby=\"title desc\"\n   version=\"1.1\"\n   id=\"svg45\"\n   xmlns=\"http://www.w3.org/2000/svg\"\n   xmlns:svg=\"http://www.w3.org/2000/svg\">\n  \n  \n  <defs\n     id=\"defs19\">\n    <linearGradient\n       id=\"bg\"\n       x1=\"230\"\n       y1=\"230\"\n       x2=\"794\"\n       y2=\"794\"\n       gradientUnits=\"userSpaceOnUse\">\n      <stop\n         stop-color=\"#312E29\"\n         id=\"stop4\" />\n      <stop\n         offset=\"1\"\n         stop-color=\"#130E09\"\n         id=\"stop6\" />\n    </linearGradient>\n    <linearGradient\n       id=\"oa\"\n       x1=\"340\"\n       y1=\"260\"\n       x2=\"670\"\n       y2=\"760\"\n       gradientUnits=\"userSpaceOnUse\">\n      <stop\n         stop-color=\"#C49753\"\n         id=\"stop9\" />\n      <stop\n         offset=\"1\"\n         stop-color=\"#9E6D28\"\n         id=\"stop11\" />\n    </linearGradient>\n    <linearGradient\n       id=\"ob\"\n       x1=\"690\"\n       y1=\"260\"\n       x2=\"350\"\n       y2=\"760\"\n       gradientUnits=\"userSpaceOnUse\">\n      <stop\n         stop-color=\"#E4E2DC\"\n         id=\"stop14\" />\n      <stop\n         offset=\"1\"\n         stop-color=\"#6E675D\"\n         id=\"stop16\" />\n    </linearGradient>\n  </defs>\n  <rect\n     x=\"172\"\n     y=\"172\"\n     width=\"680\"\n     height=\"680\"\n     rx=\"170\"\n     fill=\"url(#bg)\"\n     id=\"rect21\" />\n  <circle\n     cx=\"512\"\n     cy=\"512\"\n     r=\"236\"\n     fill=\"none\"\n     stroke=\"#F8F6F0\"\n     stroke-opacity=\".13\"\n     stroke-width=\"18\"\n     id=\"circle23\" />\n  <g\n     transform=\"rotate(-42,512,512)\"\n     fill=\"url(#oa)\"\n     id=\"g31\">\n    <path\n       id=\"rect25\"\n       d=\"m 512,254 c 9.972,0 18,8.028 18,18 v 314 c 0,9.972 -8.028,18 -18,18 -9.972,0 -18,-8.028 -18,-18 V 272 c 0,-9.972 8.028,-18 18,-18 z\" />\n    <path\n       id=\"rect27\"\n       d=\"m 489,246 h 46 c 11.634,0 21,9.366 21,21 0,11.634 -9.366,21 -21,21 h -46 c -11.634,0 -21,-9.366 -21,-21 0,-11.634 9.366,-21 21,-21 z\" />\n    <path\n       d=\"m 438,588 c 0,-41 33,-74 74,-74 41,0 74,33 74,74 l -21,125 c -6,37 -27,57 -53,57 -26,0 -47,-20 -53,-57 z\"\n       id=\"path29\" />\n  </g>\n  <g\n     transform=\"rotate(42,512,512)\"\n     fill=\"url(#ob)\"\n     id=\"g39\">\n    <path\n       id=\"rect33\"\n       d=\"m 512,254 c 9.972,0 18,8.028 18,18 v 314 c 0,9.972 -8.028,18 -18,18 -9.972,0 -18,-8.028 -18,-18 V 272 c 0,-9.972 8.028,-18 18,-18 z\" />\n    <path\n       id=\"rect35\"\n       d=\"m 489,246 h 46 c 11.634,0 21,9.366 21,21 0,11.634 -9.366,21 -21,21 h -46 c -11.634,0 -21,-9.366 -21,-21 0,-11.634 9.366,-21 21,-21 z\" />\n    <path\n       d=\"m 438,588 c 0,-41 33,-74 74,-74 41,0 74,33 74,74 l -21,125 c -6,37 -27,57 -53,57 -26,0 -47,-20 -53,-57 z\"\n       id=\"path37\" />\n  </g>\n  <circle\n     cx=\"512\"\n     cy=\"512\"\n     r=\"60\"\n     fill=\"#130E09\"\n     id=\"circle41\" />\n  <circle\n     cx=\"512\"\n     cy=\"512\"\n     r=\"23\"\n     fill=\"#3CDB97\"\n     id=\"circle43\" />\n</svg>\n";
 // Oars, New Year 2027 launch film. Every app picture is a screenshot of the released v0.9.0 native binary;
 // the website pictures are screenshots of website/. Captions, title cards and sparks are drawn by this file.
@@ -28,22 +32,22 @@ const P = (x, y) => ({ x: x + 238, y: y + 31 }); // app window pixels -> film pi
 let ui;
 
 showcase.film({
-  title: "Oars New Year launch", format: "wide", ground: "black", color: "source", timbre: "wood", fps: 60, frameless: true,
+  title: "Oars New Year launch", format: "wide", ground: L ? "#f6f8fc" : "black", color: "source", timbre: "wood", fps: 60, frameless: true,
   setup(s) {
     const stage = document.querySelector("#sc-stage");
     const o = document.createElement("div");
-    o.style.cssText = "position:absolute;inset:0;container-type:size;font-family:Geist;color:#f4f2ee;pointer-events:none";
+    o.style.cssText = `position:absolute;inset:0;container-type:size;font-family:Geist;color:${INK};pointer-events:none`;
     const center = "position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;opacity:0";
     const h = "font-weight:600;letter-spacing:-.035em;line-height:1.05";
-    o.innerHTML = `<i data-far style="position:absolute;inset:0;background:linear-gradient(to bottom,rgb(6 6 7/.75) 0,rgb(6 6 7/0) 22%),radial-gradient(ellipse 100% 100% at 50% 45%,rgb(6 6 7/0) 62%,rgb(6 6 7/.8) 105%)"></i><i data-scrim style="position:absolute;inset:0;background:linear-gradient(to top,rgb(6 6 7/.96) 0,rgb(6 6 7/.88) 16%,rgb(6 6 7/0) 36%)"></i>
+    o.innerHTML = `<i data-far style="position:absolute;inset:0;background:linear-gradient(to bottom,rgb(${G}/.75) 0,rgb(${G}/0) 22%),radial-gradient(ellipse 100% 100% at 50% 45%,rgb(${G}/0) 62%,rgb(${G}/.8) 105%)"></i><i data-scrim style="position:absolute;inset:0;background:linear-gradient(to top,rgb(${G}/.96) 0,rgb(${G}/.88) 16%,rgb(${G}/0) 36%)"></i>
       <canvas width="3840" height="2160" style="position:absolute;inset:0;width:100%;height:100%"></canvas>` +
       CAP.map((c) => `<div data-cap style="position:absolute;left:5cqw;bottom:7.2cqh;font-size:7.4cqh;${h};opacity:0">${c[2]}</div>`).join("") +
       `<div data-title style="${center}"><div style="width:17cqh;height:17cqh">${LOGO}</div>
          <div style="font-size:14cqh;${h};margin-top:3.5cqh">Oars is now native.</div>
-         <div style="font-size:4.6cqh;color:#b9b5ac;letter-spacing:-.015em;margin-top:2.6cqh">On macOS, Linux and, for the first time, Windows.</div></div>
+         <div style="font-size:4.6cqh;color:${SOFT};letter-spacing:-.015em;margin-top:2.6cqh">On macOS, Linux and, for the first time, Windows.</div></div>
        <div data-end style="${center}"><div style="width:17cqh;height:17cqh">${LOGO}</div>
          <div style="font-size:14cqh;${h};margin-top:3.5cqh">getoars.app</div>
-         <div style="font-size:4.6cqh;color:#b9b5ac;letter-spacing:-.015em;margin-top:2.6cqh">Free and open source. Windows, macOS and Linux.</div></div>`;
+         <div style="font-size:4.6cqh;color:${SOFT};letter-spacing:-.015em;margin-top:2.6cqh">Free and open source. Windows, macOS and Linux.</div></div>`;
     stage.append(o);
     const q = (x) => o.querySelector(x);
     ui = { far: q("[data-far]"), scrim: q("[data-scrim]"), caps: [...o.querySelectorAll("[data-cap]")], title: q("[data-title]"), end: q("[data-end]"), ctx: q("canvas").getContext("2d") };
@@ -61,7 +65,7 @@ showcase.film({
     // The control under the pointer takes a tint for the length of a press.
     const tap = (t, x, y, w, h, c = "tap") => {
       const e = document.createElement("i"); const p = P(x, y); const k = `tap${n++}`;
-      e.style.cssText = `position:absolute;left:${p.x - w / 2}px;top:${p.y - h / 2}px;width:${w}px;height:${h}px;border-radius:7px;background:#fff`;
+      e.style.cssText = `position:absolute;left:${p.x - w / 2}px;top:${p.y - h / 2}px;width:${w}px;height:${h}px;border-radius:7px;background:${L ? "#0f172a" : "#fff"}`;
       s.fx.append(e); s.bind(e, k); s.init(`${k}.o`, 0); s.to(`${k}.o`, t - 0.07, 0.07, 0.34); s.to(`${k}.o`, t + 0.06, 0.32, 0);
       if (c) cue(t, c);
     };
@@ -80,7 +84,8 @@ showcase.film({
     // fleet
     on("auto0", C.cast, C.plan); tap(C.cast + 0.85, 1326, 270, 152, 28); on("auto1", C.cast + 1.15, C.plan, 0.2); cue(C.cast + 1.3, "success", { volume: 0.6 });
     on("deploy", C.plan, C.bak); on("bak1", C.bak, C.keys); on("keys1", C.keys, C.vnc); on("vnc1", C.vnc, C.site);
-    on("site-dark", C.site, C.wide); on("site-light", C.site + 1.7, C.wide, 0.35); cue(C.site + 1.7, "toggle");
+    if (L) on("site-light", C.site, C.wide); // the light film stays light
+    else { on("site-dark", C.site, C.wide); on("site-light", C.site + 1.7, C.wide, 0.35); cue(C.site + 1.7, "toggle"); }
     on("mosaic", C.wide); s.to("mosaic.o", C.wide + 3.7, 0.6, 0, E.inOut);
 
     const shot = (a, b, x, y, z, more = {}) => {
@@ -145,7 +150,7 @@ showcase.film({
         const at = (w) => { const d = reach * (1 - Math.exp(-3.2 * Math.max(0, w))); return [bx * 3840 + Math.cos(ang) * d, by * 2160 + Math.sin(ang) * d + 70 * w * w]; };
         const life = clamp(1 - u / (1.5 + 0.9 * r(3)));
         const [x1, y1] = at(u); const [x0, y0] = at(u - 0.11);
-        g.strokeStyle = `rgb(${i % 4 ? "214 170 102" : "240 232 214"} / ${(life * life * 0.8 * dim).toFixed(3)})`;
+        g.strokeStyle = `rgb(${i % 4 ? (L ? "176 120 40" : "214 170 102") : (L ? "110 78 30" : "240 232 214")} / ${(life * life * 0.8 * dim).toFixed(3)})`;
         g.lineWidth = 2.5 + 2.5 * life; g.lineCap = "round";
         g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
       }

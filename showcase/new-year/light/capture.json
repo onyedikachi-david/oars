@@ -1,0 +1,16 @@
+{
+  "title": "Oars New Year launch, light",
+  "url": "page.html",
+  "subject": "#subject",
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "scheme": "light",
+  "assets": "all",
+  "states": [
+    {
+      "name": "rest"
+    }
+  ]
+}
