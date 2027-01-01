@@ -8257,6 +8257,8 @@ fn rebuildScriptsViewRows(model: *Model) void {
     model.scripts_rows_data = rows.toOwnedSlice(alloc) catch &.{};
 }
 
+/// Frees and reloads `model.scripts_list`. Any `*const Script` from
+/// `findSelectedScript`, and any slice into one, is invalid afterwards.
 pub fn reloadScripts(model: *Model) void {
     const alloc = std.heap.page_allocator;
     clearScriptsViewRows(model);
@@ -8634,13 +8636,14 @@ fn startBroadcastForSelectedScript(model: *Model) void {
     };
 
     model.active_broadcast_job_id = job_id;
+    recordAuditEvent(model, "broadcast.start", "fleet", sc.name, "ok", "Started multi-server broadcast");
     if (automation_io_ready) {
         if (script_library) |*lib| {
             lib.recordRun(app_io, sc.id);
+            // Frees every loaded script, including `sc`: do not use it below.
             reloadScripts(model);
         }
     }
-    recordAuditEvent(model, "broadcast.start", "fleet", sc.name, "ok", "Started multi-server broadcast");
     pumpBroadcastJob(model);
     rebuildBroadcastView(model);
     model.status_line = "Broadcast started";
