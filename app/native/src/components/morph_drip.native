@@ -1,0 +1,341 @@
+<template name="oars-status-drip">
+  <stack>
+    <row padding="4" gap="6" cross="center" background="surface" border-color="border" radius="md" label="Fleet status" on-press="toggle_status_drip" on-hover-enter="hover_enter_status_drip" on-hover-leave="hover_leave_status_drip">
+      <if test="{connected}">
+        <icon name="check-circle" width="12" height="12" foreground="success" />
+        <text size="sm"><span weight="medium" scale="0.9">{top_status_text}</span></text>
+      </if>
+      <else>
+        <icon name="circle-dot" width="12" height="12" foreground="text_muted" />
+        <text size="sm" foreground="text_muted"><span scale="0.9">{top_status_text}</span></text>
+      </else>
+    </row>
+    <if test="{status_drip_shown}">
+      <popover anchor="below" anchor-alignment="end" anchor-offset="0" surface-contour="drip_top" backdrop-blur="sm" on-dismiss="close_morph_menu" on-hover-enter="hover_enter_morph_surface" on-hover-leave="hover_leave_morph_surface">
+        <row padding="10" gap="10" cross="center">
+          <if test="{connected}">
+            <icon name="check-circle" width="13" height="13" foreground="success" />
+          </if>
+          <else>
+            <icon name="circle-dot" width="13" height="13" foreground="text_muted" />
+          </else>
+          <text size="sm"><span weight="medium">{status_drip_summary}</span></text>
+          <button size="sm" variant="secondary" on-press="status_drip_primary_action">{status_drip_cta_label}</button>
+        </row>
+      </popover>
+    </if>
+  </stack>
+</template>
+
+<template name="oars-top-drip">
+  <stack>
+    <button size="icon" variant="ghost" icon="chevron-down" selected="{top_drip_shown}" label="Oars quick menu" on-press="toggle_top_drip" on-hover-enter="hover_enter_top_drip" on-hover-leave="hover_leave_top_drip" />
+    <if test="{top_drip_shown}">
+      <popover anchor="below" anchor-alignment="end" anchor-offset="0" surface-contour="drip_top" backdrop-blur="md" on-dismiss="close_morph_menu" on-hover-enter="hover_enter_morph_surface" on-hover-leave="hover_leave_morph_surface">
+        <column width="{morph_panel_width}" padding="12" gap="10">
+          <row gap="8" cross="center">
+            <if test="{connected}">
+              <icon name="check-circle" width="12" height="12" foreground="success" />
+            </if>
+            <else>
+              <icon name="circle-dot" width="12" height="12" foreground="text_muted" />
+            </else>
+            <text grow="1" size="sm"><span weight="medium">{drip_telemetry_primary}</span></text>
+            <text size="sm" foreground="text_muted"><span scale="0.88">{drip_telemetry_secondary}</span></text>
+            <button size="icon" variant="ghost" icon="settings" label="Open settings" on-press="open_settings" />
+          </row>
+          <separator />
+          <if test="{drip_is_root}">
+            <column gap="8">
+              <row gap="6">
+                <list-item grow="1" height="54" padding="6" label="Servers" on-press="drip_show_servers">
+                  <column grow="1" cross="center" main="center" gap="4">
+                    <icon name="folder-open" width="16" height="16" foreground="text" />
+                    <text size="sm"><span scale="0.86">Servers</span></text>
+                  </column>
+                </list-item>
+                <list-item grow="1" height="54" padding="6" label="Terminal" on-press="drip_open_terminal">
+                  <column grow="1" cross="center" main="center" gap="4">
+                    <icon name="terminal" width="16" height="16" foreground="text" />
+                    <text size="sm"><span scale="0.86">Terminal</span></text>
+                  </column>
+                </list-item>
+                <list-item grow="1" height="54" padding="6" label="Files" on-press="drip_open_files">
+                  <column grow="1" cross="center" main="center" gap="4">
+                    <icon name="folder" width="16" height="16" foreground="text" />
+                    <text size="sm"><span scale="0.86">Files</span></text>
+                  </column>
+                </list-item>
+                <list-item grow="1" height="54" padding="6" label="Frames" on-press="drip_show_frames">
+                  <column grow="1" cross="center" main="center" gap="4">
+                    <icon name="panel-left" width="16" height="16" foreground="text" />
+                    <text size="sm"><span scale="0.86">Frames</span></text>
+                  </column>
+                </list-item>
+                <list-item grow="1" height="54" padding="6" label="Quick Find" on-press="open_palette">
+                  <column grow="1" cross="center" main="center" gap="4">
+                    <icon name="search" width="16" height="16" foreground="text" />
+                    <text size="sm"><span scale="0.86">Find</span></text>
+                  </column>
+                </list-item>
+              </row>
+              <row gap="4" cross="center">
+                <button size="sm" variant="ghost" icon="circle-dot" on-press="show_overview">Overview</button>
+                <button size="sm" variant="ghost" icon="play" on-press="show_automation">Automation</button>
+                <button size="sm" variant="ghost" icon="check-circle" on-press="show_security">Security</button>
+                <button size="sm" variant="ghost" icon="send" on-press="show_ai_context">AI</button>
+                <spacer grow="1" />
+                <button size="sm" variant="ghost" icon="panel-right" on-press="drip_show_layouts">Layouts</button>
+              </row>
+              <row gap="6" cross="center" main="center">
+                <button size="icon" variant="ghost" icon="chevron-left" label="Dock menu to left edge" on-press="dock_drip_left" />
+                <row width="44" height="12" main="center" cross="center" label="Drag to left or right edge to dock" on-drag="drip_drag:{drip_drag_id}">
+                  <row width="32" height="4" background="border" radius="sm" />
+                </row>
+                <button size="icon" variant="ghost" icon="chevron-right" label="Dock menu to right edge" on-press="dock_drip_right" />
+              </row>
+            </column>
+          </if>
+          <else>
+            <if test="{drip_is_servers}">
+              <column gap="6">
+                <row gap="6" cross="center">
+                  <button size="sm" variant="ghost" icon="chevron-left" on-press="drip_back_root">Back</button>
+                  <text grow="1" size="sm"><span weight="bold">Servers</span></text>
+                  <text size="sm" foreground="text_muted">{fleet_count} saved</text>
+                </row>
+                <if test="{fleet_empty}">
+                  <text size="sm" foreground="text_muted">No servers saved yet.</text>
+                </if>
+                <else>
+                  <column gap="2">
+                    <for each="servers" key="id" as="s">
+                      <list-item height="30" padding="4" label="{s.name}" on-press="open_server:{s.id}">
+                        <row grow="1" gap="8" cross="center">
+                          <icon name="terminal" width="13" height="13" foreground="text_muted" />
+                          <text grow="1" size="sm" wrap="false">{s.name}</text>
+                          <text size="sm" foreground="text_muted"><span mono="true" scale="0.84">{s.host}</span></text>
+                        </row>
+                      </list-item>
+                    </for>
+                  </column>
+                </else>
+              </column>
+            </if>
+            <else>
+              <if test="{drip_is_frames}">
+                <column gap="6">
+                  <row gap="6" cross="center">
+                    <button size="sm" variant="ghost" icon="chevron-left" on-press="drip_back_root">Back</button>
+                    <text grow="1" size="sm"><span weight="bold">Saved Frames</span></text>
+                    <if test="{has_tabs}">
+                      <button size="sm" variant="primary" icon="save" on-press="open_save_frame_form">Save current</button>
+                    </if>
+                  </row>
+                  <if test="{saved_frames_empty}">
+                    <text size="sm" foreground="text_muted" wrap="true">Open one or more servers and save their layout as a reusable Frame.</text>
+                  </if>
+                  <else>
+                    <column gap="2">
+                      <for each="saved_frame_rows" key="index" as="fr">
+                        <row gap="4" cross="center">
+                          <list-item grow="1" height="32" padding="4" label="{fr.name}" on-press="load_saved_frame:{fr.index}">
+                            <row grow="1" gap="8" cross="center">
+                              <icon name="panel-left" width="13" height="13" foreground="accent" />
+                              <text grow="1" size="sm"><span weight="medium">{fr.name}</span></text>
+                              <text size="sm" foreground="text_muted"><span scale="0.86">{fr.summary}</span></text>
+                            </row>
+                          </list-item>
+                          <button size="icon" variant="ghost" icon="trash" label="Delete saved frame" on-press="delete_saved_frame:{fr.index}" />
+                        </row>
+                      </for>
+                    </column>
+                  </else>
+                </column>
+              </if>
+              <else>
+                <if test="{drip_is_layouts}">
+                  <column gap="6">
+                    <row gap="6" cross="center">
+                      <button size="sm" variant="ghost" icon="chevron-left" on-press="drip_back_root">Back</button>
+                      <text grow="1" size="sm"><span weight="bold">Workspace Layout</span></text>
+                      <text size="sm" foreground="text_muted">{layout_variant_label}</text>
+                    </row>
+                    <row gap="6">
+                      <button grow="1" size="sm" selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced</button>
+                      <button grow="1" size="sm" selected="{layout_is_columns}" on-press="choose_layout_columns">Columns</button>
+                      <button grow="1" size="sm" selected="{layout_is_focus}" on-press="choose_layout_focus">Focus</button>
+                    </row>
+                    <row gap="6" cross="center">
+                      <button size="sm" variant="secondary" on-press="save_default_layout">{layout_default_label}</button>
+                      <spacer grow="1" />
+                      <if test="{has_tabs}">
+                        <button size="sm" variant="primary" icon="save" on-press="open_save_frame_form">Save This Frame...</button>
+                      </if>
+                    </row>
+                  </column>
+                </if>
+                <else>
+                  <column gap="8">
+                    <row gap="6" cross="center">
+                      <button size="sm" variant="ghost" icon="chevron-left" on-press="drip_show_frames">Back</button>
+                      <text grow="1" size="sm"><span weight="bold">Save This Frame</span></text>
+                    </row>
+                    <input size="sm" text="{frame_name_text}" label="Frame name" placeholder="e.g. Prod Triage" on-input="frame_name_edit" autofocus="true" />
+                    <text size="sm" foreground="text_muted" wrap="true">Saves open servers, active views, and split sizes — not terminal scrollback.</text>
+                    <if test="{frame_save_has_error}">
+                      <text size="sm" foreground="destructive">{frame_save_error_text}</text>
+                    </if>
+                    <row gap="6" cross="center">
+                      <spacer grow="1" />
+                      <button size="sm" variant="secondary" on-press="drip_back_root">Cancel</button>
+                      <button size="sm" variant="primary" on-press="save_workspace_frame">Save</button>
+                    </row>
+                  </column>
+                </else>
+              </else>
+            </else>
+          </else>
+          <text size="sm" foreground="text_muted"><span scale="0.8">Esc Close · Drag bottom pill to dock at window edge</span></text>
+        </column>
+      </popover>
+    </if>
+  </stack>
+</template>
+
+<template name="oars-edge-dock">
+  <stack grow="1">
+    <if test="{drip_is_dragging}">
+      <column grow="1" main="center" cross="center" padding="20">
+        <row background="surface" border-color="accent" radius="xl" backdrop-blur="sm" padding="10" gap="10" cross="center">
+          <icon name="terminal" width="14" height="14" foreground="accent" />
+          <text size="sm"><span weight="medium">{drip_drag_hint}</span></text>
+        </row>
+      </column>
+    </if>
+    <if test="{drip_docked_left}">
+      <row grow="1" main="start" cross="center">
+        <if test="{edge_drawer_shown}">
+          <popover surface-contour="edge_left" backdrop-blur="md" on-dismiss="close_morph_menu" on-hover-enter="hover_enter_morph_surface" on-hover-leave="hover_leave_morph_surface">
+            <column width="272" padding="12" gap="10">
+              <if test="{morph_whisper_visible}">
+                <text size="sm" foreground="accent"><span weight="medium">{morph_whisper_text}</span></text>
+              </if>
+              <column gap="4">
+                <row gap="6" cross="center">
+                  <if test="{connected}">
+                    <icon name="check-circle" width="12" height="12" foreground="success" />
+                  </if>
+                  <else>
+                    <icon name="circle-dot" width="12" height="12" foreground="text_muted" />
+                  </else>
+                  <text grow="1" size="sm"><span weight="medium">{drip_telemetry_primary}</span></text>
+                </row>
+                <text size="sm" foreground="text_muted" wrap="false">{drip_telemetry_secondary}</text>
+                <text size="sm" foreground="text_muted" wrap="false">{layout_variant_label} layout · {saved_frames_count_label}</text>
+              </column>
+              <separator />
+              <row gap="6">
+                <button grow="1" size="sm" variant="secondary" icon="terminal" on-press="drip_open_terminal">Terminal</button>
+                <button grow="1" size="sm" variant="secondary" icon="folder" on-press="drip_open_files">Files</button>
+              </row>
+              <row gap="6">
+                <button grow="1" size="sm" variant="secondary" icon="search" on-press="open_palette">Find</button>
+                <button grow="1" size="sm" variant="secondary" icon="settings" on-press="open_settings">Settings</button>
+              </row>
+              <if test="{saved_frames_nonempty}">
+                <separator />
+                <column gap="4">
+                  <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">FRAMES</span></text>
+                  <for each="saved_frame_rows" key="index" as="fr">
+                    <list-item height="28" padding="4" label="{fr.name}" on-press="load_saved_frame:{fr.index}">
+                      <row grow="1" gap="6" cross="center">
+                        <icon name="panel-left" width="12" height="12" foreground="accent" />
+                        <text grow="1" size="sm" wrap="false">{fr.name}</text>
+                        <text size="sm" foreground="text_muted"><span scale="0.84">{fr.summary}</span></text>
+                      </row>
+                    </list-item>
+                  </for>
+                </column>
+              </if>
+              <separator />
+              <row gap="6" cross="center">
+                <button size="sm" variant="ghost" icon="arrow-up" on-press="dock_drip_top">Top bar</button>
+                <button size="sm" variant="ghost" icon="arrow-right" on-press="dock_drip_right">Right</button>
+                <spacer grow="1" />
+                <button size="sm" variant="ghost" on-press="close_morph_menu">Close</button>
+              </row>
+            </column>
+          </popover>
+        </if>
+        <else>
+          <column width="10" height="72" main="center" cross="center" background="surface" border-color="border" radius="md" label="Open left-edge Oars menu" on-press="toggle_edge_drawer" on-hover-enter="hover_enter_edge_drawer" on-hover-leave="hover_leave_edge_drawer">
+            <row width="3" height="32" background="accent" radius="sm" />
+          </column>
+        </else>
+      </row>
+    </if>
+    <if test="{drip_docked_right}">
+      <row grow="1" main="end" cross="center">
+        <if test="{edge_drawer_shown}">
+          <popover surface-contour="edge_right" backdrop-blur="md" on-dismiss="close_morph_menu" on-hover-enter="hover_enter_morph_surface" on-hover-leave="hover_leave_morph_surface">
+            <column width="272" padding="12" gap="10">
+              <if test="{morph_whisper_visible}">
+                <text size="sm" foreground="accent"><span weight="medium">{morph_whisper_text}</span></text>
+              </if>
+              <column gap="4">
+                <row gap="6" cross="center">
+                  <if test="{connected}">
+                    <icon name="check-circle" width="12" height="12" foreground="success" />
+                  </if>
+                  <else>
+                    <icon name="circle-dot" width="12" height="12" foreground="text_muted" />
+                  </else>
+                  <text grow="1" size="sm"><span weight="medium">{drip_telemetry_primary}</span></text>
+                </row>
+                <text size="sm" foreground="text_muted" wrap="false">{drip_telemetry_secondary}</text>
+                <text size="sm" foreground="text_muted" wrap="false">{layout_variant_label} layout · {saved_frames_count_label}</text>
+              </column>
+              <separator />
+              <row gap="6">
+                <button grow="1" size="sm" variant="secondary" icon="terminal" on-press="drip_open_terminal">Terminal</button>
+                <button grow="1" size="sm" variant="secondary" icon="folder" on-press="drip_open_files">Files</button>
+              </row>
+              <row gap="6">
+                <button grow="1" size="sm" variant="secondary" icon="search" on-press="open_palette">Find</button>
+                <button grow="1" size="sm" variant="secondary" icon="settings" on-press="open_settings">Settings</button>
+              </row>
+              <if test="{saved_frames_nonempty}">
+                <separator />
+                <column gap="4">
+                  <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">FRAMES</span></text>
+                  <for each="saved_frame_rows" key="index" as="fr">
+                    <list-item height="28" padding="4" label="{fr.name}" on-press="load_saved_frame:{fr.index}">
+                      <row grow="1" gap="6" cross="center">
+                        <icon name="panel-left" width="12" height="12" foreground="accent" />
+                        <text grow="1" size="sm" wrap="false">{fr.name}</text>
+                        <text size="sm" foreground="text_muted"><span scale="0.84">{fr.summary}</span></text>
+                      </row>
+                    </list-item>
+                  </for>
+                </column>
+              </if>
+              <separator />
+              <row gap="6" cross="center">
+                <button size="sm" variant="ghost" icon="arrow-up" on-press="dock_drip_top">Top bar</button>
+                <button size="sm" variant="ghost" icon="chevron-left" on-press="dock_drip_left">Left</button>
+                <spacer grow="1" />
+                <button size="sm" variant="ghost" on-press="close_morph_menu">Close</button>
+              </row>
+            </column>
+          </popover>
+        </if>
+        <else>
+          <column width="10" height="72" main="center" cross="center" background="surface" border-color="border" radius="md" label="Open right-edge Oars menu" on-press="toggle_edge_drawer" on-hover-enter="hover_enter_edge_drawer" on-hover-leave="hover_leave_edge_drawer">
+            <row width="3" height="32" background="accent" radius="sm" />
+          </column>
+        </else>
+      </row>
+    </if>
+  </stack>
+</template>

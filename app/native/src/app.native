@@ -1,3 +1,5 @@
+<import src="components/morph_drip.native"/>
+<import src="components/morph_menu.native"/>
 <template name="pane-card" args="items group_tabs peers processes files cpu_series mem_series disk_series">
   <column grow="1" gap="0" background="background">
     <for each="items" key="pane_id" as="p">
@@ -62,31 +64,7 @@
             </else>
             <button size="icon" variant="ghost" icon="panel-right" selected="{p.focused}" label="{p.focus_label}" on-press="focus_pane:{p.pane_id}" />
             <button size="icon" variant="ghost" icon="settings" label="Server settings" on-press="open_settings_pane:{p.pane_id}" />
-            <stack>
-              <button size="icon" variant="ghost" icon="menu" label="Pane actions" on-press="toggle_pane_menu_for:{p.pane_id}" />
-              <if test="{p.pane_menu_shown}">
-                <dropdown-menu anchor="below" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
-                  <if test="{p.can_duplicate}">
-                    <menu-item on-press="duplicate_pane:{p.pane_id}">Open another view</menu-item>
-                  </if>
-                  <menu-item on-press="edit_pane_profile:{p.pane_id}">Edit profile</menu-item>
-                  <menu-item on-press="focus_pane:{p.pane_id}">{p.focus_label}</menu-item>
-                  <if test="{p.has_group_tabs}">
-                    <menu-item on-press="split_out_pane:{p.pane_id}">Split out of group</menu-item>
-                  </if>
-                  <if test="{p.has_peers}">
-                    <for each="peers" key="pane_id" as="peer">
-                      <menu-item on-press="dock_action:{peer.left_code}">Move left of {peer.name}</menu-item>
-                      <menu-item on-press="dock_action:{peer.right_code}">Move right of {peer.name}</menu-item>
-                      <menu-item on-press="dock_action:{peer.top_code}">Move above {peer.name}</menu-item>
-                      <menu-item on-press="dock_action:{peer.bottom_code}">Move below {peer.name}</menu-item>
-                      <menu-item on-press="dock_action:{peer.tab_code}">Group with {peer.name}</menu-item>
-                    </for>
-                  </if>
-                  <menu-item on-press="close_pane:{p.pane_id}">Close pane</menu-item>
-                </dropdown-menu>
-              </if>
-            </stack>
+            <use template="oars-pane-actions-menu" items="{items}" peers="{peers}" />
             <button size="icon" variant="ghost" icon="x" label="Close pane" on-press="close_pane:{p.pane_id}" />
           </row>
         </row>
@@ -100,21 +78,7 @@
             <segmented-control size="sm" selected="{p.is_ai}" on-press="set_pane_ai:{p.pane_id}">AI</segmented-control>
             <segmented-control size="sm" selected="{p.is_vnc}" on-press="set_pane_vnc:{p.pane_id}">VNC</segmented-control>
           </tabs>
-          <stack>
-            <button size="sm" variant="ghost" icon="chevron-down" on-press="toggle_views_menu_for:{p.pane_id}">More</button>
-            <if test="{p.views_menu_shown}">
-              <dropdown-menu anchor="below" anchor-alignment="stretch" on-dismiss="toggle_views_menu_for:{p.pane_id}">
-                <menu-item on-press="set_pane_scripts:{p.pane_id}">Scripts</menu-item>
-                <menu-item on-press="set_pane_deploy:{p.pane_id}">Deploy</menu-item>
-                <menu-item on-press="set_pane_keys:{p.pane_id}">Keys</menu-item>
-                <menu-item on-press="set_pane_backups:{p.pane_id}">Backups</menu-item>
-                <menu-item on-press="set_pane_ai:{p.pane_id}">AI</menu-item>
-                <menu-item on-press="set_pane_vnc:{p.pane_id}">VNC</menu-item>
-                <menu-item on-press="set_pane_history:{p.pane_id}">History</menu-item>
-                <menu-item on-press="set_pane_agent:{p.pane_id}">Agent</menu-item>
-              </dropdown-menu>
-            </if>
-          </stack>
+          <use template="oars-pane-views-menu" items="{items}" />
           <spacer grow="1" />
         </row>
         <separator />
@@ -1900,7 +1864,7 @@
 </template>
 <stack grow="1">
 <row grow="1" background="background">
-  <column width="{sidebar_width}" background="surface_subtle">
+  <column width="{sidebar_animated_width}" background="surface_subtle">
     <if test="{sidebar_expanded}">
       <row height="{header_height}" padding="6" gap="6" cross="center" window-drag="true" label="Sidebar header">
         <spacer width="{chrome_leading}" />
@@ -2080,16 +2044,8 @@
         <button size="icon" variant="ghost" icon="search" label="Command palette" on-press="open_palette" />
         <button size="icon" variant="ghost" icon="{theme_icon}" label="{theme_label}" on-press="toggle_theme" />
         <button size="icon" variant="ghost" icon="refresh-cw" label="Refresh fleet" on-press="refresh_profiles" />
-        <row padding="4" gap="6" cross="center" background="surface" border-color="border" radius="md">
-          <if test="{connected}">
-            <icon name="check-circle" width="12" height="12" foreground="success" />
-            <text size="sm"><span weight="medium" scale="0.9">{top_status_text}</span></text>
-          </if>
-          <else>
-            <icon name="circle-dot" width="12" height="12" foreground="text_muted" />
-            <text size="sm" foreground="text_muted"><span scale="0.9">{top_status_text}</span></text>
-          </else>
-        </row>
+        <use template="oars-status-drip" />
+        <use template="oars-top-drip" />
         <spacer width="{chrome_trailing}" />
       </row>
     </row>
@@ -2126,17 +2082,7 @@
           <button size="sm" variant="secondary" on-press="exit_focus">Exit focus</button>
         </if>
         <text size="sm" foreground="text_muted">{tab_count} open</text>
-        <stack>
-          <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
-          <if test="{layout_menu_shown}">
-            <dropdown-menu anchor="below" on-dismiss="close_layout_menu">
-              <menu-item selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced — Even space for side-by-side work</menu-item>
-              <menu-item selected="{layout_is_columns}" on-press="choose_layout_columns">Columns — Keep every server at the same height</menu-item>
-              <menu-item selected="{layout_is_focus}" on-press="choose_layout_focus">Focus — Give the first server more room</menu-item>
-              <menu-item on-press="save_default_layout">{layout_default_label}</menu-item>
-            </dropdown-menu>
-          </if>
-        </stack>
+        <use template="oars-layout-morph-menu" />
       </row>
       <separator />
     </if>
@@ -3170,54 +3116,10 @@
   </column>
 </row>
   <if test="{palette_shown}">
-      <dialog text="Command palette" on-dismiss="close_palette">
-        <column width="560" gap="6" padding="20">
-          <spacer height="28" />
-          <input text="{palette_query_text}" label="Command palette search" placeholder="Search commands, servers, and views..." on-input="palette_edit" autofocus="true" />
-          <text foreground="text_muted">ACTIONS</text>
-          <list-item height="32" padding="4" on-press="open_add_profile">Add server</list-item>
-          <list-item height="32" padding="4" on-press="show_overview">Overview</list-item>
-          <list-item height="32" padding="4" on-press="show_servers">Servers</list-item>
-          <list-item height="32" padding="4" on-press="show_activity">Activity</list-item>
-          <list-item height="32" padding="4" on-press="show_automation">Automation</list-item>
-          <list-item height="32" padding="4" on-press="show_security">Security</list-item>
-          <list-item height="32" padding="4" on-press="show_backups_section">Backups</list-item>
-          <list-item height="32" padding="4" on-press="show_ai_context">AI Context</list-item>
-          <list-item height="32" padding="4" on-press="open_settings">Settings</list-item>
-          <list-item height="32" padding="4" icon="{theme_icon}" on-press="toggle_theme">Toggle theme</list-item>
-          <if test="{has_tabs}">
-            <text foreground="text_muted">VIEWS</text>
-            <list-item height="32" padding="4" on-press="show_monitor">Monitor</list-item>
-            <list-item height="32" padding="4" on-press="show_terminal">Terminal</list-item>
-            <list-item height="32" padding="4" on-press="show_files">Files</list-item>
-            <list-item height="32" padding="4" on-press="show_logs">Logs</list-item>
-            <list-item height="32" padding="4" on-press="show_scripts">Scripts</list-item>
-            <list-item height="32" padding="4" on-press="show_deploy">Deploy</list-item>
-            <list-item height="32" padding="4" on-press="show_keys">Keys</list-item>
-            <list-item height="32" padding="4" on-press="show_backups_view">Backups</list-item>
-            <list-item height="32" padding="4" on-press="show_ai">AI</list-item>
-            <list-item height="32" padding="4" on-press="show_vnc">VNC</list-item>
-            <list-item height="32" padding="4" on-press="show_history">History</list-item>
-            <list-item height="32" padding="4" on-press="show_agent">Agent</list-item>
-          </if>
-          <if test="{fleet_empty}">
-            <text foreground="text_muted">No servers yet.</text>
-          </if>
-          <else>
-            <text foreground="text_muted">SERVERS</text>
-            <for each="servers" key="id" as="s">
-              <list-item height="32" padding="4" on-press="open_server:{s.id}">{s.name}</list-item>
-            </for>
-          </else>
-          <row gap="8">
-            <spacer grow="1" />
-            <button size="sm" variant="secondary" on-press="close_palette">Close</button>
-          </row>
-        </column>
-      </dialog>
-    </if>
+    <use template="oars-morph-palette" />
+  </if>
     <if test="{settings_visible}">
-      <dialog text="Settings" on-dismiss="close_settings">
+      <dialog text="Settings" backdrop-blur="md" on-dismiss="close_settings">
         <column width="700" height="540" gap="12" padding="20">
           <spacer height="24" />
           <row gap="12" grow="1">
@@ -3234,13 +3136,33 @@
               <column gap="12" padding="8">
                 <if test="{settings_is_appearance}">
                   <text size="lg"><span weight="bold">Appearance</span></text>
-                  <text size="sm" foreground="text_muted" wrap="true">Clean elevated Liquid Glass surfaces that follow your system theme or a manual override.</text>
+                  <text size="sm" foreground="text_muted" wrap="true">Unified MorphGlass chrome for menus, drips, palettes, and dialogs — terminal and editor surfaces stay crisp and opaque.</text>
                   <text size="sm" foreground="text_muted">THEME</text>
                   <tabs gap="2" padding="2" label="Theme preference">
                     <segmented-control size="sm" selected="{is_system_theme}" on-press="theme_system">System</segmented-control>
                     <segmented-control size="sm" selected="{is_light}" on-press="theme_light">Light</segmented-control>
                     <segmented-control size="sm" selected="{is_dark}" on-press="theme_dark">Dark</segmented-control>
                   </tabs>
+                  <separator />
+                  <column gap="6">
+                    <text size="sm" foreground="text_muted">GLASS MATERIAL LOOK</text>
+                    <tabs gap="2" padding="2" label="App glass look">
+                      <segmented-control size="sm" selected="{glass_look_is_liquid}" on-press="set_glass_look_liquid">Liquid glass</segmented-control>
+                      <segmented-control size="sm" selected="{glass_look_is_frosted}" on-press="set_glass_look_frosted">Frosted</segmented-control>
+                      <segmented-control size="sm" selected="{glass_look_is_smoke}" on-press="set_glass_look_smoke">Smoke</segmented-control>
+                      <segmented-control size="sm" selected="{glass_look_is_solid}" on-press="set_glass_look_solid">Solid</segmented-control>
+                    </tabs>
+                    <text size="sm" foreground="text_muted" wrap="true">{glass_look_description}</text>
+                  </column>
+                  <column gap="6">
+                    <text size="sm" foreground="text_muted">MORPH MENU BEHAVIOR</text>
+                    <switch checked="{hover_drip_enabled}" on-toggle="toggle_hover_drip">Open top-bar drips on hover</switch>
+                    <tabs gap="2" padding="2" label="Quick menu dock edge">
+                      <segmented-control size="sm" selected="{drip_docked_top}" on-press="dock_drip_top">Top bar</segmented-control>
+                      <segmented-control size="sm" selected="{drip_docked_left}" on-press="dock_drip_left">Left edge</segmented-control>
+                      <segmented-control size="sm" selected="{drip_docked_right}" on-press="dock_drip_right">Right edge</segmented-control>
+                    </tabs>
+                  </column>
                 </if>
                 <else>
                   <if test="{settings_is_terminal}">
@@ -3528,7 +3450,7 @@
       </dialog>
     </if>
   <if test="{editor_open}">
-    <dialog text="Server profile" on-dismiss="close_editor">
+    <dialog text="Server profile" backdrop-blur="md" on-dismiss="close_editor">
       <column width="520" height="{editor_dialog_height}" gap="8" padding="20">
         <spacer height="24" />
         <column gap="8">
@@ -3603,7 +3525,7 @@
     </dialog>
   </if>
   <if test="{files_dialog_visible}">
-    <dialog text="{files_dialog_title}" on-dismiss="files_dialog_close">
+    <dialog text="{files_dialog_title}" backdrop-blur="md" on-dismiss="files_dialog_close">
       <column width="500" gap="12" padding="20">
         <spacer height="24" />
         <text foreground="text_muted">{files_dialog_prompt}</text>
@@ -3630,7 +3552,7 @@
     </dialog>
   </if>
   <if test="{file_editor_visible}">
-    <dialog text="Edit remote file" on-dismiss="file_editor_close">
+    <dialog text="Edit remote file" backdrop-blur="md" on-dismiss="file_editor_close">
       <column width="720" gap="12" padding="20">
         <spacer height="24" />
         <row gap="8" cross="center">
@@ -3650,7 +3572,7 @@
     </dialog>
   </if>
   <if test="{trust_visible}">
-    <dialog text="Verify host key" on-dismiss="trust_reject">
+    <dialog text="Verify host key" backdrop-blur="md" on-dismiss="trust_reject">
       <column width="520" gap="12" padding="20">
         <spacer height="22" />
         <row gap="8" cross="center">
@@ -3692,7 +3614,7 @@
     </dialog>
   </if>
   <if test="{script_editor_visible}">
-    <dialog text="Saved script" on-dismiss="scripts_editor_close">
+    <dialog text="Saved script" backdrop-blur="md" on-dismiss="scripts_editor_close">
       <column width="640" gap="12" padding="20">
         <spacer height="24" />
         <text foreground="text_muted">SCRIPT DETAILS</text>
@@ -3720,7 +3642,7 @@
     </dialog>
   </if>
   <if test="{deploy_editor_visible}">
-    <dialog text="Deployment profile" on-dismiss="deploy_editor_close">
+    <dialog text="Deployment profile" backdrop-blur="md" on-dismiss="deploy_editor_close">
       <column width="620" gap="12" padding="20">
         <spacer height="24" />
         <text foreground="text_muted">APPLICATION</text>
@@ -3766,7 +3688,7 @@
     </dialog>
   </if>
   <if test="{backup_editor_visible}">
-    <dialog text="Backup job" on-dismiss="backup_editor_close">
+    <dialog text="Backup job" backdrop-blur="md" on-dismiss="backup_editor_close">
       <column width="580" gap="12" padding="20">
         <spacer height="24" />
         <text foreground="text_muted">BACKUP JOB</text>
@@ -3807,12 +3729,21 @@
       </column>
     </dialog>
   </if>
+  <if test="{edge_dock_overlay_visible}">
+    <use template="oars-edge-dock" />
+  </if>
   <if test="{toast_visible}">
-    <column grow="1" main="end" cross="end" padding="24">
-      <row background="surface" border-color="border" radius="xl" padding="12" gap="8">
-        <icon name="check-circle" width="16" height="16" foreground="accent" />
-        <text>{toast_text}</text>
-      </row>
+    <column grow="1" main="end" cross="center" padding="20">
+      <card backdrop-blur="sm" radius="xl" padding="10">
+        <row gap="10" cross="center">
+          <icon name="check-circle" width="15" height="15" foreground="accent" />
+          <text size="sm"><span weight="medium">{toast_text}</span></text>
+          <if test="{toast_has_action}">
+            <button size="sm" variant="secondary" on-press="toast_trigger_action">{toast_action_label}</button>
+          </if>
+          <button size="icon" variant="ghost" icon="x" label="Dismiss notice" on-press="dismiss_toast" />
+        </row>
+      </card>
     </column>
   </if>
 </stack>

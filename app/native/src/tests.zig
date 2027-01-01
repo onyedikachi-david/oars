@@ -20,6 +20,8 @@ test {
     _ = @import("vnc_ops.zig");
     _ = @import("ops_security.zig");
     _ = @import("ai_ops.zig");
+    _ = @import("morph_menu.zig");
+    _ = @import("frames_store.zig");
 }
 
 const sample_servers = [_]servers.Server{
@@ -35,7 +37,13 @@ fn devEnv(name: [*:0]const u8) ?[]const u8 {
 }
 
 fn buildTree(arena: std.mem.Allocator, model: *const Model) !AppUi.Tree {
-    var view = try AppMarkup.init(arena, main.app_markup);
+    var set_loader = canvas.ui_markup.SourceSetLoader{ .set = &app_module.app_markup_sources };
+    var diagnostic: canvas.ui_markup.MarkupErrorInfo = .{};
+    const document = canvas.ui_markup.resolveImports(arena, "app.native", main.app_markup, set_loader.loader(), &diagnostic) catch |err| {
+        std.debug.print("app.native import resolve failed ({s}:{d}:{d}): {s}\n", .{ diagnostic.path, diagnostic.line, diagnostic.column, diagnostic.message });
+        return err;
+    };
+    var view = AppMarkup.fromDocument(try canvas.ui_markup.canonicalize(arena, document));
     var ui = AppUi.init(arena);
     const node = view.build(&ui, model) catch |err| {
         if (err == error.MarkupBuild) {
@@ -2275,14 +2283,13 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     var fx = Effects.init(arena);
     fx.executor = .fake;
 
-    // 1. Opaque surface/surface_subtle/surface_pressed + pinned dialog control tokens in both themes (prevents hover/click translucency bleed) + scrim blur disabled.
+    // 1. Opaque content surfaces (surface/surface_subtle/surface_pressed) + pinned MorphGlass dialog tokens across rest/hover/press (prevents hover/click translucency bleed) + scrim blur disabled.
     const light_tokens = app_module.appTokens(&model);
     try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface_subtle.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), light_tokens.colors.surface_pressed.a, 0.001);
-    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.background.?);
-    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.hover_background.?);
-    try testing.expectEqualDeep(light_tokens.colors.surface, light_tokens.controls.dialog.pressed_background.?);
+    try testing.expectEqualDeep(light_tokens.controls.dialog.background.?, light_tokens.controls.dialog.hover_background.?);
+    try testing.expectEqualDeep(light_tokens.controls.dialog.background.?, light_tokens.controls.dialog.pressed_background.?);
     try testing.expectApproxEqAbs(@as(f32, 0.0), light_tokens.blur.scrim, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 0.14), light_tokens.scroll.deceleration_per_second, 0.001);
 
@@ -2291,7 +2298,8 @@ test "dialogs stay fixed height without hover alpha flicker, scrim blur is off, 
     try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface_subtle.a, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.0), dark_tokens.colors.surface_pressed.a, 0.001);
-    try testing.expectEqualDeep(dark_tokens.colors.surface, dark_tokens.controls.dialog.pressed_background.?);
+    try testing.expectEqualDeep(dark_tokens.controls.dialog.background.?, dark_tokens.controls.dialog.hover_background.?);
+    try testing.expectEqualDeep(dark_tokens.controls.dialog.background.?, dark_tokens.controls.dialog.pressed_background.?);
     try testing.expectApproxEqAbs(@as(f32, 0.0), dark_tokens.blur.scrim, 0.001);
     main.update(&model, .theme_light, &fx);
 
@@ -2439,3 +2447,356 @@ test "theme follows system appearance on startup and live changes unless manuall
     try testing.expect(model.is_system_theme());
     try testing.expect(!model.dark);
 }
+
+fn findPopoverByContour(widget: canvas.Widget, contour: canvas.SurfaceContour) ?canvas.Widget {
+    if (widget.kind == .popover and widget.style.surface_contour == contour) return widget;
+    for (widget.children) |child| {
+        if (findPopoverByContour(child, contour)) |found| return found;
+    }
+    return null;
+}
+
+test "MorphGlass: top drip, status drip, hover-intent dwell/warm handoff, and in-place subviews" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Hovering over the top drip trigger arms dwell (does not open immediately) and activates fast drain timer.
+    main.update(&model, .hover_enter_top_drip, &fx);
+    try testing.expect(!model.top_drip_shown());
+    try testing.expect(model.morph.needsFastTimer());
+
+    // Tick past the 180ms dwell threshold (12 x 16ms = 192ms).
+    var step: usize = 0;
+    while (step < 12) : (step += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(model.top_drip_shown());
+    try testing.expect(model.morph.opened_by_hover);
+
+    // Build tree and verify the popover carries the liquid meniscus `drip_top` contour and root action tiles.
+    var tree = try buildTree(arena, &model);
+    try testing.expect(findPopoverByContour(tree.root, .drip_top) != null);
+    _ = try expectByLabel(tree.root, .list_item, "Servers");
+    _ = try expectByLabel(tree.root, .list_item, "Frames");
+    _ = try expectByLabel(tree.root, .list_item, "Quick Find");
+
+    // In-place morph to Servers subview keeps the same drip open and pins it against hover collapse.
+    main.update(&model, .drip_show_servers, &fx);
+    try testing.expect(model.top_drip_shown());
+    try testing.expect(model.drip_is_servers());
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .text, "prod-web-1");
+    _ = try expectByText(tree.root, .text, "staging-db");
+
+    // Back to root and close cleanly.
+    main.update(&model, .drip_back_root, &fx);
+    try testing.expect(model.drip_is_root());
+    main.update(&model, .close_morph_menu, &fx);
+    try testing.expect(!model.top_drip_shown());
+
+    // Hovering status drip -> open -> leave grace closes -> sibling warm handoff opens top drip immediately (0ms dwell).
+    main.update(&model, .hover_enter_status_drip, &fx);
+    step = 0;
+    while (step < 12) : (step += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(model.status_drip_shown());
+    tree = try buildTree(arena, &model);
+    try testing.expect(findPopoverByContour(tree.root, .drip_top) != null);
+
+    main.update(&model, .hover_leave_status_drip, &fx);
+    step = 0;
+    while (step < 11) : (step += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(!model.status_drip_shown());
+
+    // Warm window active -> entering top drip opens immediately without waiting for dwell.
+    main.update(&model, .hover_enter_top_drip, &fx);
+    try testing.expect(model.top_drip_shown());
+}
+
+test "MorphGlass: drag-to-edge docking, onboarding whisper, edge drawer contours, and top re-dock" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Live drag toward left window edge shows drag pill hint.
+    main.update(&model, .{ .drip_drag = .{
+        .sourceId = 1,
+        .phase = 0,
+        .x = 24,
+        .y = 320,
+        .viewWidth = 1140,
+        .viewHeight = 720,
+    } }, &fx);
+    try testing.expect(model.drip_is_dragging());
+    try testing.expect(model.edge_dock_overlay_visible());
+
+    // Drop on left edge docks drawer with `edge_left` contour and onboarding whisper.
+    main.update(&model, .{ .drip_drag = .{
+        .sourceId = 1,
+        .phase = 1,
+        .x = 24,
+        .y = 320,
+        .viewWidth = 1140,
+        .viewHeight = 720,
+    } }, &fx);
+    try testing.expect(model.drip_docked_left());
+    try testing.expect(model.edge_drawer_shown());
+    try testing.expect(model.morph_whisper_visible());
+    try testing.expectEqualStrings("Touch the left edge for it", model.morph_whisper_text());
+
+    var tree = try buildTree(arena, &model);
+    try testing.expect(findPopoverByContour(tree.root, .edge_left) != null);
+
+    // Dock to right edge verifies `edge_right` contour and right whisper.
+    main.update(&model, .dock_drip_right, &fx);
+    try testing.expect(model.drip_docked_right());
+    try testing.expectEqualStrings("Touch the right edge for it", model.morph_whisper_text());
+    tree = try buildTree(arena, &model);
+    try testing.expect(findPopoverByContour(tree.root, .edge_right) != null);
+
+    // Re-dock to top bar restores top drip.
+    main.update(&model, .dock_drip_top, &fx);
+    try testing.expect(model.drip_docked_top());
+    try testing.expect(model.top_drip_shown());
+}
+
+test "MorphGlass: pane actions in-place Dock subview morph and deduplicated More server tools menu" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    const pane_id = model.tabs[0].session.terminal_key;
+
+    // Open pane actions menu -> verify `bridge_right` contour and root width target 260.
+    main.update(&model, .{ .toggle_pane_menu_for = pane_id }, &fx);
+    try testing.expectEqual(pane_id, model.pane_menu_pane_id);
+    try testing.expect(!model.pane_menu_is_dock_subview());
+    var tree = try buildTree(arena, &model);
+    try testing.expect(findPopoverByContour(tree.root, .bridge_right) != null);
+    _ = try expectByText(tree.root, .menu_item, "Dock with another pane...");
+
+    // Morph in-place to Dock subview -> width target expands to 312 and shows directional dock controls.
+    main.update(&model, .pane_menu_show_dock, &fx);
+    try testing.expect(model.pane_menu_is_dock_subview());
+    try testing.expectApproxEqAbs(@as(f32, 312.0), model.morph.width_spring.target, 0.01);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .button, "Left");
+    _ = try expectByText(tree.root, .button, "Group");
+
+    // Back returns to root without closing the popover.
+    main.update(&model, .pane_menu_back_root, &fx);
+    try testing.expect(!model.pane_menu_is_dock_subview());
+    try testing.expectEqual(pane_id, model.pane_menu_pane_id);
+
+    // Open deduplicated More tools menu -> shows Operations/Access items (Scripts, Deploy, Keys, Agent).
+    main.update(&model, .{ .toggle_views_menu_for = pane_id }, &fx);
+    tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .menu_item, "Scripts");
+    _ = try expectByText(tree.root, .menu_item, "Deploy");
+    _ = try expectByText(tree.root, .menu_item, "Keys");
+    _ = try expectByText(tree.root, .menu_item, "Agent");
+}
+
+test "MorphGlass: Saved Workspace Frames save/load/delete and actionable Undo layout toast" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // Open two servers in Columns layout.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .{ .open_server = "2" }, &fx);
+    main.update(&model, .choose_layout_columns, &fx);
+    try testing.expect(model.layout_is_columns());
+    try testing.expect(model.toast_has_action());
+    try testing.expectEqualStrings("Undo", model.toast_action_label());
+
+    // Undo layout restores Balanced immediately via the toast action pill.
+    main.update(&model, .toast_trigger_action, &fx);
+    try testing.expect(model.layout_is_balanced());
+
+    // Switch to Focus and save a Frame through the layout popover's in-place Save Frame morph.
+    main.update(&model, .choose_layout_focus, &fx);
+    main.update(&model, .toggle_layout_menu, &fx);
+    main.update(&model, .open_save_frame_form, &fx);
+    try testing.expect(model.layout_menu_is_save_frame());
+    const tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .button, "Save frame");
+
+    model.frame_name_buffer.set("Prod Triage");
+    main.update(&model, .save_workspace_frame, &fx);
+    try testing.expectEqual(@as(usize, 1), model.saved_frame_rows().len);
+    try testing.expectEqualStrings("Prod Triage", model.saved_frame_rows()[0].name);
+
+    // Close second tab and change layout to Balanced, then restore the saved frame.
+    main.update(&model, .{ .close_tab = 1 }, &fx);
+    main.update(&model, .choose_layout_balanced, &fx);
+    try testing.expectEqual(@as(usize, 1), model.tabs_len);
+
+    main.update(&model, .{ .load_saved_frame = 0 }, &fx);
+    try testing.expectEqual(@as(usize, 2), model.tabs_len);
+    try testing.expect(model.layout_is_focus());
+
+    // Delete saved frame cleans up the list.
+    main.update(&model, .{ .delete_saved_frame = 0 }, &fx);
+    try testing.expect(model.saved_frames_empty());
+}
+
+test "MorphGlass: live fuzzy Command Palette filtering, Glass Look tokens, OS a11y, and zero-idle CPU settle" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Live fuzzy palette filtering shrinks height and ranks matching servers/actions.
+    main.update(&model, .{ .open_server = "1" }, &fx);
+    main.update(&model, .open_palette, &fx);
+    const full_height = model.palette_list_height();
+    main.update(&model, .{ .palette_edit = .{ .insert_text = "stag" } }, &fx);
+    try testing.expectEqual(@as(usize, 1), model.palette_server_rows().len);
+    try testing.expectEqualStrings("staging-db", model.palette_server_rows()[0].name);
+    try testing.expect(model.palette_list_height() < full_height);
+    const tree = try buildTree(arena, &model);
+    _ = try expectByText(tree.root, .list_item, "staging-db");
+    main.update(&model, .close_palette, &fx);
+
+    // 2. Glass Look material presets update localized popover blur tokens while preserving scrim = 0.
+    const liquid_tokens = app_module.appTokens(&model);
+    try testing.expectApproxEqAbs(@as(f32, 14.0), liquid_tokens.blur.md, 0.01);
+    try testing.expectEqual(@as(f32, 0.0), liquid_tokens.blur.scrim);
+
+    main.update(&model, .set_glass_look_frosted, &fx);
+    try testing.expect(model.glass_look_is_frosted());
+    const frosted_tokens = app_module.appTokens(&model);
+    try testing.expectApproxEqAbs(@as(f32, 28.0), frosted_tokens.blur.md, 0.01);
+    try testing.expectEqual(@as(f32, 0.0), frosted_tokens.blur.scrim);
+
+    main.update(&model, .set_glass_look_solid, &fx);
+    try testing.expect(model.glass_look_is_solid());
+    const solid_tokens = app_module.appTokens(&model);
+    try testing.expectEqual(@as(f32, 0.0), solid_tokens.blur.md);
+    try testing.expectEqual(@as(f32, 0.0), solid_tokens.blur.sm);
+
+    // 3. OS high_contrast forces solid glass; OS reduce_motion snaps springs instantaneously.
+    main.update(&model, .set_glass_look_liquid, &fx);
+    const a11y_ev = app_module.onAppearance(.{ .color_scheme = .dark, .reduce_motion = true, .high_contrast = true }) orelse return error.MissingAppearanceMsg;
+    main.update(&model, a11y_ev, &fx);
+    const hc_tokens = app_module.appTokens(&model);
+    try testing.expectEqual(@as(f32, 0.0), hc_tokens.blur.md);
+    main.update(&model, .toggle_top_drip, &fx);
+    try testing.expect(!model.morph.isAnimating());
+    main.update(&model, .close_morph_menu, &fx);
+
+    // 4. With reduce_motion off, springs settle cleanly and drain_timer_mode returns to idle (.off) once toast clears.
+    const normal_ev = app_module.onAppearance(.{ .color_scheme = .dark, .reduce_motion = false, .high_contrast = false }) orelse return error.MissingAppearanceMsg;
+    main.update(&model, normal_ev, &fx);
+    main.update(&model, .dismiss_toast, &fx);
+    main.update(&model, .toggle_top_drip, &fx);
+    try testing.expect(model.morph.isAnimating());
+
+    var ticks: usize = 0;
+    while (model.morph.needsFastTimer() and ticks < 120) : (ticks += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(!model.morph.needsFastTimer());
+    try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
+}
+
+fn findWidgetByKindWithBlur(widget: canvas.Widget, kind: canvas.WidgetKind, blur: canvas.BlurTokenRef) ?canvas.Widget {
+    if (widget.kind == kind and widget.backdrop_blur_token == blur) return widget;
+    for (widget.children) |child| {
+        if (findWidgetByKindWithBlur(child, kind, blur)) |found| return found;
+    }
+    return null;
+}
+
+test "MorphGlass whole-app: spring sidebar, Enter-to-run glass palette, glass dialogs/toast, and unified Look tokens" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var model = main.initialModel();
+    model.servers = &sample_servers;
+    var fx = Effects.init(arena);
+    fx.executor = .fake;
+
+    // 1. Sidebar glides smoothly via sidebar_spring while preserving logical sidebar_width target.
+    try testing.expectApproxEqAbs(@as(f32, 216.0), model.sidebar_animated_width(), 0.01);
+    main.update(&model, .toggle_sidebar, &fx);
+    try testing.expectApproxEqAbs(@as(f32, 60.0), model.sidebar_width(), 0.01);
+    try testing.expect(model.morph.isAnimating());
+    var steps: usize = 0;
+    while (model.morph.isAnimating() and steps < 120) : (steps += 1) {
+        main.update(&model, .{ .drain = .{ .key = 1, .outcome = .fired } }, &fx);
+    }
+    try testing.expect(!model.morph.isAnimating());
+    try testing.expectApproxEqAbs(@as(f32, 60.0), model.sidebar_animated_width(), 0.5);
+    try testing.expectEqual(app_module.DrainMode.off, model.drain_timer_mode);
+
+    // 2. Command Palette renders as a backdrop-blur="md" MorphGlass dialog, reports empty matches, and Enter/Run executes top match.
+    main.update(&model, .open_palette, &fx);
+    var tree = try buildTree(arena, &model);
+    try testing.expect(findWidgetByKindWithBlur(tree.root, .dialog, .md) != null);
+
+    main.update(&model, .{ .palette_edit = .{ .insert_text = "zzzznohit" } }, &fx);
+    try testing.expect(model.palette_no_matches());
+    main.update(&model, .{ .palette_edit = .clear }, &fx);
+    main.update(&model, .{ .palette_edit = .{ .insert_text = "stag" } }, &fx);
+    try testing.expect(!model.palette_no_matches());
+    main.update(&model, .palette_submit, &fx);
+    try testing.expect(!model.palette_open);
+    try testing.expectEqualStrings("2", model.selected);
+
+    // 3. Settings and Server Profile dialogs carry localized backdrop-blur="md", and toast floats as backdrop-blur="sm" card.
+    main.update(&model, .open_settings, &fx);
+    tree = try buildTree(arena, &model);
+    try testing.expect(findWidgetByKindWithBlur(tree.root, .dialog, .md) != null);
+    main.update(&model, .close_settings, &fx);
+
+    main.update(&model, .set_glass_look_frosted, &fx);
+    tree = try buildTree(arena, &model);
+    try testing.expect(findWidgetByKindWithBlur(tree.root, .card, .sm) != null);
+
+    // 4. Unified appTokens: dialogs stay invariant across hover/press, segmented controls use vibrant accent pills in glass looks and revert cleanly in Solid.
+    const glass_tokens = app_module.appTokens(&model);
+    try testing.expectEqual(glass_tokens.controls.dialog.background, glass_tokens.controls.dialog.hover_background);
+    try testing.expect(glass_tokens.controls.dialog.background.?.a < 1.0);
+    try testing.expectEqual(glass_tokens.colors.accent, glass_tokens.controls.segmented_control.active_background.?);
+    try testing.expectEqual(@as(f32, 0.0), glass_tokens.blur.scrim);
+
+    main.update(&model, .set_glass_look_solid, &fx);
+    const solid_tokens = app_module.appTokens(&model);
+    try testing.expectEqual(@as(f32, 1.0), solid_tokens.controls.dialog.background.?.a);
+    try testing.expectEqual(solid_tokens.colors.surface, solid_tokens.controls.segmented_control.active_background.?);
+}
+
+

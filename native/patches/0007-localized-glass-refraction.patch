@@ -1,0 +1,430 @@
+diff --git a/src/platform/macos/appkit_host.m b/src/platform/macos/appkit_host.m
+index 3b5b000..373a77e 100644
+--- a/src/platform/macos/appkit_host.m
++++ b/src/platform/macos/appkit_host.m
+@@ -646,6 +646,7 @@ static int NativeSdkCredentialStatus(OSStatus status, int missingCode) {
+  * guards the CPU backing). */
+ @property(nonatomic, strong) id<MTLRenderPipelineState> canvasCompositeBlendPipeline;
+ @property(nonatomic, strong) id<MTLRenderPipelineState> canvasCompositeOpaquePipeline;
++@property(nonatomic, strong) id<MTLRenderPipelineState> canvasCompositeGlassPipeline;
+ @property(nonatomic, strong) id<MTLTexture> canvasCompositeFlatTexture;
+ @property(nonatomic, assign) BOOL canvasTextureRenderable;
+ @property(nonatomic, assign) BOOL canvasCompositeContentValid;
+@@ -4443,6 +4444,40 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+         @"  int2 texel = pixel - int2(u.rect_origin) + int2(u.tex_origin);\n"
+         @"  texel = clamp(texel, int2(0), int2(int(quad_texture.get_width()) - 1, int(quad_texture.get_height()) - 1));\n"
+         @"  return quad_texture.read(uint2(texel));\n"
++        @"}\n"
++        @"fragment float4 native_sdk_liquid_glass_fragment(NativeSdkCompositeVertexOut in [[stage_in]], constant NativeSdkCompositeUniforms &u [[buffer(0)]], texture2d<float, access::read> backdrop [[texture(0)]]) {\n"
++        @"  int2 max_coord = int2(int(backdrop.get_width()) - 1, int(backdrop.get_height()) - 1);\n"
++        @"  float2 local = in.position.xy - u.rect_origin;\n"
++        @"  float2 base_tex = local + u.tex_origin;\n"
++        @"  float radius = max(1.0, u.color.x);\n"
++        @"  float opacity = clamp(u.color.y, 0.0, 1.0);\n"
++        @"  float sat = max(1.0, u.color.z);\n"
++        @"  float rim_w = max(1.0, u.color.w);\n"
++        @"  float d_edge = min(min(local.x, u.rect_size.x - local.x), min(local.y, u.rect_size.y - local.y));\n"
++        @"  float rim_factor = 1.0 - smoothstep(0.0, rim_w, d_edge);\n"
++        @"  float2 center_dir = normalize((local - u.rect_size * 0.5) + float2(1e-4, 1e-4));\n"
++        @"  float2 refracted = base_tex + center_dir * (rim_factor * rim_w * 0.45);\n"
++        @"  int2 c0 = clamp(int2(round(refracted)), int2(0), max_coord);\n"
++        @"  float4 original = backdrop.read(uint2(clamp(int2(round(base_tex)), int2(0), max_coord)));\n"
++        @"  float4 acc = backdrop.read(uint2(c0)) * 0.16;\n"
++        @"  float r1 = radius * 0.45;\n"
++        @"  float r2 = radius * 0.92;\n"
++        @"  const float2 dirs[8] = {\n"
++        @"    float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0),\n"
++        @"    float2(0.7071, 0.7071), float2(-0.7071, 0.7071), float2(0.7071, -0.7071), float2(-0.7071, -0.7071)\n"
++        @"  };\n"
++        @"  for (int i = 0; i < 8; i++) {\n"
++        @"    int2 p1 = clamp(int2(round(refracted + dirs[i] * r1)), int2(0), max_coord);\n"
++        @"    int2 p2 = clamp(int2(round(refracted + dirs[i] * r2)), int2(0), max_coord);\n"
++        @"    acc += backdrop.read(uint2(p1)) * 0.065;\n"
++        @"    acc += backdrop.read(uint2(p2)) * 0.04;\n"
++        @"  }\n"
++        @"  float3 rgb = acc.rgb;\n"
++        @"  float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
++        @"  rgb = clamp(mix(float3(luma), rgb, sat), 0.0, 1.0);\n"
++        @"  rgb = clamp(rgb * (1.0 + rim_factor * 0.08), 0.0, 1.0);\n"
++        @"  float4 glass = float4(rgb, acc.a);\n"
++        @"  return mix(original, glass, opacity);\n"
+         @"}\n";
+ 
+     NSError *libraryError = nil;
+@@ -4450,6 +4485,7 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+     if (!library) return NO;
+     id<MTLFunction> vertexFunction = [library newFunctionWithName:@"native_sdk_composite_vertex"];
+     id<MTLFunction> fragmentFunction = [library newFunctionWithName:@"native_sdk_composite_fragment"];
++    id<MTLFunction> glassFragmentFunction = [library newFunctionWithName:@"native_sdk_liquid_glass_fragment"];
+     if (!vertexFunction || !fragmentFunction) return NO;
+ 
+     MTLRenderPipelineDescriptor *blendDescriptor = [[MTLRenderPipelineDescriptor alloc] init];
+@@ -4477,6 +4513,17 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+     id<MTLRenderPipelineState> opaquePipeline = [self.device newRenderPipelineStateWithDescriptor:opaqueDescriptor error:&pipelineError];
+     if (!opaquePipeline) return NO;
+ 
++    id<MTLRenderPipelineState> glassPipeline = nil;
++    if (glassFragmentFunction) {
++        MTLRenderPipelineDescriptor *glassDescriptor = [[MTLRenderPipelineDescriptor alloc] init];
++        glassDescriptor.label = @"native-sdk liquid glass";
++        glassDescriptor.vertexFunction = vertexFunction;
++        glassDescriptor.fragmentFunction = glassFragmentFunction;
++        glassDescriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
++        glassDescriptor.colorAttachments[0].blendingEnabled = NO;
++        glassPipeline = [self.device newRenderPipelineStateWithDescriptor:glassDescriptor error:&pipelineError];
++    }
++
+     MTLTextureDescriptor *flatDescriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+     flatDescriptor.usage = MTLTextureUsageShaderRead;
+     flatDescriptor.storageMode = MTLStorageModeShared;
+@@ -4487,6 +4534,7 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+ 
+     self.canvasCompositeBlendPipeline = blendPipeline;
+     self.canvasCompositeOpaquePipeline = opaquePipeline;
++    self.canvasCompositeGlassPipeline = glassPipeline;
+     self.canvasCompositeFlatTexture = flatTexture;
+     return YES;
+ }
+@@ -4813,7 +4861,75 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+         NativeSdkCompositeOp *op = &ops[index];
+         if (op->type == 0) continue;
+         if (op->type == 3) {
+-            /* Blur sandwich: flush the pass, read the target back, run
++            NSDictionary *command = NativeSdkPacketDictionary(commands[op->commandIndex]);
++            NSDictionary *effect = NativeSdkPacketDictionary(command[@"effect"]);
++            CGFloat opacity = fmax(0.0, fmin(1.0, NativeSdkPacketNumber(command[@"opacity"], 1)));
++            CGFloat normalizedScale = scale > 0 ? scale : 1.0;
++            NSUInteger blurRadiusPx = (NSUInteger)llround(fmax(0.0, NativeSdkPacketNumber(effect[@"radius"], 0) * normalizedScale));
++            blurRadiusPx = MIN(blurRadiusPx, (NSUInteger)48);
++
++            /* Fast GPU Liquid Glass path: blit only the localized padded backdrop
++             * region within the same command buffer (no CPU wait/readback and no
++             * full-screen temporary buffer), then apply Kawase blur + chroma boost
++             * + perimeter refraction in Metal. */
++            if (self.canvasCompositeGlassPipeline && !command[@"transform"] && blurRadiusPx > 0) {
++                const NSUInteger pad = MIN(blurRadiusPx, (NSUInteger)32);
++                const NSUInteger srcX = (NSUInteger)op->pxX > pad ? (NSUInteger)op->pxX - pad : 0;
++                const NSUInteger srcY = (NSUInteger)op->pxY > pad ? (NSUInteger)op->pxY - pad : 0;
++                const NSUInteger srcMaxX = MIN(pixelWidth, (NSUInteger)(op->pxX + op->pxW) + pad);
++                const NSUInteger srcMaxY = MIN(pixelHeight, (NSUInteger)(op->pxY + op->pxH) + pad);
++                const NSUInteger copyW = srcMaxX > srcX ? srcMaxX - srcX : 0;
++                const NSUInteger copyH = srcMaxY > srcY ? srcMaxY - srcY : 0;
++                if (copyW > 0 && copyH > 0) {
++                    MTLTextureDescriptor *backdropDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:copyW height:copyH mipmapped:NO];
++                    backdropDesc.usage = MTLTextureUsageShaderRead;
++                    backdropDesc.storageMode = MTLStorageModePrivate;
++                    id<MTLTexture> backdropTex = [self.device newTextureWithDescriptor:backdropDesc];
++                    if (backdropTex) {
++                        [opTextures addObject:backdropTex];
++                        [encoder endEncoding];
++                        encoder = nil;
++                        id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
++                        if (blit) {
++                            [blit copyFromTexture:target
++                                      sourceSlice:0
++                                      sourceLevel:0
++                                     sourceOrigin:MTLOriginMake(srcX, srcY, 0)
++                                       sourceSize:MTLSizeMake(copyW, copyH, 1)
++                                        toTexture:backdropTex
++                                 destinationSlice:0
++                                 destinationLevel:0
++                                destinationOrigin:MTLOriginMake(0, 0, 0)];
++                            [blit endEncoding];
++                            MTLRenderPassDescriptor *resumeGlass = [MTLRenderPassDescriptor renderPassDescriptor];
++                            resumeGlass.colorAttachments[0].texture = target;
++                            resumeGlass.colorAttachments[0].loadAction = MTLLoadActionLoad;
++                            resumeGlass.colorAttachments[0].storeAction = MTLStoreActionStore;
++                            encoder = [commandBuffer renderCommandEncoderWithDescriptor:resumeGlass];
++                            if (encoder) {
++                                mutated = YES;
++                                [encoder setRenderPipelineState:self.canvasCompositeGlassPipeline];
++                                currentPipeline = self.canvasCompositeGlassPipeline;
++                                self.canvasTraceBindCount += 1;
++                                [encoder setScissorRect:fullScissor];
++                                const float glassParams[4] = {
++                                    (float)blurRadiusPx,
++                                    (float)opacity,
++                                    1.45f,
++                                    (float)(5.0 * normalizedScale),
++                                };
++                                NativeSdkCompositeEncodeQuad(encoder, pixelWidth, pixelHeight, op->pxX, op->pxY, op->pxW, op->pxH, op->pxX - (float)srcX, op->pxY - (float)srcY, glassParams, YES, backdropTex);
++                                self.canvasTraceQuadCount += 1;
++                                continue;
++                            }
++                        }
++                        failed = YES;
++                        break;
++                    }
++                }
++            }
++
++            /* CPU fallback blur sandwich: flush the pass, read the target back, run
+              * the vImage Gaussian approximation on the readback, upload the
+              * blurred rect, and continue compositing above it. */
+             [encoder endEncoding];
+@@ -4821,14 +4937,11 @@ static BOOL NativeSdkCompositeBlurWriteRegion(NSDictionary *command, CGFloat sca
+             [commandBuffer commit];
+             [commandBuffer waitUntilCompleted];
+             mutated = YES;
+-            NSDictionary *command = NativeSdkPacketDictionary(commands[op->commandIndex]);
+             NSMutableData *readback = [NSMutableData dataWithLength:pixelWidth * pixelHeight * 4];
+             CGContextRef bitmap = readback ? CGBitmapContextCreate(readback.mutableBytes, pixelWidth, pixelHeight, 8, pixelWidth * 4, self.canvasColorSpace, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
+             id<MTLTexture> blurTexture = nil;
+             if (bitmap) {
+                 [target getBytes:readback.mutableBytes bytesPerRow:pixelWidth * 4 fromRegion:MTLRegionMake2D(0, 0, pixelWidth, pixelHeight) mipmapLevel:0];
+-                NSDictionary *effect = NativeSdkPacketDictionary(command[@"effect"]);
+-                CGFloat opacity = fmax(0.0, fmin(1.0, NativeSdkPacketNumber(command[@"opacity"], 1)));
+                 BOOL hasEffectiveClip = hasScissor;
+                 NSRect effectiveClip = scissorRect;
+                 NSArray *clipArray = NativeSdkPacketArray(command[@"clip"], 4);
+diff --git a/src/platform/windows/gpu_surface_renderer.cpp b/src/platform/windows/gpu_surface_renderer.cpp
+index f583453..e729d71 100644
+--- a/src/platform/windows/gpu_surface_renderer.cpp
++++ b/src/platform/windows/gpu_surface_renderer.cpp
+@@ -1806,6 +1806,43 @@ private:
+                         D2D1::RectF(0, 0, target.width, target.height), sample_brush);
+                 }
+             }
++
++            /* Localized Liquid Glass perimeter refraction + directional sheen
++             * matching the macOS Metal and Linux live pixel shaders. */
++            const float rim = std::min(6.0f, std::min(target.width, target.height) * 0.25f);
++            if (rim >= 1.0f && radius > 0.0f) {
++                const float shift = rim * 0.45f;
++                sample_brush->SetOpacity(0.32f);
++                // Top bevel: refract slightly upward.
++                sample_brush->SetTransform(D2D1::Matrix3x2F::Translation(-target.x, -(target.y - shift)));
++                temporary->FillRectangle(D2D1::RectF(0, 0, target.width, rim), sample_brush);
++                // Bottom bevel: refract slightly downward.
++                sample_brush->SetTransform(D2D1::Matrix3x2F::Translation(-target.x, -(target.y + shift)));
++                temporary->FillRectangle(D2D1::RectF(0, target.height - rim, target.width, target.height), sample_brush);
++                // Left bevel: refract slightly leftward.
++                sample_brush->SetTransform(D2D1::Matrix3x2F::Translation(-(target.x - shift), -target.y));
++                temporary->FillRectangle(D2D1::RectF(0, rim, rim, target.height - rim), sample_brush);
++                // Right bevel: refract slightly rightward.
++                sample_brush->SetTransform(D2D1::Matrix3x2F::Translation(-(target.x + shift), -target.y));
++                temporary->FillRectangle(D2D1::RectF(target.width - rim, rim, target.width, target.height - rim), sample_brush);
++
++                D2D1_GRADIENT_STOP sheen_stops[3] = {
++                    {0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f)},
++                    {0.48f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.0f)},
++                    {1.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.05f)},
++                };
++                ID2D1GradientStopCollection *stop_collection = nullptr;
++                ID2D1LinearGradientBrush *sheen_brush = nullptr;
++                if (SUCCEEDED(temporary->CreateGradientStopCollection(sheen_stops, 3, &stop_collection)) && stop_collection) {
++                    const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES grad_props = D2D1::LinearGradientBrushProperties(
++                        D2D1::Point2F(0, 0), D2D1::Point2F(target.width, target.height));
++                    if (SUCCEEDED(temporary->CreateLinearGradientBrush(grad_props, stop_collection, &sheen_brush)) && sheen_brush) {
++                        temporary->FillRectangle(D2D1::RectF(0, 0, target.width, target.height), sheen_brush);
++                    }
++                }
++                releaseCom(sheen_brush);
++                releaseCom(stop_collection);
++            }
+         }
+         const HRESULT draw_result = temporary->EndDraw();
+         if (SUCCEEDED(result)) result = draw_result;
+diff --git a/src/primitives/canvas/reference.zig b/src/primitives/canvas/reference.zig
+index adc25f6..a9b03e8 100644
+--- a/src/primitives/canvas/reference.zig
++++ b/src/primitives/canvas/reference.zig
+@@ -695,22 +695,65 @@ pub const ReferenceRenderSurface = struct {
+ 
+     fn drawBlur(self: ReferenceRenderSurface, command: RenderCommand, value: Blur, draw_bounds: geometry.RectF) Error!void {
+         const scratch = self.scratch orelse return error.ReferenceRenderUnsupportedCommand;
+-        const radius = nonNegative(value.radius) * referenceTransformScale(command.transform);
++        const scale = referenceTransformScale(command.transform);
++        const radius = nonNegative(value.radius) * scale;
+         if (radius <= 0) return;
+ 
+         const pixel_rect = referencePixelRect(draw_bounds, self.width, self.height) orelse return;
+         const kernel_radius: i64 = @intCast(@max(1, referenceCeil(radius)));
++        const live_glass = self.composite_presentation_images;
+ 
+         // Render memo: the blur is the renderer's most expensive command
+         // — an O(kernel²) Gaussian gather per output pixel over what is
+         // usually the whole viewport (the modal scrim). Its inputs are
+         // the source rows within a kernel-radius apron of the rect (the
+         // mix's destination pixels lie inside that region too), so the
+-        // apron rows join the key.
+-        const probe = self.memoProbe(pixel_rect, @intCast(kernel_radius), referenceMemoParamsHash(4, command, value));
++        // apron rows join the key. Live pixel hosts (Linux/mobile) opt into
++        // the fast 17-tap Kawase + perimeter refraction + chroma lift pass
++        // under a separate memo tag so deterministic goldens stay untouched.
++        const memo_tag: u8 = if (live_glass) 5 else 4;
++        const probe = self.memoProbe(pixel_rect, @intCast(kernel_radius), referenceMemoParamsHash(memo_tag, command, value));
+         if (self.memoReplay(probe, pixel_rect)) return;
+ 
+         @memcpy(scratch[0..self.pixels.len], self.pixels);
++        if (live_glass) {
++            const rim_width = @max(1.0, 5.0 * scale);
++            var y = pixel_rect.y;
++            while (y < pixel_rect.y + pixel_rect.height) : (y += 1) {
++                var x = pixel_rect.x;
++                while (x < pixel_rect.x + pixel_rect.width) : (x += 1) {
++                    const glass = reference_blur.referenceLiquidGlassSample(
++                        scratch,
++                        self.width,
++                        self.height,
++                        x,
++                        y,
++                        pixel_rect.x,
++                        pixel_rect.y,
++                        pixel_rect.width,
++                        pixel_rect.height,
++                        radius,
++                        rim_width,
++                        1.45,
++                    );
++                    const index = (y * self.width + x) * 4;
++                    const dst = [4]u8{
++                        self.pixels[index + 0],
++                        self.pixels[index + 1],
++                        self.pixels[index + 2],
++                        self.pixels[index + 3],
++                    };
++                    const out = referenceMixRgba8(dst, glass, command.opacity);
++                    self.pixels[index + 0] = out[0];
++                    self.pixels[index + 1] = out[1];
++                    self.pixels[index + 2] = out[2];
++                    self.pixels[index + 3] = out[3];
++                }
++            }
++            self.memoStore(probe, pixel_rect);
++            return;
++        }
++
+         const kernel_width: usize = @intCast(kernel_radius * 2 + 1);
+         const kernel_sample_count = kernel_width * kernel_width;
+         var kernel_storage: [max_reference_blur_kernel_samples]f32 = undefined;
+diff --git a/src/primitives/canvas/reference_blur.zig b/src/primitives/canvas/reference_blur.zig
+index 41363b7..6ed0947 100644
+--- a/src/primitives/canvas/reference_blur.zig
++++ b/src/primitives/canvas/reference_blur.zig
+@@ -102,3 +102,125 @@ fn referenceBlurWeight(dx: i64, dy: i64, radius: f32) f32 {
+ fn colorChannelToByte(value: f32) u8 {
+     return @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255.0));
+ }
++
++fn sampleClampedRgba(source: []const u8, width: usize, height: usize, fx: f32, fy: f32) [4]f32 {
++    const max_x: f32 = @floatFromInt(width - 1);
++    const max_y: f32 = @floatFromInt(height - 1);
++    const sx: usize = @intFromFloat(@round(std.math.clamp(fx, 0.0, max_x)));
++    const sy: usize = @intFromFloat(@round(std.math.clamp(fy, 0.0, max_y)));
++    const idx = (sy * width + sx) * 4;
++    return .{
++        @as(f32, @floatFromInt(source[idx + 0])) / 255.0,
++        @as(f32, @floatFromInt(source[idx + 1])) / 255.0,
++        @as(f32, @floatFromInt(source[idx + 2])) / 255.0,
++        @as(f32, @floatFromInt(source[idx + 3])) / 255.0,
++    };
++}
++
++/// Fast 17-tap dual-ring Kawase blur with perimeter SDF edge refraction and
++/// chroma saturation lift, matching macOS Metal `native_sdk_liquid_glass_fragment`
++/// for live Linux/mobile presentation surfaces.
++pub fn referenceLiquidGlassSample(
++    source: []const u8,
++    width: usize,
++    height: usize,
++    x: usize,
++    y: usize,
++    rect_x: usize,
++    rect_y: usize,
++    rect_w: usize,
++    rect_h: usize,
++    radius: f32,
++    rim_width: f32,
++    saturation: f32,
++) [4]u8 {
++    if (width == 0 or height == 0 or rect_w == 0 or rect_h == 0) return .{ 0, 0, 0, 0 };
++
++    const rw: f32 = @floatFromInt(rect_w);
++    const rh: f32 = @floatFromInt(rect_h);
++    const lx: f32 = @floatFromInt(x -| rect_x);
++    const ly: f32 = @floatFromInt(y -| rect_y);
++    const rim_w = @max(1.0, rim_width);
++
++    const d_edge = @min(@min(lx, @max(0.0, rw - 1.0 - lx)), @min(ly, @max(0.0, rh - 1.0 - ly)));
++    const t = std.math.clamp(d_edge / rim_w, 0.0, 1.0);
++    const smooth = t * t * (3.0 - 2.0 * t);
++    const rim_factor = 1.0 - smooth;
++
++    const dx_center = lx - rw * 0.5 + 1e-4;
++    const dy_center = ly - rh * 0.5 + 1e-4;
++    const inv_len = 1.0 / @sqrt(dx_center * dx_center + dy_center * dy_center);
++    const refract_dist = rim_factor * rim_w * 0.45;
++    const ref_x = @as(f32, @floatFromInt(x)) + dx_center * inv_len * refract_dist;
++    const ref_y = @as(f32, @floatFromInt(y)) + dy_center * inv_len * refract_dist;
++
++    const r = @max(1.0, @min(radius, 48.0));
++    const r1 = r * 0.45;
++    const r2 = r * 0.92;
++    const dirs = [_][2]f32{
++        .{ 1.0, 0.0 },
++        .{ -1.0, 0.0 },
++        .{ 0.0, 1.0 },
++        .{ 0.0, -1.0 },
++        .{ 0.70710678, 0.70710678 },
++        .{ -0.70710678, 0.70710678 },
++        .{ 0.70710678, -0.70710678 },
++        .{ -0.70710678, -0.70710678 },
++    };
++
++    const c0 = sampleClampedRgba(source, width, height, ref_x, ref_y);
++    var acc = [4]f32{ c0[0] * 0.16, c0[1] * 0.16, c0[2] * 0.16, c0[3] * 0.16 };
++    for (dirs) |dir| {
++        const s1 = sampleClampedRgba(source, width, height, ref_x + dir[0] * r1, ref_y + dir[1] * r1);
++        const s2 = sampleClampedRgba(source, width, height, ref_x + dir[0] * r2, ref_y + dir[1] * r2);
++        inline for (0..4) |c| {
++            acc[c] += s1[c] * 0.065 + s2[c] * 0.04;
++        }
++    }
++
++    const sat = @max(1.0, saturation);
++    const luma = acc[0] * 0.2126 + acc[1] * 0.7152 + acc[2] * 0.0722;
++    const rim_lift = 1.0 + rim_factor * 0.08;
++    const out_r = std.math.clamp((luma + (acc[0] - luma) * sat) * rim_lift, 0.0, 1.0);
++    const out_g = std.math.clamp((luma + (acc[1] - luma) * sat) * rim_lift, 0.0, 1.0);
++    const out_b = std.math.clamp((luma + (acc[2] - luma) * sat) * rim_lift, 0.0, 1.0);
++    return .{
++        colorChannelToByte(out_r),
++        colorChannelToByte(out_g),
++        colorChannelToByte(out_b),
++        colorChannelToByte(acc[3]),
++    };
++}
++
++test "referenceLiquidGlassSample boosts chroma saturation and refracts perimeter pixels cleanly" {
++    const w: usize = 24;
++    const h: usize = 24;
++    var pixels: [w * h * 4]u8 = undefined;
++    // Left half blue-ish, right half muted green-ish so interior saturation and perimeter refraction are measurable.
++    for (0..h) |py| {
++        for (0..w) |px| {
++            const idx = (py * w + px) * 4;
++            if (px < 12) {
++                pixels[idx + 0] = 70;
++                pixels[idx + 1] = 110;
++                pixels[idx + 2] = 180;
++                pixels[idx + 3] = 255;
++            } else {
++                pixels[idx + 0] = 80;
++                pixels[idx + 1] = 150;
++                pixels[idx + 2] = 100;
++                pixels[idx + 3] = 255;
++            }
++        }
++    }
++
++    // Center pixel inside uniform blue patch (x=4, y=12) should get chroma-boosted (blue rises vs red).
++    const boosted = referenceLiquidGlassSample(&pixels, w, h, 4, 12, 0, 0, w, h, 4.0, 5.0, 1.45);
++    const unboosted = referenceLiquidGlassSample(&pixels, w, h, 4, 12, 0, 0, w, h, 4.0, 5.0, 1.0);
++    try std.testing.expect(boosted[2] > unboosted[2]);
++    try std.testing.expect(boosted[0] < unboosted[0]);
++
++    // Perimeter pixel (x=0, y=12) receives subtle rim highlight lift vs neutral interior.
++    const edge_px = referenceLiquidGlassSample(&pixels, w, h, 0, 12, 0, 0, w, h, 4.0, 5.0, 1.0);
++    try std.testing.expect(edge_px[2] > unboosted[2]);
++}
