@@ -300,6 +300,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
         run: gh release upload "$RELEASE_TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+      # Releases are created as drafts so "latest" download links never point at
+      # a release without files. Scoop and Winget need the public URLs, so this
+      # comes before them. Re-runs leave a published release as it is.
+      - name: Publish the release now that its packages are attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$is_draft" = "true" ]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          fi
       - name: Update Scoop bucket manifest on main
         continue-on-error: true
         env:
