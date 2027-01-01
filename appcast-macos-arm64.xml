@@ -2,31 +2,24 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
-        <title>oars-0.9.0-macos-ReleaseFast</title>
+        <title>oars-0.9.1-macos-ReleaseFast</title>
         <item>
-            <title>0.9.0</title>
-            <pubDate>Thu, 31 Dec 2026 15:07:58 +0000</pubDate>
-            <sparkle:version>0.9.0</sparkle:version>
-            <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
+            <title>0.9.1</title>
+            <pubDate>Fri, 01 Jan 2027 19:16:03 +0000</pubDate>
+            <sparkle:version>0.9.1</sparkle:version>
+            <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="plain-text"><![CDATA[Added
+            <description sparkle:format="plain-text"><![CDATA[Fixed
 
-* native: full desktop feature parity, Exa Phase 1/2, Liquid Glass UI, and CPU/RAM optimization (#25) (4db2493)
-* website: add TryMacApps badge for directory listing (#20) (7795b6e)
-* website: add Vercel Web Analytics (#23) (810f2e9)
-* website: redesign landing page with Swell layout and brass accent (#24) (94a3fcc)
-* website: track and display release download counts (#22) (147d693)
-
-
-Fixed
-
-* ci: build cached native CLI with baseline CPU instructions (a2f04b2)
-* ci: serialize macos-26 jobs and deflake LogsTab integration tests (a21b143)]]></description>
-            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.9.0/oars-v0.9.0-macos.zip" length="4991853" type="application/octet-stream" sparkle:edSignature="caKvEnMu1Ph023iHjqP+WGfgiWVMjctUWhA8oRXysaNSgZsDvjNuqAEXSaQDkiVuWhzIhZDWd5hul5ger952Bg=="></enclosure>
+* ci: wait for the first frame in the Linux smoke check (#31) (c2318b7)
+* native: avoid use-after-free when starting a broadcast (#28) (08df943)
+* native: resolve rclone config under $HOME for backup commands (#27) (a33f445)
+* native: support Ed25519 host keys and multi-line text in lists (#30) (2f309da)]]></description>
+            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.9.1/oars-v0.9.1-macos.zip" length="4991854" type="application/octet-stream" sparkle:edSignature="ibftgoNKmZ6D4/cMTncBSUU6BZJGrb0eH1pkcmroPt/XIX0jkCwBz2D7UlxYCax33BA9b+PiTp8c9YRTvLaQDQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: djggBHXynexo0KcV6ORNN8nC8F/TtxEmbSIjTMUdZYP+NQngpwZuwpoUXqDFpZ6F/mx9cY5ly4og6sXOKWORBA==
-length: 1783
+edSignature: TOSPn30YpTkzrKn/jXSAZM8RUFMiUS22r2fj211C8N/5nxvOoZbW68/TicZUF79cioPJPqfN3fqK4pZi/V2dCg==
+length: 1544
 -->
