@@ -139,19 +139,38 @@ jobs:
           else
             file app/native/zig-out/bin/oars-native | grep -E 'ELF 64-bit.*(aarch64|ARM aarch64)'
           fi
-          smoke_status=0
+          # Slow runners can need more than a few seconds for a cold start, so
+          # wait for the first frame instead of checking after a fixed delay.
+          smoke_log=/tmp/oars-native-linux-smoke.log
+          : >"$smoke_log"
           GTK_A11Y=none GSK_RENDERER=cairo OARS_NATIVE_DATA_DIR=/tmp/oars-native-linux-smoke \
-            timeout 5s dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" \
+            timeout 60s dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" \
             app/native/zig-out/bin/oars-native \
-            >/tmp/oars-native-linux-smoke.log 2>&1 || smoke_status=$?
+            >"$smoke_log" 2>&1 &
+          smoke_pid=$!
+          smoke_start=$SECONDS
+          while kill -0 "$smoke_pid" 2>/dev/null && ! grep -q "gpu_surface_frame" "$smoke_log"; do
+            sleep 0.5
+          done
+          if grep -q "gpu_surface_frame" "$smoke_log"; then
+            echo "First frame after $((SECONDS - smoke_start))s"
+            # Keep it running briefly to catch a crash right after the first frame.
+            sleep 3
+          fi
+          smoke_status=0
+          if kill "$smoke_pid" 2>/dev/null; then
+            wait "$smoke_pid" || true
+          else
+            wait "$smoke_pid" || smoke_status=$?
+          fi
           if [ "$smoke_status" -ne 0 ] && [ "$smoke_status" -ne 124 ]; then
             echo "Linux smoke check exited unexpectedly with status $smoke_status" >&2
-            cat /tmp/oars-native-linux-smoke.log >&2 || true
+            cat "$smoke_log" >&2 || true
             exit "$smoke_status"
           fi
-          if ! grep -q "gpu_surface_frame" /tmp/oars-native-linux-smoke.log; then
-            echo "Linux smoke check did not emit gpu_surface_frame" >&2
-            cat /tmp/oars-native-linux-smoke.log >&2 || true
+          if ! grep -q "gpu_surface_frame" "$smoke_log"; then
+            echo "Linux smoke check did not emit gpu_surface_frame within 60s" >&2
+            cat "$smoke_log" >&2 || true
             exit 1
           fi
           (
