@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.1](https://github.com/onyedikachi-david/oars/compare/v0.9.0...v0.9.1) (2027-01-01)
+
+
+### Fixed
+
+* **ci:** wait for the first frame in the Linux smoke check ([#31](https://github.com/onyedikachi-david/oars/issues/31)) ([c2318b7](https://github.com/onyedikachi-david/oars/commit/c2318b765785a5d2b79c8dc8afe66617f6547907))
+* **native:** avoid use-after-free when starting a broadcast ([#28](https://github.com/onyedikachi-david/oars/issues/28)) ([08df943](https://github.com/onyedikachi-david/oars/commit/08df943fd6d31c0d3231b1a1dc79792c70a547de))
+* **native:** resolve rclone config under $HOME for backup commands ([#27](https://github.com/onyedikachi-david/oars/issues/27)) ([a33f445](https://github.com/onyedikachi-david/oars/commit/a33f44521f9f746980de82538e21137f22f10716))
+* **native:** support Ed25519 host keys and multi-line text in lists ([#30](https://github.com/onyedikachi-david/oars/issues/30)) ([2f309da](https://github.com/onyedikachi-david/oars/commit/2f309da4e81096a8dc58cf0062fa33eec137f5f8))
+
 ## [0.9.0](https://github.com/onyedikachi-david/oars/compare/v0.8.0...v0.9.0) (2026-12-31)
 
 
