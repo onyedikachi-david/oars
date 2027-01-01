@@ -261,7 +261,10 @@ pub const max_runs: usize = 200;
 pub const history_retention_days: i64 = 90;
 pub const history_log_cap: usize = 200 * 1024;
 pub const remote_config_dir = ".config/oars";
-pub const remote_config_path = "~/.config/oars/rclone.conf";
+/// The remote rclone config as a ready-made shell word. `$HOME` sits inside
+/// double quotes so the remote shell expands it without word splitting; never
+/// pass this through `shellquote.quote`, which would make it literal.
+pub const remote_config_shell_word = "\"$HOME/" ++ remote_config_dir ++ "/rclone.conf\"";
 pub const state_dir = "~/.local/state/oars/backups";
 pub const max_manual_runs_per_server: usize = 1;
 pub const max_id_len: usize = 128;
