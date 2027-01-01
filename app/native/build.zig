@@ -75,6 +75,8 @@ fn coreModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         mod.addCMacro("_WIN32", "1");
     }
     mod.addCMacro("LIBSSH2_MBEDTLS", "1");
+    // Ed25519 host keys, verified by ed25519Verify in src/core/ssh.zig.
+    mod.addCMacro("OARS_ED25519_HOSTKEY", "1");
     mod.addCMacro("HAVE_CONFIG_H", "1");
     mod.addCSourceFiles(.{
         .root = b.path("../../third_party/mbedtls/library"),

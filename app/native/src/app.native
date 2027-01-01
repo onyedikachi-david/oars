@@ -763,7 +763,7 @@
                               </row>
                               <if test="{selected_script_present}">
                                 <column background="surface_subtle" border-color="border" radius="lg" padding="12">
-                                  <text foreground="text_muted">{selected_script_body}</text>
+                                  <text foreground="text_muted" wrap="true">{selected_script_body}</text>
                                 </column>
                               </if>
                             </column>
@@ -2645,7 +2645,7 @@
                             <text foreground="text_muted">{selected_script_desc}</text>
                             <if test="{selected_script_present}">
                               <column background="surface_subtle" border-color="border" radius="lg" padding="12">
-                                <text>{selected_script_body}</text>
+                                <text wrap="true">{selected_script_body}</text>
                               </column>
                             </if>
                           </column>
@@ -3655,7 +3655,7 @@
         <spacer height="22" />
         <row gap="8" cross="center">
           <icon name="alert" width="16" height="16" foreground="warning" />
-          <text grow="1" size="sm" foreground="text_muted" wrap="true">Check this fingerprint against the server through a trusted channel before connecting.</text>
+          <text grow="1" size="sm" foreground="text_muted" wrap="true">Check this fingerprint through a trusted channel before connecting.</text>
         </row>
         <separator />
         <row gap="10">

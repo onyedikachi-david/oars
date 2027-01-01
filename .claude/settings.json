@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "noemuch": {
+      "source": {
+        "source": "github",
+        "repo": "noemuch/skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "grounded@noemuch": true
+  }
+}

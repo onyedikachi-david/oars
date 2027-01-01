@@ -48,6 +48,7 @@ pub fn initGlobal() void {
     lockSpin(&init_global_mutex);
     defer init_global_mutex.unlock();
     if (init_global_done.load(.acquire)) return;
+    oars_ed25519_verify = &ed25519Verify;
     _ = c.libssh2_init(0);
     init_global_done.store(true, .release);
 }
@@ -280,6 +281,7 @@ pub const Session = struct {
     }
 
     fn handshake(self: *Session, io: std.Io, deadline: i128) Error!void {
+        initGlobal();
         self.raw = c.libssh2_session_init_ex(null, null, null, null) orelse {
             return error.Protocol;
         };
@@ -626,6 +628,18 @@ pub const Session = struct {
         c.libssh2_exit();
     }
 };
+
+/// Verifies an Ed25519 host key signature for the vendored libssh2, whose
+/// mbedTLS backend has no Ed25519 (hostkey.c, OARS_ED25519_HOSTKEY). Returns 0
+/// only for a valid signature; libssh2 aborts the handshake on anything else.
+pub fn ed25519Verify(sig: [*c]const u8, message: [*c]const u8, message_len: usize, key: [*c]const u8) callconv(.c) c_int {
+    const Ed25519 = std.crypto.sign.Ed25519;
+    const public_key = Ed25519.PublicKey.fromBytes(key[0..32].*) catch return -1;
+    Ed25519.Signature.fromBytes(sig[0..64].*).verify(message[0..message_len], public_key) catch return -1;
+    return 0;
+}
+
+extern var oars_ed25519_verify: ?*const @TypeOf(ed25519Verify);
 
 pub const HostKeyAlgorithm = enum {
     rsa,
