@@ -8083,6 +8083,25 @@ fn singleLinePreview(text: []const u8, max_len: usize) []const u8 {
     return line[0..@min(line.len, max_len)];
 }
 
+/// Text for a one-line row: every run of whitespace and control bytes becomes
+/// one space. A line break would otherwise draw over the lines below the row.
+fn dupeSingleLine(alloc: std.mem.Allocator, text: []const u8) []u8 {
+    const out = alloc.alloc(u8, text.len) catch return &.{};
+    var len: usize = 0;
+    for (text) |byte| {
+        if (byte > ' ' and byte != 0x7f) {
+            out[len] = byte;
+            len += 1;
+        } else if (len > 0 and out[len - 1] != ' ') {
+            out[len] = ' ';
+            len += 1;
+        }
+    }
+    if (len > 0 and out[len - 1] == ' ') len -= 1;
+    defer alloc.free(out);
+    return alloc.dupe(u8, out[0..len]) catch &.{};
+}
+
 fn clearScriptsViewRows(model: *Model) void {
     const alloc = std.heap.page_allocator;
     for (model.scripts_rows_data) |row| {
@@ -11401,8 +11420,8 @@ pub fn rebuildHistoryAndAuditViews(model: *Model) void {
                 .server_id = alloc.dupe(u8, entry.server_id) catch &.{},
                 .server_name = alloc.dupe(u8, resolveServerLabel(model, entry.server_id)) catch &.{},
                 .kind = alloc.dupe(u8, entry.kind) catch &.{},
-                .command = alloc.dupe(u8, entry.command) catch &.{},
-                .output_snippet = alloc.dupe(u8, entry.output_snippet) catch &.{},
+                .command = dupeSingleLine(alloc, entry.command),
+                .output_snippet = dupeSingleLine(alloc, entry.output_snippet),
                 .exit_text = alloc.dupe(u8, exit_str) catch &.{},
                 .duration_text = alloc.dupe(u8, dur_str) catch &.{},
                 .time_text = alloc.dupe(u8, time_str) catch &.{},
@@ -11432,7 +11451,7 @@ pub fn rebuildHistoryAndAuditViews(model: *Model) void {
                 .id = alloc.dupe(u8, entry.id) catch &.{},
                 .action_type = alloc.dupe(u8, entry.type) catch &.{},
                 .target = alloc.dupe(u8, resolveServerLabel(model, entry.target)) catch &.{},
-                .commands = alloc.dupe(u8, entry.commands) catch &.{},
+                .commands = dupeSingleLine(alloc, entry.commands),
                 .result = alloc.dupe(u8, entry.result) catch &.{},
                 .detail = alloc.dupe(u8, entry.detail) catch &.{},
                 .time_text = alloc.dupe(u8, time_str) catch &.{},

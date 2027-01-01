@@ -14,3 +14,14 @@ these fixes are included in Oars' statically linked build.
   [`2dae302`](https://github.com/libssh2/libssh2/commit/2dae3024897e1898d389835151f4e9606227721d).
   The local backport retains 1.11.1's status/request-ID parsing and adds the
   missing response-data bound after its existing 13-byte header check.
+
+## Local additions
+
+- Ed25519 host keys: the mbedTLS backend has no Ed25519, so a server offering
+  only an `ssh-ed25519` host key could not be reached. When
+  `OARS_ED25519_HOSTKEY` is defined (the native app defines it), `hostkey.c`
+  adds a verify-only `ssh-ed25519` method that calls the `oars_ed25519_verify`
+  hook. `initGlobal` in `app/native/src/core/ssh.zig` sets it to a check built
+  on Zig's standard library; while unset, verification fails. It is offered
+  last, so servers that also have an ECDSA or RSA key keep
+  presenting the same key and saved fingerprints stay valid.

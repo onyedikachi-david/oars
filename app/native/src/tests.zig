@@ -1219,6 +1219,71 @@ test "broadcasting a saved script audits its name without reading the reloaded s
     }
 }
 
+test "ed25519 host key signatures verify, and altered ones are rejected" {
+    // RFC 8032 section 7.1, test 3.
+    var key: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&key, "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025");
+    var sig: [64]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&sig, "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a");
+    const message = [_]u8{ 0xaf, 0x82 };
+    try testing.expectEqual(@as(c_int, 0), core.ssh.ed25519Verify(&sig, &message, message.len, &key));
+
+    const altered = [_]u8{ 0xaf, 0x83 };
+    try testing.expect(core.ssh.ed25519Verify(&sig, &altered, altered.len, &key) != 0);
+    for ([_]usize{ 0, 31, 32, 63 }) |at| {
+        var bad_sig = sig;
+        bad_sig[at] ^= 1;
+        try testing.expect(core.ssh.ed25519Verify(&bad_sig, &message, message.len, &key) != 0);
+    }
+    var bad_key = key;
+    bad_key[0] ^= 1;
+    try testing.expect(core.ssh.ed25519Verify(&sig, &message, message.len, &bad_key) != 0);
+    // A low-order key would accept a forged signature.
+    const identity = [_]u8{1} ++ [_]u8{0} ** 31;
+    const forged = identity ++ [_]u8{0} ** 32;
+    try testing.expect(core.ssh.ed25519Verify(&forged, &message, message.len, &identity) != 0);
+}
+
+test "libssh2 offers ed25519 host keys after every other algorithm" {
+    core.ssh.initGlobal();
+    const c = core.ssh.c;
+    const session = c.libssh2_session_init_ex(null, null, null, null) orelse return error.Protocol;
+    defer _ = c.libssh2_session_free(session);
+    var algorithms: [*c][*c]const u8 = null;
+    const count = c.libssh2_session_supported_algs(session, c.LIBSSH2_METHOD_HOSTKEY, &algorithms);
+    try testing.expect(count > 1);
+    defer c.libssh2_free(session, @ptrCast(@constCast(algorithms)));
+    // Last keeps saved fingerprints valid for servers with several host keys.
+    const last: usize = @intCast(count - 1);
+    try testing.expectEqualStrings("ssh-ed25519", std.mem.span(algorithms[last]));
+}
+
+test "history and audit rows show multi-line text on one line" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    app_module.recordHistoryCommand(&model, .{
+        .server_id = "1",
+        .kind = "broadcast",
+        .command = "bash -c 'hostname\n\tuptime -p\r\n'",
+        .exit = 0,
+        .output_snippet = "web-1\nup 3 days\n",
+    });
+    app_module.rebuildHistoryAndAuditViews(&model);
+
+    try testing.expectEqual(@as(usize, 1), model.history_rows().len);
+    const row = model.history_rows()[0];
+    try testing.expectEqualStrings("bash -c 'hostname uptime -p '", row.command);
+    try testing.expectEqualStrings("web-1 up 3 days", row.output_snippet);
+}
+
 test "Slice 3.3: SSH Keys and Access Management wire into Keys pane and Security section with reviewed plans and export" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

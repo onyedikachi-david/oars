@@ -1343,6 +1343,110 @@ static const LIBSSH2_HOSTKEY_METHOD hostkey_method_ssh_ed25519_cert = {
 #endif /* LIBSSH2_ED25519 */
 
 
+#if !LIBSSH2_ED25519 && defined(OARS_ED25519_HOSTKEY)
+
+/* ***********
+ * ssh-ed25519, host key verification only (Oars, see OARS-PATCHES.md)
+ *
+ * The mbedTLS backend has no Ed25519. Signature checks go to the
+ * application's implementation; private keys and signing stay unsupported
+ * here, so those entries are NULL.
+ *********** */
+
+#define OARS_ED25519_KEY_LEN 32
+#define OARS_ED25519_SIG_LEN 64
+
+/* Set once at startup, before any session exists. Returns 0 only when `sig` is
+   a valid signature of `m` by `key`. While unset, every signature is rejected
+   and the handshake fails. */
+int (*oars_ed25519_verify)(const unsigned char *sig,
+                           const unsigned char *m, size_t m_len,
+                           const unsigned char *key) = NULL;
+
+static int
+hostkey_method_oars_ed25519_dtor(LIBSSH2_SESSION * session, void **abstract)
+{
+    if(*abstract)
+        LIBSSH2_FREE(session, *abstract);
+    *abstract = NULL;
+    return 0;
+}
+
+static int
+hostkey_method_oars_ed25519_init(LIBSSH2_SESSION * session,
+                                 const unsigned char *hostkey_data,
+                                 size_t hostkey_data_len,
+                                 void **abstract)
+{
+    unsigned char *key;
+    size_t key_len;
+    unsigned char *copy;
+    struct string_buf buf;
+
+    if(*abstract)
+        hostkey_method_oars_ed25519_dtor(session, abstract);
+
+    buf.data = (unsigned char *)hostkey_data;
+    buf.dataptr = buf.data;
+    buf.len = hostkey_data_len;
+
+    if(_libssh2_match_string(&buf, "ssh-ed25519") ||
+       _libssh2_get_string(&buf, &key, &key_len) ||
+       key_len != OARS_ED25519_KEY_LEN ||
+       !_libssh2_eob(&buf))
+        return -1;
+
+    copy = LIBSSH2_ALLOC(session, OARS_ED25519_KEY_LEN);
+    if(!copy)
+        return -1;
+    memcpy(copy, key, OARS_ED25519_KEY_LEN);
+    *abstract = copy;
+    return 0;
+}
+
+static int
+hostkey_method_oars_ed25519_sig_verify(LIBSSH2_SESSION * session,
+                                       const unsigned char *sig,
+                                       size_t sig_len,
+                                       const unsigned char *m,
+                                       size_t m_len, void **abstract)
+{
+    unsigned char *raw;
+    size_t raw_len;
+    struct string_buf buf;
+    (void)session;
+
+    if(!*abstract || !oars_ed25519_verify)
+        return -1;
+
+    buf.data = (unsigned char *)sig;
+    buf.dataptr = buf.data;
+    buf.len = sig_len;
+
+    if(_libssh2_match_string(&buf, "ssh-ed25519") ||
+       _libssh2_get_string(&buf, &raw, &raw_len) ||
+       raw_len != OARS_ED25519_SIG_LEN ||
+       !_libssh2_eob(&buf))
+        return -1;
+
+    return oars_ed25519_verify(raw, m, m_len,
+                               (const unsigned char *)*abstract) ? -1 : 0;
+}
+
+static const LIBSSH2_HOSTKEY_METHOD hostkey_method_oars_ed25519 = {
+    "ssh-ed25519",
+    SHA256_DIGEST_LENGTH,
+    hostkey_method_oars_ed25519_init,
+    NULL,                       /* initPEM */
+    NULL,                       /* initPEMFromMemory */
+    hostkey_method_oars_ed25519_sig_verify,
+    NULL,                       /* signv */
+    NULL,                       /* encrypt */
+    hostkey_method_oars_ed25519_dtor,
+};
+
+#endif /* !LIBSSH2_ED25519 && OARS_ED25519_HOSTKEY */
+
 static const LIBSSH2_HOSTKEY_METHOD *hostkey_methods[] = {
 #if LIBSSH2_ECDSA
     &hostkey_method_ecdsa_ssh_nistp256,
@@ -1371,6 +1475,11 @@ static const LIBSSH2_HOSTKEY_METHOD *hostkey_methods[] = {
 #if LIBSSH2_DSA
     &hostkey_method_ssh_dss,
 #endif /* LIBSSH2_DSA */
+#if !LIBSSH2_ED25519 && defined(OARS_ED25519_HOSTKEY)
+    /* Last on purpose: a server that also has an ECDSA or RSA key keeps
+       presenting that one, so saved fingerprints stay valid. */
+    &hostkey_method_oars_ed25519,
+#endif
     NULL
 };
 
