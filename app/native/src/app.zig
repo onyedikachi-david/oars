@@ -8083,23 +8083,25 @@ fn singleLinePreview(text: []const u8, max_len: usize) []const u8 {
     return line[0..@min(line.len, max_len)];
 }
 
-/// Text for a one-line row: every run of whitespace and control bytes becomes
-/// one space. A line break would otherwise draw over the lines below the row.
+/// Text for a one-line row, where a line break would draw over the lines
+/// below. Breaks become a visible marker, because replaying a multi-line
+/// command runs every line. Other control bytes become spaces.
 fn dupeSingleLine(alloc: std.mem.Allocator, text: []const u8) []u8 {
-    const out = alloc.alloc(u8, text.len) catch return &.{};
-    var len: usize = 0;
-    for (text) |byte| {
-        if (byte > ' ' and byte != 0x7f) {
-            out[len] = byte;
-            len += 1;
-        } else if (len > 0 and out[len - 1] != ' ') {
-            out[len] = ' ';
-            len += 1;
+    const marker = " \u{21b5} ";
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    var i: usize = 0;
+    while (i < trimmed.len) : (i += 1) {
+        const byte = trimmed[i];
+        if (byte == '\r' or byte == '\n') {
+            while (i + 1 < trimmed.len and (trimmed[i + 1] == '\r' or trimmed[i + 1] == '\n')) i += 1;
+            out.appendSlice(alloc, marker) catch return &.{};
+        } else {
+            out.append(alloc, if (byte < ' ' or byte == 0x7f) ' ' else byte) catch return &.{};
         }
     }
-    if (len > 0 and out[len - 1] == ' ') len -= 1;
-    defer alloc.free(out);
-    return alloc.dupe(u8, out[0..len]) catch &.{};
+    return alloc.dupe(u8, out.items) catch &.{};
 }
 
 fn clearScriptsViewRows(model: *Model) void {

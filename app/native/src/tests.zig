@@ -1272,7 +1272,7 @@ test "history and audit rows show multi-line text on one line" {
     app_module.recordHistoryCommand(&model, .{
         .server_id = "1",
         .kind = "broadcast",
-        .command = "bash -c 'hostname\n\tuptime -p\r\n'",
+        .command = "printf 'a  b'\n\tuptime -p\r\n\r\nid\n",
         .exit = 0,
         .output_snippet = "web-1\nup 3 days\n",
     });
@@ -1280,8 +1280,8 @@ test "history and audit rows show multi-line text on one line" {
 
     try testing.expectEqual(@as(usize, 1), model.history_rows().len);
     const row = model.history_rows()[0];
-    try testing.expectEqualStrings("bash -c 'hostname uptime -p '", row.command);
-    try testing.expectEqualStrings("web-1 up 3 days", row.output_snippet);
+    try testing.expectEqualStrings("printf 'a  b' \u{21b5}  uptime -p \u{21b5} id", row.command);
+    try testing.expectEqualStrings("web-1 \u{21b5} up 3 days", row.output_snippet);
 }
 
 test "Slice 3.3: SSH Keys and Access Management wire into Keys pane and Security section with reviewed plans and export" {
