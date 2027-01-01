@@ -21,6 +21,8 @@ pub const ops_automation = @import("ops_automation.zig");
 pub const ops_security = @import("ops_security.zig");
 pub const ai_ops = @import("ai_ops.zig");
 pub const vnc_ops = @import("vnc_ops.zig");
+pub const morph_menu = @import("morph_menu.zig");
+pub const frames_store = @import("frames_store.zig");
 const backupmod = core.backup;
 const accessmod = core.access;
 const vaultmod = core.vault;
@@ -43,6 +45,8 @@ var known_hosts_path_buf: [2048]u8 = undefined;
 var known_hosts_path: []const u8 = "";
 var servers_path_buf: [2048]u8 = undefined;
 var servers_path: []const u8 = "";
+var frames_path_buf: [2048]u8 = undefined;
+var frames_path: []const u8 = "";
 var app_io: std.Io = undefined;
 var profile_arena: std.heap.ArenaAllocator = undefined;
 var profile_arena_ready = false;
@@ -1554,7 +1558,7 @@ pub const Msg = union(enum) {
     theme_light,
     theme_dark,
     toggle_theme,
-    system_appearance_changed: bool,
+    system_appearance_changed: native_sdk.platform.Appearance,
     shell_notice,
     toggle_sidebar,
     fleet_filter_edit: canvas.TextInputEvent,
@@ -1564,6 +1568,7 @@ pub const Msg = union(enum) {
     open_palette,
     close_palette,
     palette_edit: canvas.TextInputEvent,
+    palette_submit,
     show_overview,
     show_servers,
     show_activity,
@@ -1615,12 +1620,52 @@ pub const Msg = union(enum) {
     choose_view: []const u8,
     toggle_views_menu,
     refresh_profiles,
+    toggle_status_drip,
+    hover_enter_status_drip,
+    hover_leave_status_drip,
+    status_drip_primary_action,
+    toggle_top_drip,
+    hover_enter_top_drip,
+    hover_leave_top_drip,
+    hover_enter_morph_surface,
+    hover_leave_morph_surface,
+    close_morph_menu,
+    drip_show_servers,
+    drip_open_terminal,
+    drip_open_files,
+    drip_show_frames,
+    drip_show_layouts,
+    drip_back_root,
+    drip_drag: PaneDragEvent,
+    dock_drip_top,
+    dock_drip_left,
+    dock_drip_right,
+    toggle_edge_drawer,
+    hover_enter_edge_drawer,
+    hover_leave_edge_drawer,
+    open_save_frame_form,
+    close_save_frame_form,
+    frame_name_edit: canvas.TextInputEvent,
+    save_workspace_frame,
+    load_saved_frame: usize,
+    delete_saved_frame: usize,
+    pane_menu_show_dock,
+    pane_menu_back_root,
+    set_glass_look_liquid,
+    set_glass_look_frosted,
+    set_glass_look_smoke,
+    set_glass_look_solid,
+    toggle_hover_drip,
+    toast_trigger_action,
+    dismiss_toast,
+    morph_alt_tap,
     chrome_changed: native_sdk.platform.WindowChrome,
     drain: native_sdk.EffectTimer,
 
     pub const view_unbound = .{
         "drain",
         "chrome_changed",
+        "system_appearance_changed",
         "credential_result",
         "choose_view",
         "show_section",
@@ -1634,7 +1679,20 @@ pub const Msg = union(enum) {
         "shell_notice",
         "toggle_pane_menu",
         "toggle_views_menu",
+        "morph_alt_tap",
     };
+};
+
+pub const SavedFrameRow = struct {
+    index: usize = 0,
+    name: []const u8 = "",
+    summary: []const u8 = "",
+    summary_buf: [64]u8 = [_]u8{0} ** 64,
+};
+
+pub const ToastActionKind = enum {
+    none,
+    undo_layout,
 };
 
 pub const Model = struct {
@@ -1683,6 +1741,29 @@ pub const Model = struct {
     toast_buf: [256]u8 = undefined,
     toast_len: usize = 0,
     toast_ticks: u32 = 0,
+    toast_action_kind: ToastActionKind = .none,
+    toast_action_label_buf: [32]u8 = [_]u8{0} ** 32,
+    toast_action_label_len: usize = 0,
+    prev_layout_variant: workspace.Variant = .balanced,
+    morph: morph_menu.State = .{},
+    saved_frames: frames_store.FrameList = .{},
+    saved_frame_rows_buf: [frames_store.max_frames]SavedFrameRow = [_]SavedFrameRow{.{}} ** frames_store.max_frames,
+    saved_frame_rows_len: usize = 0,
+    frame_name_buffer: canvas.TextBuffer(64) = .{},
+    frame_save_error_buf: [128]u8 = [_]u8{0} ** 128,
+    frame_save_error_len: usize = 0,
+    palette_server_rows_buf: [64]servers.Server = undefined,
+    palette_server_rows_len: usize = 0,
+    drip_telemetry_primary_buf: [128]u8 = [_]u8{0} ** 128,
+    drip_telemetry_primary_len: usize = 0,
+    drip_telemetry_secondary_buf: [96]u8 = [_]u8{0} ** 96,
+    drip_telemetry_secondary_len: usize = 0,
+    status_drip_summary_buf: [160]u8 = [_]u8{0} ** 160,
+    status_drip_summary_len: usize = 0,
+    saved_frames_count_buf: [32]u8 = [_]u8{0} ** 32,
+    saved_frames_count_len: usize = 0,
+    drip_drag_hint_buf: [128]u8 = [_]u8{0} ** 128,
+    drip_drag_hint_len: usize = 0,
     drain_timer_mode: DrainMode = .off,
     theme_pref: ThemePreference = .system,
     system_dark: bool = false,
@@ -2516,6 +2597,29 @@ pub const Model = struct {
         "toast_buf",
         "toast_len",
         "toast_ticks",
+        "toast_action_kind",
+        "toast_action_label_buf",
+        "toast_action_label_len",
+        "prev_layout_variant",
+        "morph",
+        "saved_frames",
+        "saved_frame_rows_buf",
+        "saved_frame_rows_len",
+        "frame_name_buffer",
+        "frame_save_error_buf",
+        "frame_save_error_len",
+        "palette_server_rows_buf",
+        "palette_server_rows_len",
+        "drip_telemetry_primary_buf",
+        "drip_telemetry_primary_len",
+        "drip_telemetry_secondary_buf",
+        "drip_telemetry_secondary_len",
+        "status_drip_summary_buf",
+        "status_drip_summary_len",
+        "saved_frames_count_buf",
+        "saved_frames_count_len",
+        "drip_drag_hint_buf",
+        "drip_drag_hint_len",
         "drain_timer_mode",
         "theme_pref",
         "system_dark",
@@ -2551,6 +2655,8 @@ pub const Model = struct {
         "monitor_uptime_seconds",
         "monitor_processes",
         "section_eyebrow",
+        "sidebar_width",
+        "palette_list_height",
     };
 
     fn activeSlot(model: *const Model) ?*const TabSlot {
@@ -2820,6 +2926,303 @@ pub const Model = struct {
         return model.palette_query.text();
     }
 
+    pub fn palette_has_query(model: *const Model) bool {
+        return std.mem.trim(u8, model.palette_query.text(), " \t\r\n").len > 0;
+    }
+
+    fn paletteMatch(model: *const Model, label: []const u8, keywords: []const u8) bool {
+        return morph_menu.fuzzyMatchScore(model.palette_query.text(), label, keywords) != null;
+    }
+
+    pub fn palette_match_add_server(model: *const Model) bool {
+        return model.paletteMatch("Add server", "new profile host ssh");
+    }
+    pub fn palette_match_overview(model: *const Model) bool {
+        return model.paletteMatch("Overview", "dashboard home fleet");
+    }
+    pub fn palette_match_servers(model: *const Model) bool {
+        return model.paletteMatch("Servers", "fleet list profiles");
+    }
+    pub fn palette_match_activity(model: *const Model) bool {
+        return model.paletteMatch("Activity", "audit events log");
+    }
+    pub fn palette_match_automation(model: *const Model) bool {
+        return model.paletteMatch("Automation", "scripts deploy broadcast");
+    }
+    pub fn palette_match_security(model: *const Model) bool {
+        return model.paletteMatch("Security", "keys sshd access audit");
+    }
+    pub fn palette_match_backups(model: *const Model) bool {
+        return model.paletteMatch("Backups", "rclone snapshots restore");
+    }
+    pub fn palette_match_ai_context(model: *const Model) bool {
+        return model.paletteMatch("AI Context", "exa docs retrieval");
+    }
+    pub fn palette_match_settings(model: *const Model) bool {
+        return model.paletteMatch("Settings", "preferences theme credentials glass");
+    }
+    pub fn palette_match_theme(model: *const Model) bool {
+        return model.paletteMatch("Toggle theme", "dark light appearance");
+    }
+    pub fn palette_show_actions(model: *const Model) bool {
+        return model.palette_match_add_server() or model.palette_match_overview() or model.palette_match_servers() or
+            model.palette_match_activity() or model.palette_match_automation() or model.palette_match_security() or
+            model.palette_match_backups() or model.palette_match_ai_context() or model.palette_match_settings() or
+            model.palette_match_theme();
+    }
+
+    pub fn palette_match_monitor(model: *const Model) bool {
+        return model.paletteMatch("Monitor", "cpu memory disk processes");
+    }
+    pub fn palette_match_terminal(model: *const Model) bool {
+        return model.paletteMatch("Terminal", "shell ssh pty");
+    }
+    pub fn palette_match_files(model: *const Model) bool {
+        return model.paletteMatch("Files", "sftp upload download");
+    }
+    pub fn palette_match_logs(model: *const Model) bool {
+        return model.paletteMatch("Logs", "journalctl tail search");
+    }
+    pub fn palette_match_scripts(model: *const Model) bool {
+        return model.paletteMatch("Scripts", "run broadcast automation");
+    }
+    pub fn palette_match_deploy(model: *const Model) bool {
+        return model.paletteMatch("Deploy", "release preflight rollback");
+    }
+    pub fn palette_match_keys(model: *const Model) bool {
+        return model.paletteMatch("Keys", "ssh authorized_keys rotate");
+    }
+    pub fn palette_match_backups_view(model: *const Model) bool {
+        return model.paletteMatch("Backups", "rclone verify restore");
+    }
+    pub fn palette_match_ai(model: *const Model) bool {
+        return model.paletteMatch("AI", "assistant chat commands");
+    }
+    pub fn palette_match_vnc(model: *const Model) bool {
+        return model.paletteMatch("VNC", "remote desktop screen");
+    }
+    pub fn palette_match_history(model: *const Model) bool {
+        return model.paletteMatch("History", "replay audit commands");
+    }
+    pub fn palette_match_agent(model: *const Model) bool {
+        return model.paletteMatch("Agent", "ssh-agent jump host bastion");
+    }
+    pub fn palette_show_views(model: *const Model) bool {
+        return model.palette_match_monitor() or model.palette_match_terminal() or model.palette_match_files() or
+            model.palette_match_logs() or model.palette_match_scripts() or model.palette_match_deploy() or
+            model.palette_match_keys() or model.palette_match_backups_view() or model.palette_match_ai() or
+            model.palette_match_vnc() or model.palette_match_history() or model.palette_match_agent();
+    }
+
+    pub fn palette_server_rows(model: *const Model) []const servers.Server {
+        if (!model.palette_has_query()) return model.servers;
+        return model.palette_server_rows_buf[0..model.palette_server_rows_len];
+    }
+
+    pub fn palette_list_height(model: *const Model) f32 {
+        var count: usize = 0;
+        if (model.palette_match_add_server()) count += 1;
+        if (model.palette_match_overview()) count += 1;
+        if (model.palette_match_servers()) count += 1;
+        if (model.palette_match_activity()) count += 1;
+        if (model.palette_match_automation()) count += 1;
+        if (model.palette_match_security()) count += 1;
+        if (model.palette_match_backups()) count += 1;
+        if (model.palette_match_ai_context()) count += 1;
+        if (model.palette_match_settings()) count += 1;
+        if (model.palette_match_theme()) count += 1;
+        if (model.has_active_tab()) {
+            if (model.palette_match_monitor()) count += 1;
+            if (model.palette_match_terminal()) count += 1;
+            if (model.palette_match_files()) count += 1;
+            if (model.palette_match_logs()) count += 1;
+            if (model.palette_match_scripts()) count += 1;
+            if (model.palette_match_deploy()) count += 1;
+            if (model.palette_match_keys()) count += 1;
+            if (model.palette_match_backups_view()) count += 1;
+            if (model.palette_match_ai()) count += 1;
+            if (model.palette_match_vnc()) count += 1;
+            if (model.palette_match_history()) count += 1;
+            if (model.palette_match_agent()) count += 1;
+        }
+        count += model.saved_frame_rows_len;
+        count += model.palette_server_rows().len;
+        const desired = @as(f32, @floatFromInt(@max(count, 2))) * 34.0 + 42.0;
+        return std.math.clamp(desired, 120.0, 380.0);
+    }
+
+    pub fn palette_animated_height(model: *const Model) f32 {
+        return std.math.clamp(model.morph.palette_height_spring.pos, 110.0, 380.0);
+    }
+
+    pub fn palette_no_matches(model: *const Model) bool {
+        if (!model.palette_has_query()) return false;
+        if (model.palette_show_actions()) return false;
+        if (model.has_active_tab() and model.palette_show_views()) return false;
+        if (model.palette_server_rows().len > 0) return false;
+        for (model.saved_frame_rows()) |fr| {
+            if (morph_menu.fuzzyMatchScore(model.palette_query.text(), fr.name, fr.summary) != null) return false;
+        }
+        return true;
+    }
+
+    pub fn status_drip_shown(model: *const Model) bool {
+        return model.morph.surface == .status_drip;
+    }
+
+    pub fn status_drip_summary(model: *const Model) []const u8 {
+        if (model.status_drip_summary_len > 0) return model.status_drip_summary_buf[0..model.status_drip_summary_len];
+        return "Fleet ready · Click a server to connect";
+    }
+
+    pub fn status_drip_cta_label(model: *const Model) []const u8 {
+        return if (model.has_active_tab()) "Monitor" else "Servers";
+    }
+
+    pub fn top_drip_shown(model: *const Model) bool {
+        return model.morph.surface == .top_drip;
+    }
+
+    pub fn morph_panel_width(model: *const Model) f32 {
+        return std.math.clamp(model.morph.width_spring.pos, 236.0, 460.0);
+    }
+
+    pub fn drip_telemetry_primary(model: *const Model) []const u8 {
+        if (model.drip_telemetry_primary_len > 0) return model.drip_telemetry_primary_buf[0..model.drip_telemetry_primary_len];
+        return "Oars local workspace";
+    }
+
+    pub fn drip_telemetry_secondary(model: *const Model) []const u8 {
+        if (model.drip_telemetry_secondary_len > 0) return model.drip_telemetry_secondary_buf[0..model.drip_telemetry_secondary_len];
+        return "Ready";
+    }
+
+    pub fn drip_is_root(model: *const Model) bool {
+        return model.morph.subview == .root;
+    }
+
+    pub fn drip_is_servers(model: *const Model) bool {
+        return model.morph.subview == .drip_servers;
+    }
+
+    pub fn drip_is_frames(model: *const Model) bool {
+        return model.morph.subview == .drip_frames;
+    }
+
+    pub fn drip_is_layouts(model: *const Model) bool {
+        return model.morph.subview == .drip_layouts;
+    }
+
+    pub fn saved_frames_empty(model: *const Model) bool {
+        return model.saved_frame_rows_len == 0;
+    }
+
+    pub fn saved_frames_nonempty(model: *const Model) bool {
+        return model.saved_frame_rows_len > 0;
+    }
+
+    pub fn saved_frame_rows(model: *const Model) []const SavedFrameRow {
+        return model.saved_frame_rows_buf[0..model.saved_frame_rows_len];
+    }
+
+    pub fn saved_frames_count_label(model: *const Model) []const u8 {
+        if (model.saved_frames_count_len > 0) return model.saved_frames_count_buf[0..model.saved_frames_count_len];
+        return "0 frames";
+    }
+
+    pub fn frame_name_text(model: *const Model) []const u8 {
+        return model.frame_name_buffer.text();
+    }
+
+    pub fn frame_save_has_error(model: *const Model) bool {
+        return model.frame_save_error_len > 0;
+    }
+
+    pub fn frame_save_error_text(model: *const Model) []const u8 {
+        return model.frame_save_error_buf[0..model.frame_save_error_len];
+    }
+
+    pub fn drip_drag_id(_: *const Model) u64 {
+        return 1;
+    }
+
+    pub fn drip_is_dragging(model: *const Model) bool {
+        return model.morph.dragging_handle;
+    }
+
+    pub fn drip_drag_hint(model: *const Model) []const u8 {
+        if (model.drip_drag_hint_len > 0) return model.drip_drag_hint_buf[0..model.drip_drag_hint_len];
+        return "Drop at left or right edge to dock · Top bar re-attaches";
+    }
+
+    pub fn drip_docked_top(model: *const Model) bool {
+        return model.morph.dock_edge == .top;
+    }
+
+    pub fn drip_docked_left(model: *const Model) bool {
+        return model.morph.dock_edge == .left;
+    }
+
+    pub fn drip_docked_right(model: *const Model) bool {
+        return model.morph.dock_edge == .right;
+    }
+
+    pub fn edge_drawer_shown(model: *const Model) bool {
+        return model.morph.surface == .edge_drawer;
+    }
+
+    pub fn edge_dock_overlay_visible(model: *const Model) bool {
+        return model.morph.dragging_handle or model.morph.dock_edge != .top;
+    }
+
+    pub fn morph_whisper_visible(model: *const Model) bool {
+        return model.morph.whisper_len > 0;
+    }
+
+    pub fn morph_whisper_text(model: *const Model) []const u8 {
+        return model.morph.whisper();
+    }
+
+    pub fn layout_menu_is_save_frame(model: *const Model) bool {
+        return model.layout_menu_open and model.morph.subview == .save_frame;
+    }
+
+    pub fn pane_menu_is_dock_subview(model: *const Model) bool {
+        return model.pane_menu_pane_id != 0 and model.morph.subview == .pane_dock;
+    }
+
+    pub fn glass_look_is_liquid(model: *const Model) bool {
+        return model.morph.glass_look == .liquid_glass;
+    }
+
+    pub fn glass_look_is_frosted(model: *const Model) bool {
+        return model.morph.glass_look == .frosted;
+    }
+
+    pub fn glass_look_is_smoke(model: *const Model) bool {
+        return model.morph.glass_look == .smoke;
+    }
+
+    pub fn glass_look_is_solid(model: *const Model) bool {
+        return model.morph.glass_look == .solid;
+    }
+
+    pub fn glass_look_description(model: *const Model) []const u8 {
+        return model.morph.glass_look.description();
+    }
+
+    pub fn hover_drip_enabled(model: *const Model) bool {
+        return model.morph.hover_drip_enabled;
+    }
+
+    pub fn toast_has_action(model: *const Model) bool {
+        return model.toast_action_kind != .none and model.toast_action_label_len > 0;
+    }
+
+    pub fn toast_action_label(model: *const Model) []const u8 {
+        return model.toast_action_label_buf[0..model.toast_action_label_len];
+    }
+
     pub fn toast_visible(model: *const Model) bool {
         return model.toast_len > 0;
     }
@@ -2834,6 +3237,10 @@ pub const Model = struct {
 
     pub fn sidebar_width(model: *const Model) f32 {
         return if (model.sidebar_collapsed) 60 else 216;
+    }
+
+    pub fn sidebar_animated_width(model: *const Model) f32 {
+        return std.math.clamp(model.morph.sidebar_spring.pos, 60.0, 216.0);
     }
 
     pub fn header_height(model: *const Model) f32 {
@@ -5326,6 +5733,9 @@ fn refreshShell(model: *Model) void {
     rebuildFleetRows(model);
     rebuildFleetRollups(model);
     rebuildWorkspaceSlots(model);
+    rebuildMorphTelemetry(model);
+    rebuildSavedFrameRows(model);
+    if (model.palette_open) rebuildPaletteServers(model);
 }
 
 fn closeWorkspaceMenus(model: *Model) void {
@@ -5334,6 +5744,456 @@ fn closeWorkspaceMenus(model: *Model) void {
     model.views_menu_pane_id = 0;
     model.pane_menu_pane_id = 0;
     model.layout_menu_open = false;
+    model.morph.close(false);
+}
+
+fn rebuildMorphTelemetry(model: *Model) void {
+    var primary_buf: [128]u8 = undefined;
+    var secondary_buf: [128]u8 = undefined;
+    var status_buf: [128]u8 = undefined;
+
+    if (model.active_tab < model.tabs_len) {
+        const slot = &model.tabs[model.active_tab];
+        const srv = findServer(model, slot.server_id);
+        const primary = if (srv.host.len > 0)
+            std.fmt.bufPrint(&primary_buf, "{s} · {s}", .{ srv.name, srv.host }) catch srv.name
+        else
+            srv.name;
+        copyIntoBuf(&model.drip_telemetry_primary_buf, &model.drip_telemetry_primary_len, primary);
+
+        const state_label = linkStateLabel(slot.session.state);
+        const secondary = if (slot.session.monitor_loaded) blk: {
+            const cpu_pct: u32 = @intFromFloat(@round(std.math.clamp(slot.session.monitor_snapshot.cpu.utilization_pct orelse 0.0, 0.0, 100.0)));
+            const mem_pct: u32 = if (slot.session.monitor_snapshot.mem.total_bytes > 0)
+                @intCast(@min(@as(u64, 100), (slot.session.monitor_snapshot.mem.used_bytes * 100) / slot.session.monitor_snapshot.mem.total_bytes))
+            else
+                0;
+            break :blk std.fmt.bufPrint(&secondary_buf, "CPU {d}% · Mem {d}% · {s}", .{ cpu_pct, mem_pct, state_label }) catch state_label;
+        } else std.fmt.bufPrint(&secondary_buf, "{s} · {s}", .{ routeTitle(slot.view), state_label }) catch state_label;
+        copyIntoBuf(&model.drip_telemetry_secondary_buf, &model.drip_telemetry_secondary_len, secondary);
+    } else {
+        const primary = if (model.servers.len == 0)
+            "Oars local workspace"
+        else if (model.servers.len == 1)
+            "1 server in fleet"
+        else
+            std.fmt.bufPrint(&primary_buf, "{d} servers in fleet", .{model.servers.len}) catch "Oars fleet";
+        copyIntoBuf(&model.drip_telemetry_primary_buf, &model.drip_telemetry_primary_len, primary);
+
+        const secondary = std.fmt.bufPrint(&secondary_buf, "{s} · {s}", .{
+            model.layout_variant.label(),
+            model.morph.effectiveLook().label(),
+        }) catch model.layout_variant.label();
+        copyIntoBuf(&model.drip_telemetry_secondary_buf, &model.drip_telemetry_secondary_len, secondary);
+    }
+
+    if (model.tabs_len > 0) {
+        var ready_count: usize = 0;
+        var idx: usize = 0;
+        while (idx < model.tabs_len) : (idx += 1) {
+            if (model.tabs[idx].session.state == .ready) ready_count += 1;
+        }
+        const status_text = std.fmt.bufPrint(&status_buf, "{d}/{d} connected · {s} layout", .{
+            ready_count,
+            model.tabs_len,
+            model.layout_variant.label(),
+        }) catch "Workspace active";
+        copyIntoBuf(&model.status_drip_summary_buf, &model.status_drip_summary_len, status_text);
+    } else {
+        const status_text = if (model.servers.len == 0)
+            "No saved servers · Add a server to start"
+        else if (model.servers.len == 1)
+            "1 saved server · Ready to connect"
+        else
+            std.fmt.bufPrint(&status_buf, "{d} saved servers · Ready to connect", .{model.servers.len}) catch "Fleet ready";
+        copyIntoBuf(&model.status_drip_summary_buf, &model.status_drip_summary_len, status_text);
+    }
+}
+
+fn rebuildSavedFrameRows(model: *Model) void {
+    const count = @min(model.saved_frames.len, frames_store.max_frames);
+    var idx: usize = 0;
+    while (idx < count) : (idx += 1) {
+        const frame = &model.saved_frames.items[idx];
+        var row = &model.saved_frame_rows_buf[idx];
+        row.index = idx;
+        row.name = frame.name();
+        row.summary = frame.summary(&row.summary_buf);
+    }
+    model.saved_frame_rows_len = count;
+    var count_buf: [32]u8 = undefined;
+    const count_label = if (count == 1)
+        "1 frame"
+    else
+        std.fmt.bufPrint(&count_buf, "{d} frames", .{count}) catch "0 frames";
+    copyIntoBuf(&model.saved_frames_count_buf, &model.saved_frames_count_len, count_label);
+}
+
+fn rebuildPaletteServers(model: *Model) void {
+    const query = std.mem.trim(u8, model.palette_query.text(), " \t\r\n");
+    if (query.len == 0) {
+        model.palette_server_rows_len = 0;
+        return;
+    }
+    const Scored = struct {
+        server: servers.Server,
+        score: i32,
+    };
+    var scored: [64]Scored = undefined;
+    var count: usize = 0;
+    for (model.servers) |srv| {
+        if (count >= scored.len) break;
+        var kw_buf: [192]u8 = undefined;
+        const keywords = std.fmt.bufPrint(&kw_buf, "{s} {s} {s}", .{ srv.host, srv.user, srv.group }) catch srv.host;
+        if (morph_menu.fuzzyMatchScore(query, srv.name, keywords)) |score| {
+            scored[count] = .{ .server = srv, .score = score };
+            count += 1;
+        }
+    }
+    // Insertion sort descending by score so prefix matches rise to the top.
+    var i: usize = 1;
+    while (i < count) : (i += 1) {
+        const item = scored[i];
+        var j = i;
+        while (j > 0 and scored[j - 1].score < item.score) : (j -= 1) {
+            scored[j] = scored[j - 1];
+        }
+        scored[j] = item;
+    }
+    for (scored[0..count], 0..) |entry, idx| {
+        model.palette_server_rows_buf[idx] = entry.server;
+    }
+    model.palette_server_rows_len = count;
+}
+
+fn executeTopPaletteMatch(model: *Model) void {
+    const query = std.mem.trim(u8, model.palette_query.text(), " \t\r\n");
+    if (query.len == 0) return;
+
+    const Target = union(enum) {
+        none,
+        add_server,
+        settings,
+        toggle_theme,
+        section: Section,
+        view: Route,
+        saved_frame: usize,
+        server: []const u8,
+    };
+
+    var best_score: i32 = std.math.minInt(i32);
+    var best_target: Target = .none;
+
+    const ActionCandidate = struct { label: []const u8, keywords: []const u8, target: Target };
+    const action_candidates = [_]ActionCandidate{
+        .{ .label = "Add server", .keywords = "new profile host ssh", .target = .add_server },
+        .{ .label = "Overview", .keywords = "dashboard home fleet", .target = .{ .section = .overview } },
+        .{ .label = "Servers", .keywords = "fleet list profiles", .target = .{ .section = .servers } },
+        .{ .label = "Activity", .keywords = "audit events log", .target = .{ .section = .activity } },
+        .{ .label = "Automation", .keywords = "scripts deploy broadcast", .target = .{ .section = .automation } },
+        .{ .label = "Security", .keywords = "keys sshd access audit", .target = .{ .section = .security } },
+        .{ .label = "Backups", .keywords = "rclone snapshots restore", .target = .{ .section = .backups } },
+        .{ .label = "AI Context", .keywords = "exa docs retrieval", .target = .{ .section = .ai_context } },
+        .{ .label = "Settings", .keywords = "preferences theme credentials glass", .target = .settings },
+        .{ .label = "Toggle theme", .keywords = "dark light appearance", .target = .toggle_theme },
+    };
+    for (action_candidates) |cand| {
+        if (morph_menu.fuzzyMatchScore(query, cand.label, cand.keywords)) |score| {
+            if (score > best_score) {
+                best_score = score;
+                best_target = cand.target;
+            }
+        }
+    }
+
+    if (model.has_active_tab()) {
+        const view_candidates = [_]ActionCandidate{
+            .{ .label = "Monitor", .keywords = "cpu memory disk processes", .target = .{ .view = .monitor } },
+            .{ .label = "Terminal", .keywords = "shell ssh pty", .target = .{ .view = .terminal } },
+            .{ .label = "Files", .keywords = "sftp upload download", .target = .{ .view = .files } },
+            .{ .label = "Logs", .keywords = "journalctl tail search", .target = .{ .view = .logs } },
+            .{ .label = "Scripts", .keywords = "run broadcast automation", .target = .{ .view = .scripts } },
+            .{ .label = "Deploy", .keywords = "release preflight rollback", .target = .{ .view = .deploy } },
+            .{ .label = "Keys", .keywords = "ssh authorized_keys rotate", .target = .{ .view = .keys } },
+            .{ .label = "Backups", .keywords = "rclone verify restore", .target = .{ .view = .backups } },
+            .{ .label = "AI", .keywords = "assistant chat commands", .target = .{ .view = .ai } },
+            .{ .label = "VNC", .keywords = "remote desktop screen", .target = .{ .view = .vnc } },
+            .{ .label = "History", .keywords = "replay audit commands", .target = .{ .view = .history } },
+            .{ .label = "Agent", .keywords = "ssh-agent jump host bastion", .target = .{ .view = .agent } },
+        };
+        for (view_candidates) |cand| {
+            if (morph_menu.fuzzyMatchScore(query, cand.label, cand.keywords)) |score| {
+                if (score > best_score) {
+                    best_score = score;
+                    best_target = cand.target;
+                }
+            }
+        }
+    }
+
+    for (model.saved_frame_rows()) |fr| {
+        if (morph_menu.fuzzyMatchScore(query, fr.name, fr.summary)) |score| {
+            if (score > best_score) {
+                best_score = score;
+                best_target = .{ .saved_frame = fr.index };
+            }
+        }
+    }
+
+    for (model.palette_server_rows()) |srv| {
+        var kw_buf: [192]u8 = undefined;
+        const keywords = std.fmt.bufPrint(&kw_buf, "{s} {s} {s}", .{ srv.host, srv.user, srv.group }) catch srv.host;
+        if (morph_menu.fuzzyMatchScore(query, srv.name, keywords)) |score| {
+            if (score > best_score) {
+                best_score = score;
+                best_target = .{ .server = srv.id };
+            }
+        }
+    }
+
+    switch (best_target) {
+        .none => return,
+        .add_server => {
+            model.palette_open = false;
+            openAddProfile(model);
+        },
+        .settings => {
+            model.palette_open = false;
+            model.settings_open = true;
+            model.settings_section = if (model.has_active_tab()) .credentials else .appearance;
+            model.status_line = "Settings";
+            if (model.morph.surface == .palette) model.morph.close(false);
+        },
+        .toggle_theme => {
+            model.palette_open = false;
+            const next_dark = !model.dark;
+            model.theme_pref = if (next_dark) .dark else .light;
+            model.dark = next_dark;
+            if (model.morph.surface == .palette) model.morph.close(false);
+        },
+        .section => |sec| setSection(model, sec),
+        .view => |route| {
+            model.palette_open = false;
+            setView(model, route);
+        },
+        .saved_frame => |idx| loadSavedWorkspaceFrame(model, idx),
+        .server => |id| openTab(model, id, .terminal),
+    }
+}
+
+fn reloadSavedFrames(model: *Model) void {
+    if (history_io_ready and frames_path.len > 0) {
+        model.saved_frames = frames_store.load(app_io, std.heap.page_allocator, frames_path) catch .{};
+    }
+    rebuildSavedFrameRows(model);
+}
+
+fn persistSavedFrames(model: *Model) void {
+    if (history_io_ready and frames_path.len > 0) {
+        frames_store.save(app_io, std.heap.page_allocator, frames_path, &model.saved_frames) catch {};
+    }
+}
+
+fn openSaveFrameForm(model: *Model) void {
+    model.frame_name_buffer.clear();
+    model.frame_save_error_len = 0;
+    if (model.layout_menu_open) {
+        model.morph.surface = .layout_frames;
+        model.morph.setSubView(.save_frame, 328.0, 224.0);
+    } else {
+        model.views_menu_pane_id = 0;
+        model.views_menu_open = false;
+        model.pane_menu_pane_id = 0;
+        model.pane_menu_open = false;
+        model.morph.open(.top_drip, .save_frame, 0, false, 340.0, 224.0);
+    }
+    refreshShell(model);
+}
+
+fn saveCurrentWorkspaceFrame(model: *Model) void {
+    const raw_name = std.mem.trim(u8, model.frame_name_buffer.text(), " \t\r\n");
+    if (raw_name.len == 0) {
+        copyIntoBuf(&model.frame_save_error_buf, &model.frame_save_error_len, "Enter a name for this frame.");
+        return;
+    }
+    if (model.tabs_len == 0) {
+        copyIntoBuf(&model.frame_save_error_buf, &model.frame_save_error_len, "Open at least one server pane first.");
+        return;
+    }
+    var frame: frames_store.SavedFrame = .{
+        .layout_variant = model.layout_variant,
+        .main_split = model.workspace_plan.main_fraction,
+        .sub_a_split = model.workspace_plan.a_fraction,
+        .sub_b_split = model.workspace_plan.b_fraction,
+    };
+    frame.setName(raw_name);
+    var idx: usize = 0;
+    while (idx < model.tabs_len) : (idx += 1) {
+        frame.addPane(model.tabs[idx].server_id, @tagName(model.tabs[idx].view));
+    }
+    model.saved_frames.upsert(frame) catch {
+        copyIntoBuf(&model.frame_save_error_buf, &model.frame_save_error_len, "Could not save workspace frame.");
+        return;
+    };
+    persistSavedFrames(model);
+    model.frame_name_buffer.clear();
+    model.frame_save_error_len = 0;
+    closeWorkspaceMenus(model);
+    refreshShell(model);
+    var toast_buf: [96]u8 = undefined;
+    const msg = std.fmt.bufPrint(&toast_buf, "Saved frame \"{s}\"", .{frame.name()}) catch "Saved workspace frame";
+    showToast(model, msg);
+}
+
+fn loadSavedWorkspaceFrame(model: *Model, index: usize) void {
+    if (index >= model.saved_frames.len) return;
+    const frame = model.saved_frames.items[index];
+    model.prev_layout_variant = model.layout_variant;
+    model.palette_open = false;
+    closeWorkspaceMenus(model);
+
+    // Close existing tabs not present in the target frame so the workspace restores cleanly.
+    var existing = model.tabs_len;
+    while (existing > 0) {
+        existing -= 1;
+        const sid = model.tabs[existing].server_id;
+        var keep = false;
+        var p_idx: usize = 0;
+        while (p_idx < frame.panes_len) : (p_idx += 1) {
+            if (std.mem.eql(u8, frame.panes[p_idx].serverId(), sid)) {
+                keep = true;
+                break;
+            }
+        }
+        if (!keep) closeTab(model, existing);
+    }
+
+    var opened: usize = 0;
+    var p_idx: usize = 0;
+    while (p_idx < frame.panes_len) : (p_idx += 1) {
+        const pane = &frame.panes[p_idx];
+        const srv = findServer(model, pane.serverId());
+        if (srv.id.len == 0) continue;
+        const route = parseRoute(pane.routeName()) orelse .terminal;
+        openTab(model, srv.id, route);
+        opened += 1;
+    }
+
+    if (opened == 0) {
+        showToast(model, "None of this frame's servers exist in your fleet");
+        refreshShell(model);
+        return;
+    }
+
+    model.layout_variant = frame.layout_variant;
+    model.layout_custom = false;
+    model.focused_pane_id = 0;
+    syncWorkspaceLayout(model);
+    if (model.workspace_plan.main_split_node != workspace.invalid_node) {
+        model.workspace_layout.setPageSplitFraction(model.workspace_page, model.workspace_plan.main_split_node, frame.main_split);
+    }
+    if (model.workspace_plan.a_split_node != workspace.invalid_node and model.workspace_plan.a_split_node != model.workspace_plan.main_split_node) {
+        model.workspace_layout.setPageSplitFraction(model.workspace_page, model.workspace_plan.a_split_node, frame.sub_a_split);
+    }
+    if (model.workspace_plan.b_split_node != workspace.invalid_node and model.workspace_plan.b_split_node != model.workspace_plan.main_split_node) {
+        model.workspace_layout.setPageSplitFraction(model.workspace_page, model.workspace_plan.b_split_node, frame.sub_b_split);
+    }
+    refreshShell(model);
+    var toast_buf: [96]u8 = undefined;
+    const msg = std.fmt.bufPrint(&toast_buf, "Loaded frame \"{s}\"", .{frame.name()}) catch "Loaded workspace frame";
+    showToastWithAction(model, msg, .undo_layout, "Undo");
+}
+
+fn deleteSavedWorkspaceFrame(model: *Model, index: usize) void {
+    if (!model.saved_frames.removeAt(index)) return;
+    persistSavedFrames(model);
+    refreshShell(model);
+    showToast(model, "Saved frame deleted");
+}
+
+fn dockDripToEdge(model: *Model, edge: morph_menu.DripDockEdge) void {
+    model.views_menu_pane_id = 0;
+    model.views_menu_open = false;
+    model.pane_menu_pane_id = 0;
+    model.pane_menu_open = false;
+    model.layout_menu_open = false;
+    model.morph.dock_edge = edge;
+    model.morph.dragging_handle = false;
+    model.drip_drag_hint_len = 0;
+    model.morph.setWhisper(edge.whisperText());
+    if (edge == .top) {
+        model.morph.open(.top_drip, .root, 0, false, 360.0, 178.0);
+    } else {
+        model.morph.open(.edge_drawer, .root, 0, false, 272.0, 320.0);
+    }
+    showToast(model, edge.whisperText());
+    refreshShell(model);
+}
+
+fn handleDripDrag(model: *Model, event: PaneDragEvent) void {
+    if (event.phase == 2) {
+        model.morph.dragging_handle = false;
+        model.drip_drag_hint_len = 0;
+        refreshShell(model);
+        return;
+    }
+    const preview = morph_menu.resolveDropEdge(event.x, event.y, event.viewWidth, event.viewHeight, model.morph.dock_edge);
+    if (event.phase == 0) {
+        model.morph.dragging_handle = true;
+        model.morph.drag_x = event.x;
+        model.morph.drag_y = event.y;
+        model.morph.drag_preview_edge = preview;
+        const hint = switch (preview) {
+            .left => "Release to dock Oars menu at the left edge",
+            .right => "Release to dock Oars menu at the right edge",
+            .top => "Release to keep Oars menu in the top bar",
+        };
+        copyIntoBuf(&model.drip_drag_hint_buf, &model.drip_drag_hint_len, hint);
+        refreshShell(model);
+        return;
+    }
+    model.morph.dragging_handle = false;
+    model.drip_drag_hint_len = 0;
+    dockDripToEdge(model, preview);
+}
+
+fn applyMorphHoverAction(model: *Model, action: morph_menu.HoverAction) void {
+    switch (action) {
+        .none => {},
+        .open_top_drip => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            model.morph.open(.top_drip, .root, 0, true, 360.0, 178.0);
+            refreshShell(model);
+        },
+        .open_status_drip => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            model.morph.open(.status_drip, .root, 0, true, 290.0, 56.0);
+            refreshShell(model);
+        },
+        .open_edge_drawer => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            model.morph.open(.edge_drawer, .root, 0, true, 272.0, 320.0);
+            refreshShell(model);
+        },
+        .close_surface => {
+            if (model.morph.opened_by_hover) {
+                model.morph.close(true);
+                refreshShell(model);
+            }
+        },
+    }
 }
 
 fn setSection(model: *Model, section: Section) void {
@@ -5612,6 +6472,7 @@ fn toggleFocusPane(model: *Model, pane_id: u64) void {
 }
 
 fn setLayoutVariant(model: *Model, variant: workspace.Variant) void {
+    model.prev_layout_variant = model.layout_variant;
     model.layout_variant = variant;
     model.layout_custom = false;
     model.focused_pane_id = 0;
@@ -5620,7 +6481,7 @@ fn setLayoutVariant(model: *Model, variant: workspace.Variant) void {
     refreshShell(model);
     var buf: [64]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, "{s} layout", .{variant.label()}) catch variant.label();
-    showToast(model, msg);
+    showToastWithAction(model, msg, .undo_layout, "Undo");
 }
 
 fn saveDefaultLayout(model: *Model) void {
@@ -5802,6 +6663,7 @@ fn resolveDataPaths(init: std.process.Init) void {
 
     known_hosts_path = native_sdk.app_dirs.join(native_sdk.app_dirs.currentPlatform(), &known_hosts_path_buf, &.{ data_dir, "known_hosts.json" }) catch "";
     servers_path = native_sdk.app_dirs.join(native_sdk.app_dirs.currentPlatform(), &servers_path_buf, &.{ data_dir, "servers.json" }) catch "";
+    frames_path = native_sdk.app_dirs.join(native_sdk.app_dirs.currentPlatform(), &frames_path_buf, &.{ data_dir, "frames.json" }) catch "";
 }
 
 const Auth = union(enum) {
@@ -7408,6 +8270,14 @@ fn showToast(model: *Model, message: []const u8) void {
     @memcpy(model.toast_buf[0..length], message[0..length]);
     model.toast_len = length;
     model.toast_ticks = 0;
+    model.toast_action_kind = .none;
+    model.toast_action_label_len = 0;
+}
+
+fn showToastWithAction(model: *Model, message: []const u8, kind: ToastActionKind, label: []const u8) void {
+    showToast(model, message);
+    model.toast_action_kind = kind;
+    copyIntoBuf(&model.toast_action_label_buf, &model.toast_action_label_len, label);
 }
 
 fn requestMonitorForSession(model: *Model, session: *Session) void {
@@ -14695,16 +15565,28 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .duplicate_pane => |pane_id| duplicatePane(model, pane_id),
         .toggle_pane_menu_for => |pane_id| {
             model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
             model.layout_menu_open = false;
             model.pane_menu_pane_id = if (model.pane_menu_pane_id == pane_id) 0 else pane_id;
             model.pane_menu_open = model.pane_menu_pane_id != 0;
+            if (model.pane_menu_open) {
+                model.morph.open(.pane_actions, .root, pane_id, false, 260.0, 220.0);
+            } else {
+                model.morph.close(false);
+            }
             refreshShell(model);
         },
         .toggle_views_menu_for => |pane_id| {
             model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
             model.layout_menu_open = false;
             model.views_menu_pane_id = if (model.views_menu_pane_id == pane_id) 0 else pane_id;
             model.views_menu_open = model.views_menu_pane_id != 0;
+            if (model.views_menu_open) {
+                model.morph.open(.pane_views, .root, pane_id, false, 236.0, 260.0);
+            } else {
+                model.morph.close(false);
+            }
             refreshShell(model);
         },
         .monitor_refresh_pane => |pane_id| {
@@ -14733,12 +15615,20 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .pane_drag => |event| handlePaneDrag(model, event),
         .toggle_layout_menu => {
             model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
             model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
             model.layout_menu_open = !model.layout_menu_open;
+            if (model.layout_menu_open) {
+                model.morph.open(.layout_frames, .root, 0, false, 310.0, 260.0);
+            } else {
+                model.morph.close(false);
+            }
             refreshShell(model);
         },
         .close_layout_menu => {
             model.layout_menu_open = false;
+            if (model.morph.surface == .layout_frames) model.morph.close(false);
         },
         .choose_layout_balanced => setLayoutVariant(model, .balanced),
         .choose_layout_columns => setLayoutVariant(model, .columns),
@@ -15402,15 +16292,24 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         },
         .drain => |timer| {
             if (timer.outcome != .fired) return;
+            const step_ms: u32 = if (model.drain_timer_mode == .slow) 250 else 16;
             if (model.toast_len > 0) {
-                const step_ms: u32 = if (model.drain_timer_mode == .slow) 250 else 16;
                 model.toast_ticks +|= step_ms;
                 if (model.toast_ticks >= 2500) {
                     model.toast_len = 0;
                     model.toast_ticks = 0;
+                    model.toast_action_kind = .none;
+                    model.toast_action_label_len = 0;
                 }
             }
             var refresh_needed = false;
+            const morph_was_active = model.morph.isAnimating() or model.morph.whisper_len > 0;
+            const hover_action = model.morph.tick(step_ms);
+            if (hover_action != .none) {
+                applyMorphHoverAction(model, hover_action);
+            } else if (morph_was_active) {
+                refresh_needed = true;
+            }
             var index: usize = 0;
             while (index < model.tabs_len) : (index += 1) {
                 drainSession(model, index, &refresh_needed);
@@ -15577,9 +16476,16 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .ai_web_proposal_approve => approveAiWebToolProposal(model),
         .ai_web_proposal_reject => rejectAiWebToolProposal(model),
         .close_settings => model.settings_open = false,
-        .system_appearance_changed => |is_dark_os| {
+        .system_appearance_changed => |appearance| {
+            const is_dark_os = appearance.color_scheme == .dark;
             model.system_dark = is_dark_os;
             if (model.theme_pref == .system) model.dark = is_dark_os;
+            model.morph.reduce_motion = appearance.reduce_motion;
+            model.morph.high_contrast = appearance.high_contrast;
+            if (appearance.reduce_motion) {
+                model.morph.snapAllSprings();
+            }
+            rebuildMorphTelemetry(model);
         },
         .toggle_theme => {
             const next_dark = !model.dark;
@@ -15599,7 +16505,10 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             model.dark = true;
         },
         .shell_notice => showToast(model, "Multi-pane layout arrives with multi-session support"),
-        .toggle_sidebar => model.sidebar_collapsed = !model.sidebar_collapsed,
+        .toggle_sidebar => {
+            model.sidebar_collapsed = !model.sidebar_collapsed;
+            model.morph.setSidebarExpanded(!model.sidebar_collapsed);
+        },
         .fleet_filter_edit => |edit| {
             model.fleet_filter.apply(edit);
             rebuildFleetRows(model);
@@ -15711,35 +16620,276 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             setView(model, view);
         },
         .toggle_views_menu => {
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
             if (model.activeSession()) |session| {
                 model.views_menu_pane_id = if (model.views_menu_pane_id == session.terminal_key) 0 else session.terminal_key;
             } else {
                 model.views_menu_pane_id = 0;
             }
             model.views_menu_open = model.views_menu_pane_id != 0;
+            if (model.views_menu_open) {
+                model.morph.open(.pane_views, .root, model.views_menu_pane_id, false, 236.0, 260.0);
+            } else {
+                model.morph.close(false);
+            }
             refreshShell(model);
         },
         .toggle_pane_menu => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.layout_menu_open = false;
             if (model.activeSession()) |session| {
                 model.pane_menu_pane_id = if (model.pane_menu_pane_id == session.terminal_key) 0 else session.terminal_key;
             } else {
                 model.pane_menu_pane_id = 0;
             }
             model.pane_menu_open = model.pane_menu_pane_id != 0;
+            if (model.pane_menu_open) {
+                model.morph.open(.pane_actions, .root, model.pane_menu_pane_id, false, 260.0, 220.0);
+            } else {
+                model.morph.close(false);
+            }
             refreshShell(model);
         },
         .open_palette => {
             model.palette_open = true;
             model.palette_query.clear();
             closeWorkspaceMenus(model);
+            model.morph.open(.palette, .root, 0, false, 540.0, 340.0);
+            rebuildPaletteServers(model);
+            model.morph.setPaletteTargetHeight(model.palette_list_height(), true);
             refreshShell(model);
         },
-        .close_palette => model.palette_open = false,
-        .palette_edit => |edit| model.palette_query.apply(edit),
+        .close_palette => {
+            model.palette_open = false;
+            if (model.morph.surface == .palette) model.morph.close(false);
+        },
+        .palette_edit => |edit| {
+            model.palette_query.apply(edit);
+            rebuildPaletteServers(model);
+            model.morph.setPaletteTargetHeight(model.palette_list_height(), false);
+        },
+        .palette_submit => executeTopPaletteMatch(model),
         .refresh_profiles => {
             reloadProfiles(model);
             model.status_line = "Fleet refreshed";
             showToast(model, "Fleet refreshed");
+        },
+        .toggle_status_drip => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            if (model.morph.surface == .status_drip) {
+                model.morph.close(false);
+            } else {
+                model.morph.open(.status_drip, .root, 0, false, 290.0, 56.0);
+            }
+            refreshShell(model);
+        },
+        .hover_enter_status_drip => {
+            const action = model.morph.hover.onTriggerEnter(.status_drip, model.morph.hover_drip_enabled, model.morph.surface != .closed);
+            applyMorphHoverAction(model, action);
+        },
+        .hover_leave_status_drip => {
+            model.morph.hover.onTriggerLeave(.status_drip, model.morph.opened_by_hover and model.morph.surface == .status_drip);
+        },
+        .status_drip_primary_action => {
+            model.morph.close(false);
+            if (model.has_active_tab()) {
+                setView(model, .monitor);
+            } else {
+                setSection(model, .servers);
+            }
+        },
+        .toggle_top_drip => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            if (model.morph.surface == .top_drip) {
+                model.morph.close(false);
+            } else {
+                model.morph.open(.top_drip, .root, 0, false, 360.0, 178.0);
+            }
+            refreshShell(model);
+        },
+        .hover_enter_top_drip => {
+            const action = model.morph.hover.onTriggerEnter(.top_drip, model.morph.hover_drip_enabled, model.morph.surface != .closed);
+            applyMorphHoverAction(model, action);
+        },
+        .hover_leave_top_drip => {
+            model.morph.hover.onTriggerLeave(.top_drip, model.morph.opened_by_hover and model.morph.surface == .top_drip);
+        },
+        .hover_enter_morph_surface => {
+            model.morph.hover.onSurfaceEnter();
+        },
+        .hover_leave_morph_surface => {
+            model.morph.hover.onSurfaceLeave(model.morph.opened_by_hover);
+        },
+        .close_morph_menu => {
+            model.morph.close(false);
+            refreshShell(model);
+        },
+        .drip_show_servers => {
+            model.morph.opened_by_hover = false;
+            model.morph.setSubView(.drip_servers, 360.0, 290.0);
+            refreshShell(model);
+        },
+        .drip_open_terminal => {
+            closeWorkspaceMenus(model);
+            if (model.has_active_tab()) {
+                setView(model, .terminal);
+            } else if (model.servers.len > 0) {
+                openTab(model, model.servers[0].id, .terminal);
+            } else {
+                setSection(model, .servers);
+            }
+        },
+        .drip_open_files => {
+            closeWorkspaceMenus(model);
+            if (model.has_active_tab()) {
+                setView(model, .files);
+            } else if (model.servers.len > 0) {
+                openTab(model, model.servers[0].id, .files);
+            } else {
+                setSection(model, .servers);
+            }
+        },
+        .drip_show_frames => {
+            model.morph.opened_by_hover = false;
+            model.morph.setSubView(.drip_frames, 360.0, 260.0);
+            refreshShell(model);
+        },
+        .drip_show_layouts => {
+            model.morph.opened_by_hover = false;
+            model.morph.setSubView(.drip_layouts, 360.0, 210.0);
+            refreshShell(model);
+        },
+        .drip_back_root => {
+            model.morph.setSubView(.root, 360.0, 178.0);
+            refreshShell(model);
+        },
+        .drip_drag => |event| handleDripDrag(model, event),
+        .dock_drip_top => dockDripToEdge(model, .top),
+        .dock_drip_left => dockDripToEdge(model, .left),
+        .dock_drip_right => dockDripToEdge(model, .right),
+        .toggle_edge_drawer => {
+            model.views_menu_pane_id = 0;
+            model.views_menu_open = false;
+            model.pane_menu_pane_id = 0;
+            model.pane_menu_open = false;
+            model.layout_menu_open = false;
+            if (model.morph.surface == .edge_drawer) {
+                model.morph.close(false);
+            } else {
+                model.morph.open(.edge_drawer, .root, 0, false, 272.0, 320.0);
+            }
+            refreshShell(model);
+        },
+        .hover_enter_edge_drawer => {
+            const action = model.morph.hover.onTriggerEnter(.edge_drawer, true, model.morph.surface != .closed);
+            applyMorphHoverAction(model, action);
+        },
+        .hover_leave_edge_drawer => {
+            model.morph.hover.onTriggerLeave(.edge_drawer, model.morph.opened_by_hover and model.morph.surface == .edge_drawer);
+        },
+        .open_save_frame_form => openSaveFrameForm(model),
+        .close_save_frame_form => {
+            model.frame_save_error_len = 0;
+            if (model.layout_menu_open) {
+                model.morph.setSubView(.root, 310.0, 260.0);
+            } else {
+                model.morph.setSubView(.drip_frames, 360.0, 260.0);
+            }
+            refreshShell(model);
+        },
+        .frame_name_edit => |edit| {
+            model.frame_name_buffer.apply(edit);
+            model.frame_save_error_len = 0;
+        },
+        .save_workspace_frame => saveCurrentWorkspaceFrame(model),
+        .load_saved_frame => |idx| loadSavedWorkspaceFrame(model, idx),
+        .delete_saved_frame => |idx| deleteSavedWorkspaceFrame(model, idx),
+        .pane_menu_show_dock => {
+            model.morph.setSubView(.pane_dock, 312.0, 260.0);
+            refreshShell(model);
+        },
+        .pane_menu_back_root => {
+            model.morph.setSubView(.root, 260.0, 220.0);
+            refreshShell(model);
+        },
+        .set_glass_look_liquid => {
+            model.morph.glass_look = .liquid_glass;
+            refreshShell(model);
+            showToast(model, "Glass look: Liquid glass");
+        },
+        .set_glass_look_frosted => {
+            model.morph.glass_look = .frosted;
+            refreshShell(model);
+            showToast(model, "Glass look: Frosted");
+        },
+        .set_glass_look_smoke => {
+            model.morph.glass_look = .smoke;
+            refreshShell(model);
+            showToast(model, "Glass look: Smoke");
+        },
+        .set_glass_look_solid => {
+            model.morph.glass_look = .solid;
+            refreshShell(model);
+            showToast(model, "Glass look: Solid");
+        },
+        .toggle_hover_drip => {
+            model.morph.hover_drip_enabled = !model.morph.hover_drip_enabled;
+            if (!model.morph.hover_drip_enabled) model.morph.hover.reset(false);
+            showToast(model, if (model.morph.hover_drip_enabled) "Hover-to-drip enabled" else "Hover-to-drip disabled");
+        },
+        .toast_trigger_action => {
+            switch (model.toast_action_kind) {
+                .none => {},
+                .undo_layout => {
+                    const restore = model.prev_layout_variant;
+                    model.toast_len = 0;
+                    model.toast_ticks = 0;
+                    model.toast_action_kind = .none;
+                    model.toast_action_label_len = 0;
+                    model.layout_variant = restore;
+                    model.layout_custom = false;
+                    model.focused_pane_id = 0;
+                    syncWorkspaceLayout(model);
+                    refreshShell(model);
+                    showToast(model, "Restored previous layout");
+                },
+            }
+        },
+        .dismiss_toast => {
+            model.toast_len = 0;
+            model.toast_ticks = 0;
+            model.toast_action_kind = .none;
+            model.toast_action_label_len = 0;
+        },
+        .morph_alt_tap => {
+            if (model.morph.noteAltTap()) {
+                if (model.morph.surface == .closed) {
+                    model.views_menu_pane_id = 0;
+                    model.views_menu_open = false;
+                    model.pane_menu_pane_id = 0;
+                    model.pane_menu_open = false;
+                    model.layout_menu_open = false;
+                    if (model.morph.dock_edge == .top) {
+                        model.morph.open(.top_drip, .root, 0, false, 360.0, 178.0);
+                    } else {
+                        model.morph.open(.edge_drawer, .root, 0, false, 272.0, 320.0);
+                    }
+                } else {
+                    model.morph.close(false);
+                }
+                refreshShell(model);
+            }
         },
         .chrome_changed => |chrome| {
             const min_header: f32 = if (builtin.os.tag == .windows) 44.0 else 52.0;
@@ -15755,13 +16905,23 @@ pub fn onChrome(chrome: native_sdk.platform.WindowChrome) ?Msg {
 }
 
 pub fn onAppearance(appearance: native_sdk.platform.Appearance) ?Msg {
-    return .{ .system_appearance_changed = appearance.color_scheme == .dark };
+    return .{ .system_appearance_changed = appearance };
 }
 
 pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
     if (keyboard.phase != .key_down) return null;
     if (keyboard.modifiers.hasCommandModifier() and std.ascii.eqlIgnoreCase(keyboard.key, "k")) return .open_palette;
     if (keyboard.modifiers.hasCommandModifier() and std.mem.eql(u8, keyboard.key, ",")) return .open_settings;
+    if (!keyboard.modifiers.control and !keyboard.modifiers.super and !keyboard.modifiers.shift and
+        (std.ascii.eqlIgnoreCase(keyboard.key, "alt") or std.ascii.eqlIgnoreCase(keyboard.key, "option")))
+    {
+        return .morph_alt_tap;
+    }
+    if (std.ascii.eqlIgnoreCase(keyboard.key, "enter") or std.ascii.eqlIgnoreCase(keyboard.key, "return")) {
+        if (app_handle) |app| {
+            if (app.model.palette_open and app.model.palette_has_query()) return .palette_submit;
+        }
+    }
     if (std.mem.eql(u8, keyboard.key, "escape")) {
         if (app_handle) |app| {
             if (app.model.palette_open) return .close_palette;
@@ -15773,9 +16933,19 @@ pub fn onKey(keyboard: canvas.WidgetKeyboardEvent) ?Msg {
             if (app.model.settings_open) return .close_settings;
             if (app.model.editor_open) return .close_editor;
             if (app.model.trust_visible) return .trust_reject;
-            if (app.model.layout_menu_open) return .close_layout_menu;
+            if (app.model.layout_menu_open) {
+                if (app.model.morph.subview == .save_frame) return .close_save_frame_form;
+                return .close_layout_menu;
+            }
             if (app.model.views_menu_pane_id != 0) return .{ .toggle_views_menu_for = app.model.views_menu_pane_id };
-            if (app.model.pane_menu_pane_id != 0) return .{ .toggle_pane_menu_for = app.model.pane_menu_pane_id };
+            if (app.model.pane_menu_pane_id != 0) {
+                if (app.model.morph.subview == .pane_dock) return .pane_menu_back_root;
+                return .{ .toggle_pane_menu_for = app.model.pane_menu_pane_id };
+            }
+            if (app.model.morph.surface != .closed) {
+                if (app.model.morph.subview != .root) return .drip_back_root;
+                return .close_morph_menu;
+            }
             if (app.model.focused_pane_id != 0) return .exit_focus;
         }
     }
@@ -15841,6 +17011,7 @@ const light_palette = Palette{
 pub fn appTokens(model: *const Model) canvas.DesignTokens {
     var tokens = canvas.DesignTokens.theme(.{ .color_scheme = if (model.dark) .dark else .light });
     const palette = if (model.dark) dark_palette else light_palette;
+    const look = model.morph.effectiveLook();
     const accent_wash = if (model.dark)
         canvas.Color.rgba8(0x0a, 0x84, 0xff, 0x30)
     else
@@ -15853,6 +17024,51 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
         canvas.Color.rgba8(0xff, 0xff, 0xff, 0x1a)
     else
         canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x14);
+    const glass_bg = switch (look) {
+        .liquid_glass => if (model.dark)
+            canvas.Color.rgba8(0x16, 0x1e, 0x2c, 0xc2)
+        else
+            canvas.Color.rgba8(0xf8, 0xfa, 0xfd, 0xc8),
+        .frosted => if (model.dark)
+            canvas.Color.rgba8(0x17, 0x1f, 0x2e, 0xde)
+        else
+            canvas.Color.rgba8(0xf7, 0xf9, 0xfd, 0xe4),
+        .smoke => if (model.dark)
+            canvas.Color.rgba8(0x0b, 0x0f, 0x17, 0xee)
+        else
+            canvas.Color.rgba8(0xe4, 0xea, 0xf3, 0xf0),
+        .solid => palette.surface,
+    };
+    const dialog_glass_bg = switch (look) {
+        .liquid_glass => if (model.dark)
+            canvas.Color.rgba8(0x14, 0x1b, 0x28, 0xde)
+        else
+            canvas.Color.rgba8(0xf8, 0xfa, 0xfd, 0xe0),
+        .frosted => if (model.dark)
+            canvas.Color.rgba8(0x15, 0x1c, 0x28, 0xeb)
+        else
+            canvas.Color.rgba8(0xf8, 0xfa, 0xfd, 0xed),
+        .smoke => if (model.dark)
+            canvas.Color.rgba8(0x0b, 0x0f, 0x17, 0xf2)
+        else
+            canvas.Color.rgba8(0xe6, 0xec, 0xf4, 0xf3),
+        .solid => palette.surface,
+    };
+    const glass_border = switch (look) {
+        .liquid_glass => if (model.dark)
+            canvas.Color.rgba8(0xff, 0xff, 0xff, 0x38)
+        else
+            canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x24),
+        .frosted => if (model.dark)
+            canvas.Color.rgba8(0xff, 0xff, 0xff, 0x2c)
+        else
+            canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x20),
+        .smoke => if (model.dark)
+            canvas.Color.rgba8(0xff, 0xff, 0xff, 0x26)
+        else
+            canvas.Color.rgba8(0x0f, 0x17, 0x2a, 0x26),
+        .solid => palette.border,
+    };
     tokens.colors.background = palette.background;
     tokens.colors.surface = palette.surface;
     tokens.colors.surface_subtle = palette.surface_subtle;
@@ -15871,31 +17087,56 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
     tokens.colors.scrim = palette.scrim;
     tokens.spacing = .{ .xs = 4, .sm = 8, .md = 12, .lg = 16, .xl = 20 };
     tokens.radius = .{ .none = 0, .sm = 6, .md = 8, .lg = 12, .xl = 16 };
-    // Keep modal dialogs and cards solid across rest, hover, and press states (never shift shade/opacity on pointer interaction).
+    // Floating MorphGlass dialogs and toast cards track GlassLook while staying invariant across rest/hover/press (never shifting opacity on pointer hover).
     tokens.controls.dialog = .{
-        .background = palette.surface,
-        .hover_background = palette.surface,
-        .active_background = palette.surface,
-        .pressed_background = palette.surface,
-        .border = palette.border,
+        .background = dialog_glass_bg,
+        .hover_background = dialog_glass_bg,
+        .active_background = dialog_glass_bg,
+        .pressed_background = dialog_glass_bg,
+        .border = glass_border,
         .radius = tokens.radius.xl,
     };
     tokens.controls.card = .{
-        .background = palette.surface,
-        .hover_background = palette.surface,
-        .active_background = palette.surface,
-        .pressed_background = palette.surface,
-        .border = palette.border,
+        .background = dialog_glass_bg,
+        .hover_background = dialog_glass_bg,
+        .active_background = dialog_glass_bg,
+        .pressed_background = dialog_glass_bg,
+        .border = glass_border,
         .radius = tokens.radius.lg,
+    };
+    const glass_surface_tokens = canvas.ControlVisualTokens{
+        .background = glass_bg,
+        .hover_background = glass_bg,
+        .active_background = glass_bg,
+        .pressed_background = glass_bg,
+        .border = glass_border,
+        .radius = tokens.radius.xl,
+    };
+    tokens.controls.popover = glass_surface_tokens;
+    tokens.controls.menu_surface = glass_surface_tokens;
+    tokens.controls.dropdown_menu = glass_surface_tokens;
+    tokens.controls.menu_item = .{
+        .hover_background = accent_wash,
+        .active_background = palette.accent,
+        .pressed_background = palette.accent,
+        .active_foreground = palette.accent_text,
+        .radius = tokens.radius.md,
     };
     tokens.controls.tabs = .{
         .background = palette.surface_subtle,
-        .border = palette.border,
+        .border = glass_border,
         .radius = tokens.radius.md,
     };
-    tokens.controls.segmented_control = .{
+    tokens.controls.segmented_control = if (look == .solid) .{
         .active_background = palette.surface,
+        .active_foreground = palette.text,
         .border = palette.border,
+        .foreground = palette.text,
+        .radius = tokens.radius.sm,
+    } else .{
+        .active_background = palette.accent,
+        .active_foreground = palette.accent_text,
+        .border = glass_border,
         .foreground = palette.text,
         .radius = tokens.radius.sm,
     };
@@ -15934,8 +17175,14 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
         .background = palette.surface_pressed,
         .active_background = palette.accent,
     };
-    // Disable CPU vImageBoxConvolve scrim/backdrop blur so modal scrolling stays 60-120 FPS and avoids ~48 MB transient blur buffers.
-    tokens.blur = .{ .none = 0, .sm = 0, .md = 0, .scrim = 0 };
+    // Enable localized GPU/live glass blur on floating menus, palettes, dialogs, and toast pills while keeping full-window scrim blur at 0 for 60-120 FPS scrolling.
+    const blur_md = look.blurRadius();
+    tokens.blur = .{
+        .none = 0,
+        .sm = if (blur_md > 0) @max(8.0, blur_md * 0.65) else 0,
+        .md = blur_md,
+        .scrim = 0,
+    };
     tokens.shadow = .{
         .none = .{ .y = 0, .blur = 0, .spread = 0 },
         .xs = .{ .y = 1, .blur = 2, .spread = 0 },
@@ -15975,7 +17222,7 @@ pub fn appTokens(model: *const Model) canvas.DesignTokens {
 }
 
 fn desiredDrainMode(model: *const Model) DrainMode {
-    if (model.broadcast_running or model.ai_provider_test_running or model.ai_turn_running or exa_worker != null) {
+    if (model.broadcast_running or model.ai_provider_test_running or model.ai_turn_running or exa_worker != null or model.morph.needsFastTimer()) {
         return .fast;
     }
     var index: usize = 0;
@@ -16017,6 +17264,8 @@ pub fn initFx(model: *Model, fx: *Effects) void {
     app_handle = app;
     model.system_dark = app.system_appearance.color_scheme == .dark;
     if (model.theme_pref == .system) model.dark = model.system_dark;
+    model.morph.reduce_motion = app.system_appearance.reduce_motion;
+    model.morph.high_contrast = app.system_appearance.high_contrast;
     syncDrainTimer(model, fx);
     if (ai_workspace != null) {
         requestStoredAiCredentials(model, fx);
@@ -16025,6 +17274,10 @@ pub fn initFx(model: *Model, fx: *Effects) void {
 
 pub const AppUi = canvas.Ui(Msg);
 pub const app_markup = @embedFile("app.native");
+pub const app_markup_sources = [_]canvas.ui_markup.SourceFile{
+    .{ .path = "components/morph_drip.native", .source = @embedFile("components/morph_drip.native") },
+    .{ .path = "components/morph_menu.native", .source = @embedFile("components/morph_menu.native") },
+};
 
 pub const OarsApp = native_sdk.UiApp(Model, Msg);
 
@@ -16039,7 +17292,7 @@ pub fn mobileOptions() OarsApp.Options {
         .on_key = onKey,
         .on_chrome = onChrome,
         .on_appearance = onAppearance,
-        .markup = .{ .source = app_markup },
+        .markup = .{ .source = app_markup, .sources = &app_markup_sources },
     };
 }
 
@@ -16077,6 +17330,8 @@ pub fn loadInitialProfiles(model: *Model) void {
     reloadBackupJobs(model);
     ensureVaultDefaultPath(model);
     reloadAiWorkspaceState(model);
+    reloadSavedFrames(model);
+    rebuildMorphTelemetry(model);
 }
 
 pub fn setAppHandle(app: *OarsApp) void {

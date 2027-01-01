@@ -1,0 +1,500 @@
+diff --git a/src/primitives/canvas/root.zig b/src/primitives/canvas/root.zig
+index 2e6532e..c78085c 100644
+--- a/src/primitives/canvas/root.zig
++++ b/src/primitives/canvas/root.zig
+@@ -394,6 +394,7 @@ pub const MotionAnimationOptions = token_model.MotionAnimationOptions;
+ pub const MotionTokens = token_model.MotionTokens;
+ pub const SpringToken = token_model.SpringToken;
+ pub const BlurTokenRef = token_model.BlurTokenRef;
++pub const SurfaceContour = widget_model.SurfaceContour;
+ pub const ScrollPhysics = token_model.ScrollPhysics;
+ pub const ScrollOverscroll = token_model.ScrollOverscroll;
+ pub const ScrollState = token_model.ScrollState;
+diff --git a/src/primitives/canvas/ui.zig b/src/primitives/canvas/ui.zig
+index da05579..473aa3c 100644
+--- a/src/primitives/canvas/ui.zig
++++ b/src/primitives/canvas/ui.zig
+@@ -638,6 +638,8 @@ pub fn Ui(comptime Msg: type) type {
+             size: canvas.WidgetSize = .default,
+             /// Resolve backdrop blur against the live design-token register.
+             backdrop_blur_token: @FieldType(Widget, "backdrop_blur_token") = null,
++            /// Organic glass contour silhouette for floating popover/menu surfaces.
++            surface_contour: canvas.SurfaceContour = .rounded,
+             /// Definite width: the widget is exactly this wide (the value
+             /// becomes both the min and max bound), so intrinsic content
+             /// can neither shrink nor silently overflow the box. 0 keeps
+@@ -3971,6 +3973,7 @@ pub fn Ui(comptime Msg: type) type {
+                 .resize_origin = options.resize_origin,
+                 .tooltip_delay_ms = options.tooltip_delay,
+             };
++            if (options.surface_contour != .rounded) widget.style.surface_contour = options.surface_contour;
+             if (self.construction_policy) |policy| {
+                 construction.element(policy, &widget, options);
+                 return widget;
+diff --git a/src/primitives/canvas/ui_schema.zig b/src/primitives/canvas/ui_schema.zig
+index 692ea8a..cd6e470 100644
+--- a/src/primitives/canvas/ui_schema.zig
++++ b/src/primitives/canvas/ui_schema.zig
+@@ -612,6 +612,7 @@ pub const attrs = [_]AttrInfo{
+     .{ .code = 103, .name = "command", .class = .text, .group = .option, .field = "command" },
+     .{ .code = 104, .name = "focusable", .class = .flag, .group = .option },
+     .{ .code = 105, .name = "backdrop-blur", .class = .option, .group = .option, .field = "backdrop_blur_token" },
++    .{ .code = 106, .name = "surface-contour", .class = .option, .group = .option, .field = "surface_contour" },
+ };
+ 
+ // ----------------------------------------------------------------- events
+diff --git a/src/primitives/canvas/ui_schema_tests.zig b/src/primitives/canvas/ui_schema_tests.zig
+index 19ad933..a35652b 100644
+--- a/src/primitives/canvas/ui_schema_tests.zig
++++ b/src/primitives/canvas/ui_schema_tests.zig
+@@ -22,7 +22,7 @@ test "registry codes are stable: assigned at birth, never renumbered or renamed"
+     // the new fingerprint ONLY for additions; renames/renumbers are
+     // schema-version-bump events, not silent edits.
+     try testing.expectEqual(@as(usize, 76), schema.elements.len);
+-    try testing.expectEqual(@as(usize, 105), schema.attrs.len);
++    try testing.expectEqual(@as(usize, 106), schema.attrs.len);
+     try testing.expectEqual(@as(usize, 15), schema.events.len);
+     // The element table runs through the span composite (64), the
+     // bubble-reactions composite (65), the media surface (66), the
+@@ -53,10 +53,11 @@ test "registry codes are stable: assigned at birth, never renumbered or renamed"
+     // textarea Enter policy submit-on-enter (97), and the responsive
+     // layout ceiling max-width (98), and the registered-image source
+     // rectangle source-x (99), source-y (100), source-width (101), and
+-    // source-height (102), retained command name (103), and explicit
+-    // keyboard eligibility focusable (104), and token backdrop-blur (105).
++    // source-height (102), retained command name (103), explicit
++    // keyboard eligibility focusable (104), token backdrop-blur (105),
++    // and floating glass surface-contour (106).
+     try testing.expectEqual(
+-        @as(u64, 0x3406ee8d72535970),
++        @as(u64, 0xabcaa825ebb4afcb),
+         tableFingerprint(schema.AttrInfo, &schema.attrs),
+     );
+     // The event table runs through the pointer-hover containment pair
+diff --git a/src/primitives/canvas/widget_builtin_tests.zig b/src/primitives/canvas/widget_builtin_tests.zig
+index 08880ad..f0c56c5 100644
+--- a/src/primitives/canvas/widget_builtin_tests.zig
++++ b/src/primitives/canvas/widget_builtin_tests.zig
+@@ -5218,3 +5218,85 @@ test "search fields clip an overflowing value and keep chrome outside the clip"
+     try std.testing.expect(caret_index.? < pop_index.?);
+     try std.testing.expect(pop_index.? < clear_transform_index.?);
+ }
++
++test "popover surface_contour emits Bezier meniscus contour and directional specular rim while default rounded stays unchanged" {
++    const contours = [_]canvas.SurfaceContour{ .drip_top, .edge_left, .edge_right, .bridge_left, .bridge_right };
++    for (contours) |contour| {
++        var commands: [64]CanvasCommand = undefined;
++        var builder = Builder.init(&commands);
++        const popover = Widget{
++            .id = 42,
++            .kind = .popover,
++            .frame = geometry.RectF.init(40, 20, 240, 140),
++            .style = .{ .surface_contour = contour },
++        };
++        try emitWidgetTree(&builder, popover, .{});
++        const list = builder.displayList();
++
++        var fill_paths: usize = 0;
++        var stroke_paths: usize = 0;
++        var gradient_rim = false;
++        for (list.commands) |cmd| {
++            switch (cmd) {
++                .fill_path => |fp| {
++                    fill_paths += 1;
++                    try std.testing.expect(fp.elements.len >= 9);
++                },
++                .stroke_path => |sp| {
++                    stroke_paths += 1;
++                    if (sp.stroke.fill == .linear_gradient) gradient_rim = true;
++                },
++                else => {},
++            }
++        }
++        try std.testing.expectEqual(@as(usize, 1), fill_paths);
++        try std.testing.expectEqual(@as(usize, 2), stroke_paths);
++        try std.testing.expect(gradient_rim);
++    }
++
++    // Default `.rounded` keeps classic fill_rounded_rect + stroke_rect output.
++    var default_cmds: [64]CanvasCommand = undefined;
++    var default_builder = Builder.init(&default_cmds);
++    try emitWidgetTree(&default_builder, .{
++        .id = 43,
++        .kind = .popover,
++        .frame = geometry.RectF.init(40, 20, 240, 140),
++    }, .{});
++    var saw_rounded_rect = false;
++    for (default_builder.displayList().commands) |cmd| {
++        if (cmd == .fill_rounded_rect) saw_rounded_rect = true;
++        try std.testing.expect(cmd != .fill_path);
++    }
++    try std.testing.expect(saw_rounded_rect);
++}
++
++test "backdrop-blur dialogs and cards emit directional specular rim while plain ones stay unchanged" {
++    var plain_cmds: [64]CanvasCommand = undefined;
++    var plain_builder = Builder.init(&plain_cmds);
++    try emitWidgetTree(&plain_builder, .{
++        .id = 50,
++        .kind = .dialog,
++        .frame = geometry.RectF.init(40, 20, 320, 220),
++    }, .{});
++    for (plain_builder.displayList().commands) |cmd| {
++        if (cmd == .stroke_rect) {
++            try std.testing.expect(cmd.stroke_rect.stroke.fill != .linear_gradient);
++        }
++    }
++
++    var glass_cmds: [64]CanvasCommand = undefined;
++    var glass_builder = Builder.init(&glass_cmds);
++    try emitWidgetTree(&glass_builder, .{
++        .id = 51,
++        .kind = .dialog,
++        .frame = geometry.RectF.init(40, 20, 320, 220),
++        .backdrop_blur_token = .md,
++    }, .{});
++    var saw_specular = false;
++    for (glass_builder.displayList().commands) |cmd| {
++        if (cmd == .stroke_rect and cmd.stroke_rect.stroke.fill == .linear_gradient) {
++            saw_specular = true;
++        }
++    }
++    try std.testing.expect(saw_specular);
++}
+diff --git a/src/primitives/canvas/widget_invalidation.zig b/src/primitives/canvas/widget_invalidation.zig
+index f4b9cbf..9b945cb 100644
+--- a/src/primitives/canvas/widget_invalidation.zig
++++ b/src/primitives/canvas/widget_invalidation.zig
+@@ -964,7 +964,8 @@ fn widgetStylesEqual(a: WidgetStyle, b: WidgetStyle) bool {
+         optionalColorsEqual(a.focus_ring, b.focus_ring) and
+         optionalF32Equal(a.radius, b.radius) and
+         optionalF32Equal(a.stroke_width, b.stroke_width) and
+-        a.quiet_hover == b.quiet_hover;
++        a.quiet_hover == b.quiet_hover and
++        a.surface_contour == b.surface_contour;
+ }
+ 
+ fn widgetSemanticsEqual(a: WidgetSemantics, b: WidgetSemantics) bool {
+diff --git a/src/primitives/canvas/widget_render_surfaces.zig b/src/primitives/canvas/widget_render_surfaces.zig
+index 35d0610..13a4593 100644
+--- a/src/primitives/canvas/widget_render_surfaces.zig
++++ b/src/primitives/canvas/widget_render_surfaces.zig
+@@ -168,6 +168,22 @@ pub fn emitCardWidgetChrome(builder: *Builder, widget: Widget, tokens: DesignTok
+             .width = controlStrokeWidth(widget, visual, tokens.stroke.hairline),
+         },
+     }));
++    if (widget.backdrop_blur_token != null and widget.backdrop_blur_token.? != .none) {
++        const rect = widget.frame.normalized();
++        try builder.strokeRect(snapHairlineStrokeRect(tokens, .{
++            .id = widgetPartId(widget.id, 5),
++            .rect = widget.frame,
++            .radius = radius,
++            .stroke = .{
++                .fill = .{ .linear_gradient = .{
++                    .start = geometry.PointF.init(rect.x, rect.y),
++                    .end = geometry.PointF.init(rect.maxX(), rect.maxY()),
++                    .stops = &liquid_rim_stops,
++                } },
++                .width = 1.25,
++            },
++        }));
++    }
+     if (widget.text.len == 0) return;
+ 
+     const title_size = widgetTypographySizeWithTokens(widget, tokens.typography.body_size + 1, tokens);
+@@ -232,6 +248,22 @@ pub fn emitModalSurfaceWidgetChrome(builder: *Builder, widget: Widget, tokens: D
+             .width = controlStrokeWidth(widget, visual, tokens.stroke.hairline),
+         },
+     }));
++    if (widget.backdrop_blur_token != null and widget.backdrop_blur_token.? != .none) {
++        const rect = widget.frame.normalized();
++        try builder.strokeRect(snapHairlineStrokeRect(tokens, .{
++            .id = widgetPartId(widget.id, 5),
++            .rect = widget.frame,
++            .radius = radius,
++            .stroke = .{
++                .fill = .{ .linear_gradient = .{
++                    .start = geometry.PointF.init(rect.x, rect.y),
++                    .end = geometry.PointF.init(rect.maxX(), rect.maxY()),
++                    .stops = &liquid_rim_stops,
++                } },
++                .width = 1.5,
++            },
++        }));
++    }
+     if (widget.text.len == 0) return;
+ 
+     const title_size = widgetTypographySizeWithTokens(widget, tokens.typography.title_size, tokens);
+@@ -710,9 +742,235 @@ pub fn emitResizableWidgetHandle(builder: *Builder, widget: Widget, tokens: Desi
+     });
+ }
+ 
++const liquid_rim_stops = [_]drawing_model.GradientStop{
++    .{ .offset = 0.0, .color = Color.rgba8(255, 255, 255, 150) },
++    .{ .offset = 0.36, .color = Color.rgba8(255, 255, 255, 22) },
++    .{ .offset = 0.62, .color = Color.rgba8(255, 255, 255, 0) },
++    .{ .offset = 1.0, .color = Color.rgba8(255, 255, 255, 64) },
++};
++
++fn buildContourElements(builder: *Builder, frame: geometry.RectF, radius: Radius, contour: widget_model.SurfaceContour) Error!?[]const drawing_model.PathElement {
++    const rect = frame.normalized();
++    if (rect.width <= 2 or rect.height <= 2) return null;
++    const x0 = rect.x;
++    const y0 = rect.y;
++    const x1 = rect.maxX();
++    const y1 = rect.maxY();
++    const r = @min(@max(radius.bottom_left, radius.top_left), @min(rect.width * 0.4, rect.height * 0.4));
++    const k: f32 = 0.55228475; // cubic Bezier quarter-circle constant
++    const neck = @min(12.0, @min(rect.width * 0.14, rect.height * 0.25));
++
++    switch (contour) {
++        .rounded => return null,
++        .drip_top => {
++            // Flush top edge with outward concave meniscus shoulders curving into vertical sides and convex bottom corners.
++            const p = try builder.allocPathElements(9);
++            const fl = x0 - neck;
++            const fr = x1 + neck;
++            p[0] = .{ .verb = .move_to, .points = .{ geometry.PointF.init(fl, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[1] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(fr, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            // Top-right concave meniscus shoulder curving inward to right edge.
++            p[2] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1 + neck * 0.25, y0),
++                geometry.PointF.init(x1, y0 + neck * 0.25),
++                geometry.PointF.init(x1, y0 + neck),
++            } };
++            p[3] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1, y1 - r), geometry.PointF.zero(), geometry.PointF.zero() } };
++            // Bottom-right convex corner.
++            p[4] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1, y1 - r + r * k),
++                geometry.PointF.init(x1 - r + r * k, y1),
++                geometry.PointF.init(x1 - r, y1),
++            } };
++            p[5] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0 + r, y1), geometry.PointF.zero(), geometry.PointF.zero() } };
++            // Bottom-left convex corner.
++            p[6] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0 + r - r * k, y1),
++                geometry.PointF.init(x0, y1 - r + r * k),
++                geometry.PointF.init(x0, y1 - r),
++            } };
++            p[7] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0, y0 + neck), geometry.PointF.zero(), geometry.PointF.zero() } };
++            // Top-left concave meniscus shoulder flaring out to top bar.
++            p[8] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0, y0 + neck * 0.25),
++                geometry.PointF.init(x0 - neck * 0.25, y0),
++                geometry.PointF.init(fl, y0),
++            } };
++            return p;
++        },
++        .edge_left => {
++            // Flush left edge with concave top/bottom fillets curving into convex right corners.
++            const p = try builder.allocPathElements(9);
++            const ft = y0 - neck;
++            const fb = y1 + neck;
++            p[0] = .{ .verb = .move_to, .points = .{ geometry.PointF.init(x0, ft), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[1] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0, y0 - neck * 0.25),
++                geometry.PointF.init(x0 + neck * 0.25, y0),
++                geometry.PointF.init(x0 + neck, y0),
++            } };
++            p[2] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1 - r, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[3] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1 - r + r * k, y0),
++                geometry.PointF.init(x1, y0 + r - r * k),
++                geometry.PointF.init(x1, y0 + r),
++            } };
++            p[4] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1, y1 - r), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[5] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1, y1 - r + r * k),
++                geometry.PointF.init(x1 - r + r * k, y1),
++                geometry.PointF.init(x1 - r, y1),
++            } };
++            p[6] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0 + neck, y1), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[7] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0 + neck * 0.25, y1),
++                geometry.PointF.init(x0, y1 + neck * 0.25),
++                geometry.PointF.init(x0, fb),
++            } };
++            p[8] = .{ .verb = .close };
++            return p;
++        },
++        .edge_right => {
++            // Flush right edge with concave top/bottom fillets curving into convex left corners.
++            const p = try builder.allocPathElements(9);
++            const ft = y0 - neck;
++            const fb = y1 + neck;
++            p[0] = .{ .verb = .move_to, .points = .{ geometry.PointF.init(x1, ft), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[1] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1, y0 - neck * 0.25),
++                geometry.PointF.init(x1 - neck * 0.25, y0),
++                geometry.PointF.init(x1 - neck, y0),
++            } };
++            p[2] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0 + r, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[3] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0 + r - r * k, y0),
++                geometry.PointF.init(x0, y0 + r - r * k),
++                geometry.PointF.init(x0, y0 + r),
++            } };
++            p[4] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0, y1 - r), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[5] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0, y1 - r + r * k),
++                geometry.PointF.init(x0 + r - r * k, y1),
++                geometry.PointF.init(x0 + r, y1),
++            } };
++            p[6] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1 - neck, y1), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[7] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1 - neck * 0.25, y1),
++                geometry.PointF.init(x1, y1 + neck * 0.25),
++                geometry.PointF.init(x1, fb),
++            } };
++            p[8] = .{ .verb = .close };
++            return p;
++        },
++        .bridge_left, .bridge_right => {
++            // Rounded glass menu with an upward concave bridge neck connecting to its trigger anchor.
++            const p = try builder.allocPathElements(12);
++            const bridge_w = @min(26.0, rect.width * 0.22);
++            const bridge_h = @min(6.0, rect.height * 0.12);
++            const bx = if (contour == .bridge_left)
++                @min(x0 + r + bridge_w * 0.6, x1 - r - bridge_w * 0.6)
++            else
++                @max(x1 - r - bridge_w * 0.6, x0 + r + bridge_w * 0.6);
++            const b0 = bx - bridge_w * 0.5;
++            const b1 = bx + bridge_w * 0.5;
++            p[0] = .{ .verb = .move_to, .points = .{ geometry.PointF.init(x0 + r, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[1] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(b0, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            // Concave upward liquid neck to trigger edge.
++            p[2] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(b0 + bridge_w * 0.24, y0),
++                geometry.PointF.init(b0 + bridge_w * 0.24, y0 - bridge_h),
++                geometry.PointF.init(bx, y0 - bridge_h),
++            } };
++            p[3] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(b1 - bridge_w * 0.24, y0 - bridge_h),
++                geometry.PointF.init(b1 - bridge_w * 0.24, y0),
++                geometry.PointF.init(b1, y0),
++            } };
++            p[4] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1 - r, y0), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[5] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1 - r + r * k, y0),
++                geometry.PointF.init(x1, y0 + r - r * k),
++                geometry.PointF.init(x1, y0 + r),
++            } };
++            p[6] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x1, y1 - r), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[7] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x1, y1 - r + r * k),
++                geometry.PointF.init(x1 - r + r * k, y1),
++                geometry.PointF.init(x1 - r, y1),
++            } };
++            p[8] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0 + r, y1), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[9] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0 + r - r * k, y1),
++                geometry.PointF.init(x0, y1 - r + r * k),
++                geometry.PointF.init(x0, y1 - r),
++            } };
++            p[10] = .{ .verb = .line_to, .points = .{ geometry.PointF.init(x0, y0 + r), geometry.PointF.zero(), geometry.PointF.zero() } };
++            p[11] = .{ .verb = .cubic_to, .points = .{
++                geometry.PointF.init(x0, y0 + r - r * k),
++                geometry.PointF.init(x0 + r - r * k, y0),
++                geometry.PointF.init(x0 + r, y0),
++            } };
++            return p;
++        },
++    }
++}
++
++fn emitLiquidGlassContourChrome(builder: *Builder, widget: Widget, tokens: DesignTokens, visual: ControlVisualTokens, fallback_radius: f32) Error!bool {
++    if (widget.style.surface_contour == .rounded) return false;
++    const radius = controlRadius(widget, visual, fallback_radius);
++    const elements = (try buildContourElements(builder, widget.frame, radius, widget.style.surface_contour)) orelse return false;
++
++    const shadow_token = tokens.shadow.md;
++    if (shadow_token.y != 0 or shadow_token.blur != 0 or shadow_token.spread != 0) {
++        try builder.shadow(.{
++            .id = widgetPartId(widget.id, 1),
++            .rect = widget.frame,
++            .radius = radius,
++            .offset = .{ .dx = 0, .dy = shadow_token.y },
++            .blur = shadow_token.blur,
++            .spread = shadow_token.spread,
++            .color = tokens.colors.shadow,
++        });
++    }
++
++    // Main translucent/frosted glass body along the exact organic contour.
++    try builder.fillPath(.{
++        .id = widgetPartId(widget.id, 2),
++        .elements = elements,
++        .fill = colorFill(surfaceStateBackground(widget, visual, tokens)),
++    });
++
++    // Outer 1px hairline keyline (MorphGlass .hair) so specular catchlight stays crisp on light backgrounds.
++    try builder.strokePath(.{
++        .id = widgetPartId(widget.id, 3),
++        .elements = elements,
++        .stroke = .{
++            .fill = widgetBorderFill(widget, visual.border orelse tokens.colors.border),
++            .width = controlStrokeWidth(widget, visual, tokens.stroke.hairline),
++        },
++    });
++
++    // Directional ~150-degree specular rim catchlight (MorphGlass .rim).
++    const rect = widget.frame.normalized();
++    try builder.strokePath(.{
++        .id = widgetPartId(widget.id, 4),
++        .elements = elements,
++        .stroke = .{
++            .fill = .{ .linear_gradient = .{
++                .start = geometry.PointF.init(rect.x, rect.y),
++                .end = geometry.PointF.init(rect.maxX(), rect.maxY()),
++                .stops = &liquid_rim_stops,
++            } },
++            .width = 1.5,
++        },
++    });
++    return true;
++}
++
+ pub fn emitPopoverWidgetChrome(builder: *Builder, widget: Widget, tokens: DesignTokens) Error!void {
+     if (tokens.control_geometry_policy != null) return recipe.emit(.floating, builder, widget, tokens, surfaceControlVisualTokens(widget, tokens), tokens.radius.xl);
+     const visual = surfaceControlVisualTokens(widget, tokens);
++    if (try emitLiquidGlassContourChrome(builder, widget, tokens, visual, tokens.radius.xl)) return;
+     const radius = controlRadius(widget, visual, tokens.radius.xl);
+     const shadow_token = tokens.shadow.md;
+     if (shadow_token.y != 0 or shadow_token.blur != 0 or shadow_token.spread != 0) {
+@@ -747,6 +1005,7 @@ pub fn emitPopoverWidgetChrome(builder: *Builder, widget: Widget, tokens: Design
+ pub fn emitMenuSurfaceWidgetChrome(builder: *Builder, widget: Widget, tokens: DesignTokens) Error!void {
+     if (tokens.control_geometry_policy != null) return recipe.emit(.floating, builder, widget, tokens, surfaceControlVisualTokens(widget, tokens), tokens.radius.lg);
+     const visual = surfaceControlVisualTokens(widget, tokens);
++    if (try emitLiquidGlassContourChrome(builder, widget, tokens, visual, tokens.radius.lg)) return;
+     const radius = controlRadius(widget, visual, tokens.radius.lg);
+     const shadow_token = tokens.shadow.md;
+     if (shadow_token.y != 0 or shadow_token.blur != 0 or shadow_token.spread != 0) {
+diff --git a/src/primitives/canvas/widgets.zig b/src/primitives/canvas/widgets.zig
+index 3220300..a94513b 100644
+--- a/src/primitives/canvas/widgets.zig
++++ b/src/primitives/canvas/widgets.zig
+@@ -505,6 +505,15 @@ pub const WidgetLayoutStyle = struct {
+     zero_intrinsic: bool = false,
+ };
+ 
++pub const SurfaceContour = enum {
++    rounded,
++    drip_top,
++    edge_left,
++    edge_right,
++    bridge_left,
++    bridge_right,
++};
++
+ pub const WidgetStyle = struct {
+     background: ?Color = null,
+     foreground: ?Color = null,
+@@ -524,6 +533,8 @@ pub const WidgetStyle = struct {
+     /// selection fills, the focus ring, cursor intent, and hit testing
+     /// resolve on their own channels and stay exactly as they were.
+     quiet_hover: bool = false,
++    /// Optional organic glass contour silhouette for floating popover/menu surfaces.
++    surface_contour: SurfaceContour = .rounded,
+ };
+ 
+ pub const WidgetVariant = enum {

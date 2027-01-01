@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !void {
         .on_key = app.onKey,
         .on_chrome = app.onChrome,
         .on_appearance = app.onAppearance,
-        .markup = .{ .source = app.app_markup, .watch_path = "src/app.native", .io = init.io },
+        .markup = .{ .source = app.app_markup, .sources = &app.app_markup_sources, .watch_path = "src/app.native", .io = init.io },
     });
 
     app.setAppHandle(app_state);

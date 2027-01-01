@@ -105,6 +105,64 @@ The patch appends the missing `reserved` and `reserved1..reserved7` fields
 `native_sdk_load_secret_api` with `g_once_init_enter`/`g_once_init_leave` so
 concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
 
+## 0006 - liquid glass surface contours
+
+Floating MorphGlass menus (`<popover>` and `<menu-surface>`) attach visually to
+their host bar or window edge via liquid meniscus flares and shoulder bridges
+instead of detached rectangles, and glass-enabled dialogs/cards (`backdrop-blur="sm|md"`)
+carry the same directional specular rim.
+
+The patch adds:
+
+- `SurfaceContour` (`rounded`, `drip_top`, `edge_left`, `edge_right`,
+  `bridge_left`, `bridge_right`) packed into `WidgetStyle`'s existing 3-byte
+  padding hole so `@sizeOf(Widget)` stays pinned at `792` bytes.
+- Declarative `surface-contour` markup attribute (code `106` in `ui_schema.zig`)
+  forwarded through `ElementOptions.surface_contour` and tracked by
+  `widgetStylesEqual`.
+- Cubic-Bezier meniscus and bridge `FillPath` contours plus a 3-layer
+  directional specular `LinearGradient` `StrokePath` rim in
+  `widget_render_surfaces.zig` (leaving the default `.rounded` path bit-for-bit
+  unchanged), plus opt-in directional specular rims on `<dialog>`, `<drawer>`,
+  `<sheet>`, and `<card>` surfaces when `backdrop-blur != none`.
+- Regression tests in `widget_builtin_tests.zig` verifying default `.rounded`
+  popovers and plain dialogs stay unchanged while contoured popovers and
+  `backdrop-blur` dialogs emit the specular rim.
+
+Evidence:
+
+```sh
+cd /path/to/native-sdk
+zig build test-canvas --summary all
+# 3/3 steps succeeded; 1143/1145 tests passed (2 skipped)
+```
+
+## 0007 - cross-platform localized glass refraction
+
+Adds localized Liquid Glass backdrop blur, chroma saturation boost, and
+perimeter edge refraction across **macOS**, **Linux / mobile**, and **Windows**
+while keeping deterministic reference goldens untouched and `tokens.blur.scrim = 0`:
+
+- **macOS (`src/platform/macos/appkit_host.m`)**: Adds a zero-readback Metal GPU
+  fragment pipeline (`native_sdk_liquid_glass_fragment`) performing a 17-tap
+  dual-ring Kawase blur, 1.45x chroma saturation lift, and perimeter SDF edge
+  refraction via `MTLBlitCommandEncoder`, avoiding `waitUntilCompleted` CPU
+  readback stalls (retaining CPU `vImage` fallback for transformed blurs).
+- **Linux / Mobile (`src/primitives/canvas/reference_blur.zig`,
+  `src/primitives/canvas/reference.zig`)**: Adds `referenceLiquidGlassSample`
+  with identical 17-tap Kawase + perimeter SDF refraction + chroma lift on live
+  pixel hosts (`composite_presentation_images == true`, cutting CPU blur taps
+  by ~50x compared to full Gaussian gather) under a dedicated memo tag so
+  deterministic golden/screenshot renders remain byte-for-byte identical.
+  Covered by a unit test in `reference_blur.zig`.
+- **Windows (`src/platform/windows/gpu_surface_renderer.cpp`)**: Extends the
+  Direct2D `resumeAndDrawBlur` pass with 4-edge perimeter refraction bevels and
+  a directional specular sheen gradient using pure `d2d1.h` APIs.
+
+Oars pairs this with localized popover/dialog/toast blur tokens (`blur.sm` /
+`blur.md`) while keeping `tokens.blur.scrim = 0` so full-window modals stay
+60–120 FPS.
+
 ## Upstream status
 
 `0001` and `0002` are committed and pushed to the fork `onyedikachi-david/native`, rebased on current `vercel-labs/native` `main`:
@@ -114,7 +172,7 @@ concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
 | `oars/live-media-surface` | `d8340aea` | `zig build test-canvas` 1148/1148 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/live-media-surface?expand=1 |
 | `oars/external-terminal-transport` | `237b7402` | `examples/workbench` tests 27/27 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/external-terminal-transport?expand=1 |
 
-`0003`, `0004`, and `0005` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
+`0003`, `0004`, `0005`, `0006`, and `0007` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
 
 Pull requests are not opened yet. Open them from the compare links, or ask for them to be opened.
 

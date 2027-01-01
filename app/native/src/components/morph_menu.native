@@ -1,0 +1,271 @@
+<template name="oars-layout-morph-menu">
+  <stack>
+    <button size="sm" variant="ghost" icon="panel-left" label="Choose workspace layout" on-press="toggle_layout_menu">{layout_variant_label}</button>
+    <if test="{layout_menu_shown}">
+      <popover anchor="below" anchor-alignment="end" anchor-offset="2" surface-contour="drip_top" backdrop-blur="md" on-dismiss="close_layout_menu">
+        <column width="{morph_panel_width}" padding="10" gap="6">
+          <if test="{layout_menu_is_save_frame}">
+            <column gap="8">
+              <row gap="6" cross="center">
+                <button size="sm" variant="ghost" icon="chevron-left" on-press="close_save_frame_form">Back</button>
+                <text grow="1" size="sm"><span weight="bold">Save This Frame</span></text>
+              </row>
+              <input size="sm" text="{frame_name_text}" label="Frame name" placeholder="e.g. Prod Triage" on-input="frame_name_edit" autofocus="true" />
+              <text size="sm" foreground="text_muted" wrap="true">Saves open servers, active views, and split sizes — not terminal scrollback.</text>
+              <if test="{frame_save_has_error}">
+                <text size="sm" foreground="destructive">{frame_save_error_text}</text>
+              </if>
+              <row gap="6" cross="center">
+                <spacer grow="1" />
+                <button size="sm" variant="secondary" on-press="close_save_frame_form">Cancel</button>
+                <button size="sm" variant="primary" on-press="save_workspace_frame">Save frame</button>
+              </row>
+            </column>
+          </if>
+          <else>
+            <column gap="4">
+              <row gap="8" cross="center">
+                <icon name="panel-left" width="13" height="13" foreground="accent" />
+                <text grow="1" size="sm"><span weight="bold">Workspace Layout</span></text>
+                <text size="sm" foreground="text_muted">{tab_count} open</text>
+              </row>
+              <menu-item selected="{layout_is_balanced}" on-press="choose_layout_balanced">Balanced — Even space for side-by-side work</menu-item>
+              <menu-item selected="{layout_is_columns}" on-press="choose_layout_columns">Columns — Keep every server at the same height</menu-item>
+              <menu-item selected="{layout_is_focus}" on-press="choose_layout_focus">Focus — Give the first server more room</menu-item>
+              <separator />
+              <menu-item icon="check" on-press="save_default_layout">{layout_default_label}</menu-item>
+              <menu-item icon="save" on-press="open_save_frame_form">Save This Frame...</menu-item>
+              <if test="{saved_frames_nonempty}">
+                <separator />
+                <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">SAVED FRAMES</span></text>
+                <for each="saved_frame_rows" key="index" as="fr">
+                  <row gap="4" cross="center">
+                    <list-item grow="1" height="28" padding="4" label="{fr.name}" on-press="load_saved_frame:{fr.index}">
+                      <row grow="1" gap="6" cross="center">
+                        <icon name="panel-right" width="12" height="12" foreground="text_muted" />
+                        <text grow="1" size="sm" wrap="false">{fr.name}</text>
+                        <text size="sm" foreground="text_muted"><span scale="0.84">{fr.summary}</span></text>
+                      </row>
+                    </list-item>
+                    <button size="icon" variant="ghost" icon="trash" label="Delete saved frame" on-press="delete_saved_frame:{fr.index}" />
+                  </row>
+                </for>
+              </if>
+            </column>
+          </else>
+        </column>
+      </popover>
+    </if>
+  </stack>
+</template>
+
+<template name="oars-pane-actions-menu" args="items peers">
+  <stack>
+    <for each="items" key="pane_id" as="p">
+      <stack>
+        <button size="icon" variant="ghost" icon="menu" selected="{p.pane_menu_shown}" label="Pane actions" on-press="toggle_pane_menu_for:{p.pane_id}" />
+        <if test="{p.pane_menu_shown}">
+          <popover anchor="below" anchor-alignment="end" anchor-offset="2" surface-contour="bridge_right" backdrop-blur="md" on-dismiss="toggle_pane_menu_for:{p.pane_id}">
+            <column width="{morph_panel_width}" padding="10" gap="6">
+              <if test="{pane_menu_is_dock_subview}">
+                <column gap="6">
+                  <row gap="6" cross="center">
+                    <button size="sm" variant="ghost" icon="chevron-left" on-press="pane_menu_back_root">Back</button>
+                    <text grow="1" size="sm"><span weight="bold">Dock {p.name}</span></text>
+                  </row>
+                  <for each="peers" key="pane_id" as="peer">
+                    <column gap="4" background="surface_subtle" border-color="border" radius="md" padding="6">
+                      <text size="sm"><span weight="medium">{peer.name}</span></text>
+                      <row gap="4">
+                        <button grow="1" size="sm" variant="ghost" on-press="dock_action:{peer.left_code}">Left</button>
+                        <button grow="1" size="sm" variant="ghost" on-press="dock_action:{peer.right_code}">Right</button>
+                        <button grow="1" size="sm" variant="ghost" on-press="dock_action:{peer.top_code}">Above</button>
+                        <button grow="1" size="sm" variant="ghost" on-press="dock_action:{peer.bottom_code}">Below</button>
+                        <button grow="1" size="sm" variant="secondary" on-press="dock_action:{peer.tab_code}">Group</button>
+                      </row>
+                    </column>
+                  </for>
+                </column>
+              </if>
+              <else>
+                <column gap="3">
+                  <row gap="6" cross="center">
+                    <icon name="terminal" width="13" height="13" foreground="accent" />
+                    <text grow="1" size="sm"><span weight="bold">{p.name}</span></text>
+                    <text size="sm" foreground="text_muted"><span scale="0.86">{p.status_text}</span></text>
+                  </row>
+                  <separator />
+                  <if test="{p.can_duplicate}">
+                    <menu-item icon="plus" on-press="duplicate_pane:{p.pane_id}">Open another view</menu-item>
+                  </if>
+                  <menu-item icon="edit" on-press="edit_pane_profile:{p.pane_id}">Edit profile</menu-item>
+                  <menu-item icon="panel-right" on-press="focus_pane:{p.pane_id}">{p.focus_label}</menu-item>
+                  <if test="{p.has_group_tabs}">
+                    <menu-item icon="external-link" on-press="split_out_pane:{p.pane_id}">Split out of group</menu-item>
+                  </if>
+                  <if test="{p.has_peers}">
+                    <menu-item icon="panel-left" on-press="pane_menu_show_dock">Dock with another pane...</menu-item>
+                  </if>
+                  <separator />
+                  <menu-item icon="x" on-press="close_pane:{p.pane_id}">Close pane</menu-item>
+                </column>
+              </else>
+            </column>
+          </popover>
+        </if>
+      </stack>
+    </for>
+  </stack>
+</template>
+
+<template name="oars-pane-views-menu" args="items">
+  <stack>
+    <for each="items" key="pane_id" as="p">
+      <stack>
+        <button size="sm" variant="ghost" icon="chevron-down" selected="{p.views_menu_shown}" on-press="toggle_views_menu_for:{p.pane_id}">More</button>
+        <if test="{p.views_menu_shown}">
+          <popover anchor="below" anchor-alignment="start" anchor-offset="2" surface-contour="drip_top" backdrop-blur="md" on-dismiss="toggle_views_menu_for:{p.pane_id}">
+            <column width="236" padding="10" gap="4">
+              <row gap="6" cross="center">
+                <text grow="1" size="sm"><span weight="bold">Server Tools</span></text>
+                <text size="sm" foreground="text_muted"><span scale="0.84">{p.route_title}</span></text>
+              </row>
+              <separator />
+              <text size="sm" foreground="text_muted"><span weight="medium" scale="0.8">OPERATIONS</span></text>
+              <menu-item icon="play" selected="{p.is_scripts}" on-press="set_pane_scripts:{p.pane_id}">Scripts</menu-item>
+              <menu-item icon="arrow-up" selected="{p.is_deploy}" on-press="set_pane_deploy:{p.pane_id}">Deploy</menu-item>
+              <menu-item icon="archive" selected="{p.is_backups}" on-press="set_pane_backups:{p.pane_id}">Backups</menu-item>
+              <menu-item icon="clock" selected="{p.is_history}" on-press="set_pane_history:{p.pane_id}">History</menu-item>
+              <separator />
+              <text size="sm" foreground="text_muted"><span weight="medium" scale="0.8">ACCESS &amp; TUNNELS</span></text>
+              <menu-item icon="check-circle" selected="{p.is_keys}" on-press="set_pane_keys:{p.pane_id}">Keys</menu-item>
+              <menu-item icon="git-branch" selected="{p.is_agent}" on-press="set_pane_agent:{p.pane_id}">Agent</menu-item>
+            </column>
+          </popover>
+        </if>
+      </stack>
+    </for>
+  </stack>
+</template>
+
+<template name="oars-morph-palette">
+  <dialog text="Quick Actions" backdrop-blur="md" on-dismiss="close_palette">
+    <column width="540" gap="8" padding="18">
+      <spacer height="24" />
+      <row gap="8" cross="center">
+        <input text="{palette_query_text}" label="Command palette search" placeholder="Type to find commands, views, frames, or servers..." on-input="palette_edit" autofocus="true" grow="1" />
+        <if test="{palette_has_query}">
+          <row padding="4" background="surface_subtle" border-color="border" radius="sm">
+            <text size="sm" foreground="accent"><span mono="true" scale="0.88">{palette_query_text}</span></text>
+          </row>
+        </if>
+      </row>
+      <scroll height="{palette_animated_height}">
+        <column gap="6">
+          <if test="{palette_no_matches}">
+            <column padding="12" gap="4" cross="center">
+              <text size="sm" foreground="text_muted">No matching commands, views, frames, or servers.</text>
+            </column>
+          </if>
+          <if test="{palette_show_actions}">
+            <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">ACTIONS</span></text>
+            <if test="{palette_match_add_server}">
+              <list-item height="30" padding="4" icon="plus" on-press="open_add_profile">Add server</list-item>
+            </if>
+            <if test="{palette_match_overview}">
+              <list-item height="30" padding="4" icon="circle-dot" on-press="show_overview">Overview</list-item>
+            </if>
+            <if test="{palette_match_servers}">
+              <list-item height="30" padding="4" icon="folder-open" on-press="show_servers">Servers</list-item>
+            </if>
+            <if test="{palette_match_activity}">
+              <list-item height="30" padding="4" icon="clock" on-press="show_activity">Activity</list-item>
+            </if>
+            <if test="{palette_match_automation}">
+              <list-item height="30" padding="4" icon="play" on-press="show_automation">Automation</list-item>
+            </if>
+            <if test="{palette_match_security}">
+              <list-item height="30" padding="4" icon="check-circle" on-press="show_security">Security</list-item>
+            </if>
+            <if test="{palette_match_backups}">
+              <list-item height="30" padding="4" icon="archive" on-press="show_backups_section">Backups</list-item>
+            </if>
+            <if test="{palette_match_ai_context}">
+              <list-item height="30" padding="4" icon="send" on-press="show_ai_context">AI Context</list-item>
+            </if>
+            <if test="{palette_match_settings}">
+              <list-item height="30" padding="4" icon="settings" on-press="open_settings">Settings</list-item>
+            </if>
+            <if test="{palette_match_theme}">
+              <list-item height="30" padding="4" icon="{theme_icon}" on-press="toggle_theme">Toggle theme</list-item>
+            </if>
+          </if>
+          <if test="{has_tabs}">
+            <if test="{palette_show_views}">
+              <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">VIEWS</span></text>
+              <if test="{palette_match_monitor}">
+                <list-item height="30" padding="4" icon="circle-dot" on-press="show_monitor">Monitor</list-item>
+              </if>
+              <if test="{palette_match_terminal}">
+                <list-item height="30" padding="4" icon="terminal" on-press="show_terminal">Terminal</list-item>
+              </if>
+              <if test="{palette_match_files}">
+                <list-item height="30" padding="4" icon="folder" on-press="show_files">Files</list-item>
+              </if>
+              <if test="{palette_match_logs}">
+                <list-item height="30" padding="4" icon="file-text" on-press="show_logs">Logs</list-item>
+              </if>
+              <if test="{palette_match_scripts}">
+                <list-item height="30" padding="4" icon="play" on-press="show_scripts">Scripts</list-item>
+              </if>
+              <if test="{palette_match_deploy}">
+                <list-item height="30" padding="4" icon="arrow-up" on-press="show_deploy">Deploy</list-item>
+              </if>
+              <if test="{palette_match_keys}">
+                <list-item height="30" padding="4" icon="check-circle" on-press="show_keys">Keys</list-item>
+              </if>
+              <if test="{palette_match_backups_view}">
+                <list-item height="30" padding="4" icon="archive" on-press="show_backups_view">Backups</list-item>
+              </if>
+              <if test="{palette_match_ai}">
+                <list-item height="30" padding="4" icon="send" on-press="show_ai">AI</list-item>
+              </if>
+              <if test="{palette_match_vnc}">
+                <list-item height="30" padding="4" icon="eye" on-press="show_vnc">VNC</list-item>
+              </if>
+              <if test="{palette_match_history}">
+                <list-item height="30" padding="4" icon="clock" on-press="show_history">History</list-item>
+              </if>
+              <if test="{palette_match_agent}">
+                <list-item height="30" padding="4" icon="git-branch" on-press="show_agent">Agent</list-item>
+              </if>
+            </if>
+          </if>
+          <if test="{saved_frames_nonempty}">
+            <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">SAVED FRAMES</span></text>
+            <for each="saved_frame_rows" key="index" as="fr">
+              <list-item height="30" padding="4" icon="panel-left" on-press="load_saved_frame:{fr.index}">{fr.name}</list-item>
+            </for>
+          </if>
+          <if test="{fleet_empty}">
+            <text size="sm" foreground="text_muted">No servers yet.</text>
+          </if>
+          <else>
+            <text size="sm" foreground="text_muted"><span weight="medium" scale="0.82">SERVERS</span></text>
+            <for each="palette_server_rows" key="id" as="s">
+              <list-item height="30" padding="4" icon="terminal" on-press="open_server:{s.id}">{s.name}</list-item>
+            </for>
+          </else>
+        </column>
+      </scroll>
+      <separator />
+      <row gap="8" cross="center">
+        <text grow="1" size="sm" foreground="text_muted"><span scale="0.84">Type to find · Enter Do it · Esc Close</span></text>
+        <if test="{palette_has_query}">
+          <button size="sm" variant="primary" on-press="palette_submit">Run</button>
+        </if>
+        <button size="sm" variant="secondary" on-press="close_palette">Close</button>
+      </row>
+    </column>
+  </dialog>
+</template>
