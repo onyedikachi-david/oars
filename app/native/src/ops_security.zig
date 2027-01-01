@@ -1088,8 +1088,15 @@ pub fn deleteBackupJob(
 pub fn buildRcloneProbeCommand(allocator: std.mem.Allocator) ![]u8 {
     return allocator.dupe(
         u8,
-        "printf '%%BEGIN_RCLONE%%\\n'; (command -v rclone && rclone version | head -n 1) || echo MISSING; printf '%%BEGIN_CRON%%\\n'; (crontab -l 2>&1 || true); printf '%%BEGIN_CONF%%\\n'; [ -f \"$HOME/.config/oars/rclone.conf\" ] && echo PRESENT || echo ABSENT",
+        "printf '%%BEGIN_RCLONE%%\\n'; (command -v rclone && rclone version | head -n 1) || echo MISSING; printf '%%BEGIN_CRON%%\\n'; (crontab -l 2>&1 || true); printf '%%BEGIN_CONF%%\\n'; [ -f " ++ backup.remote_config_shell_word ++ " ] && echo PRESENT || echo ABSENT",
     );
+}
+
+/// Shell word for `--config`: an explicit path is quoted literally, while the
+/// default resolves under the remote user's home, matching the probe.
+fn rcloneConfigWord(allocator: std.mem.Allocator, config_path: ?[]const u8) ![]u8 {
+    if (config_path) |path| return shellquote.quote(allocator, path);
+    return allocator.dupe(u8, backup.remote_config_shell_word);
 }
 
 /// Builds an rclone backup run command (`copy` or `sync`) with JSON stats log
@@ -1105,8 +1112,7 @@ pub fn buildRcloneRunCommand(
     const dest = try backup.destinationArg(allocator, job, remote);
     defer allocator.free(dest);
 
-    const cfg = config_path orelse backup.remote_config_path;
-    const q_cfg = try shellquote.quote(allocator, cfg);
+    const q_cfg = try rcloneConfigWord(allocator, config_path);
     defer allocator.free(q_cfg);
     const q_src = try shellquote.quote(allocator, job.source_path);
     defer allocator.free(q_src);
@@ -1152,8 +1158,7 @@ pub fn buildRcloneRestoreCommand(
     const dest = try backup.destinationArg(allocator, job, remote);
     defer allocator.free(dest);
 
-    const cfg = config_path orelse backup.remote_config_path;
-    const q_cfg = try shellquote.quote(allocator, cfg);
+    const q_cfg = try rcloneConfigWord(allocator, config_path);
     defer allocator.free(q_cfg);
     const q_src = try shellquote.quote(allocator, dest);
     defer allocator.free(q_src);
@@ -1193,8 +1198,7 @@ pub fn buildRcloneVerifyCommand(
     const dest = try backup.destinationArg(allocator, job, remote);
     defer allocator.free(dest);
 
-    const cfg = config_path orelse backup.remote_config_path;
-    const q_cfg = try shellquote.quote(allocator, cfg);
+    const q_cfg = try rcloneConfigWord(allocator, config_path);
     defer allocator.free(q_cfg);
     const q_src = try shellquote.quote(allocator, job.source_path);
     defer allocator.free(q_src);
@@ -1727,6 +1731,61 @@ test "ops_security backups: store CRUD, rclone commands, and progress parsing" {
     try testing.expectEqual(@as(u64, 1), prog.transfers);
     try testing.expectEqual(@as(u64, 2), prog.total_transfers);
     try testing.expectEqualStrings("50% (1/2 files)", prog.status_text);
+}
+
+test "ops_security backups: run, restore, and verify use the probed rclone config" {
+    const allocator = testing.allocator;
+    const config_arg = "--config \"$HOME/.config/oars/rclone.conf\" ";
+    const job = backup.Job{
+        .id = "bk-1",
+        .server_id = "srv-1",
+        .name = "nightly",
+        .source_path = "/srv/$HOME/it's data",
+        .destination = .{ .bucket = "acme", .prefix = "prod" },
+    };
+
+    const probe = try buildRcloneProbeCommand(allocator);
+    defer allocator.free(probe);
+    try testing.expect(std.mem.indexOf(u8, probe, "[ -f \"$HOME/.config/oars/rclone.conf\" ]") != null);
+
+    var run = try buildRcloneRunCommand(allocator, &job, null, false);
+    defer run.deinit(allocator);
+    var restore = try buildRcloneRestoreCommand(allocator, &job, "/tmp/$HOME/it's restored", null, false);
+    defer restore.deinit(allocator);
+    var verify = try buildRcloneVerifyCommand(allocator, &job, null);
+    defer verify.deinit(allocator);
+
+    const quoted_source = "'/srv/$HOME/it'\\''s data'";
+    const quoted_restore = "'/tmp/$HOME/it'\\''s restored'";
+    try testing.expect(std.mem.indexOf(u8, run.command, quoted_source) != null);
+    try testing.expect(std.mem.indexOf(u8, verify.command, quoted_source) != null);
+    try testing.expect(std.mem.startsWith(u8, restore.command, "mkdir -p " ++ quoted_restore ++ " && "));
+    try testing.expect(std.mem.endsWith(u8, restore.command, " " ++ quoted_restore));
+
+    for ([_][]const u8{ run.command, restore.command, verify.command }) |command| {
+        try testing.expect(std.mem.indexOf(u8, command, config_arg) != null);
+        try testing.expect(std.mem.indexOf(u8, command, "~") == null);
+        if (builtin.os.tag == .windows) continue;
+
+        // Let a real shell expand the command against stubs: the config must
+        // arrive as one argument under $HOME, even when HOME has a space.
+        const script = try std.fmt.allocPrint(
+            allocator,
+            "HOME='/tmp/oars home'; mkdir() {{ :; }}; rclone() {{ printf '<%s>\\n' \"$@\"; }}; {s}",
+            .{command},
+        );
+        defer allocator.free(script);
+        const result = try std.process.run(allocator, testing.io, .{ .argv = &.{ "/bin/sh", "-c", script } });
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        try testing.expectEqualStrings("", result.stderr);
+        try testing.expect(std.mem.indexOf(u8, result.stdout, "<--config>\n</tmp/oars home/.config/oars/rclone.conf>\n") != null);
+    }
+
+    // An explicit config path is caller data and stays literal.
+    var explicit = try buildRcloneRunCommand(allocator, &job, "/etc/$HOME/rclone.conf", false);
+    defer explicit.deinit(allocator);
+    try testing.expect(std.mem.indexOf(u8, explicit.command, "--config '/etc/$HOME/rclone.conf' ") != null);
 }
 
 test "ops_security vault: encrypted export, password verify, preview, and import" {
