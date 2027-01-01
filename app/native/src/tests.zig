@@ -1159,6 +1159,66 @@ test "ops_cmd channel, scripts CRUD, broadcast, deploy profiles, and automation 
     _ = try expectByText(tree.root, .text, "api-web");
 }
 
+test "broadcasting a saved script audits its name without reading the reloaded script list" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
+    defer testing.allocator.free(dir_path);
+
+    // The audit event only touches the script name when the journal is live.
+    try app_module.initHistoryJournalForDir(io, dir_path);
+    defer app_module.deinitHistoryJournal();
+    try app_module.initAutomationStoresForDir(io, dir_path);
+    defer app_module.deinitAutomationStores();
+
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+
+    const fleet = [_]servers.Server{
+        .{ .id = "1", .name = "web-1", .host = "10.0.0.11", .user = "ops" },
+        .{ .id = "2", .name = "web-2", .host = "10.0.0.12", .user = "ops" },
+        .{ .id = "3", .name = "web-3", .host = "10.0.0.13", .user = "ops" },
+        .{ .id = "4", .name = "db-1", .host = "10.0.0.21", .user = "ops" },
+        .{ .id = "5", .name = "db-2", .host = "10.0.0.22", .user = "ops" },
+        .{ .id = "6", .name = "cache-1", .host = "10.0.0.31", .user = "ops" },
+    };
+    var model = main.initialModel();
+    defer app_module.deinitModelViews(&model);
+    model.servers = &fleet;
+    var fx = Effects.init(arena_state.allocator());
+
+    main.update(&model, .show_automation, &fx);
+    const names = [_][]const u8{ "Restart Nginx", "Rotate Logs", "Check Disk" };
+    for (names) |name| {
+        main.update(&model, .scripts_open_new, &fx);
+        main.update(&model, .{ .scripts_editor_name_edit = .{ .insert_text = name } }, &fx);
+        main.update(&model, .{ .scripts_editor_body_edit = .{ .insert_text = "uptime" } }, &fx);
+        main.update(&model, .scripts_editor_save, &fx);
+    }
+    try testing.expectEqual(names.len, model.scripts_rows().len);
+
+    // Starting a broadcast records the run and reloads the list, which frees
+    // every previously loaded script. Cover each position in the list.
+    for (0..names.len) |idx| {
+        main.update(&model, .{ .scripts_select = idx }, &fx);
+        var expected_buf: [64]u8 = undefined;
+        const expected = try std.fmt.bufPrint(&expected_buf, "{s}", .{model.scripts_rows()[idx].name});
+
+        main.update(&model, .scripts_broadcast_selected, &fx);
+
+        try testing.expectEqualStrings(expected, model.broadcast_script_name());
+        try testing.expectEqual(fleet.len, model.broadcast_rows().len);
+        try testing.expectEqual(@as(u64, 1), model.scripts_rows()[idx].run_count);
+        var audited: usize = 0;
+        for (model.audit_rows()) |row| {
+            if (!std.mem.eql(u8, row.action_type, "broadcast.start")) continue;
+            if (std.mem.eql(u8, row.commands, expected)) audited += 1;
+        }
+        try testing.expectEqual(@as(usize, 1), audited);
+    }
+}
+
 test "Slice 3.3: SSH Keys and Access Management wire into Keys pane and Security section with reviewed plans and export" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
