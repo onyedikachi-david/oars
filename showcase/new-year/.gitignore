@@ -1,0 +1,9 @@
+# Generated: capture.mjs, bake.py, build.mjs, stills.mjs and render.mjs write these
+snapshot.json
+index.html
+ref-*.png
+dof/
+stills/
+stills-flat/
+.frames-*/
+*.mp4

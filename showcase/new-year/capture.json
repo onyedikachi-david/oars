@@ -1,0 +1,16 @@
+{
+  "title": "Oars New Year launch",
+  "url": "page.html",
+  "subject": "#subject",
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "scheme": "dark",
+  "assets": "all",
+  "states": [
+    {
+      "name": "rest"
+    }
+  ]
+}
