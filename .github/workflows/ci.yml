@@ -311,7 +311,12 @@ jobs:
           set -euo pipefail
           is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
           if [ "$is_draft" = "true" ]; then
-            gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+            # Finishing an older draft must not take "latest" from a newer release.
+            published="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')"
+            newest="$(printf '%s\n' "$published" "$RELEASE_TAG" | sort -V | tail -n 1)"
+            latest=false
+            if [ "$newest" = "$RELEASE_TAG" ]; then latest=true; fi
+            gh release edit "$RELEASE_TAG" --draft=false --latest="$latest" --repo "$GITHUB_REPOSITORY"
           fi
       - name: Update Scoop bucket manifest on main
         continue-on-error: true
