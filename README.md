@@ -236,7 +236,7 @@ NATIVE_SDK_LOG_DIR=/tmp/oars-logs NATIVE_SDK_LOG_FORMAT=jsonl zig build run
 <details>
 <summary><strong>Release process</strong></summary>
 
-Release Please reads Conventional Commits on `main` and automatically maintains a release pull request containing the next SemVer version and a detailed `CHANGELOG.md`. Merge that release PR when it is ready. The same workflow then creates the `vX.Y.Z` tag and GitHub Release, builds and launches the packages on Apple Silicon macOS, Intel macOS, and Linux x86_64, and attaches the macOS ZIPs, Linux tarball, and SHA-256 checksums. Do not create release tags manually.
+Release Please reads Conventional Commits on `main` and automatically maintains a release pull request containing the next SemVer version and a detailed `CHANGELOG.md`. Merge that release PR when it is ready. The same workflow then creates the `vX.Y.Z` tag and a draft GitHub Release, builds and launches the packages on Apple Silicon macOS, Intel macOS, and Linux x86_64, and attaches the macOS ZIPs, Linux tarball, and SHA-256 checksums. It publishes the release once every package is attached. If a job is dropped or fails, the release stays a draft: re-run the failed jobs to finish it. Do not create release tags manually.
 
 The [Homebrew tap](https://github.com/onyedikachi-david/homebrew-tap) checks for completed stable releases hourly and updates its cask after verifying all three packages and their checksums. Its **Update Oars** workflow can also be run manually after the release assets finish uploading. This uses the tap's own GitHub token and requires no additional secret in this repository.
 
