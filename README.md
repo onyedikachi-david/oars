@@ -8,7 +8,7 @@
 
 <p align="center">
   Operate every Linux server from one local window.<br>
-  Open source server management for macOS and Linux, built around SSH.
+  Open source server management for macOS, Linux, and Windows, built around SSH.
 </p>
 
 <p align="center">
@@ -59,6 +59,8 @@ Use it to investigate a slow server, move files, deploy an application, run scri
 
 [**Download for macOS (Apple Silicon)**](https://github.com/onyedikachi-david/oars/releases/latest/download/oars-macos.zip) · [**Download for macOS (Intel)**](https://github.com/onyedikachi-david/oars/releases/latest/download/oars-macos-x86_64.zip) · [**Download for Linux (x86_64)**](https://github.com/onyedikachi-david/oars/releases/latest/download/oars-linux-x86_64.tar.gz)
 
+[**Download for Windows (x64)**](https://github.com/onyedikachi-david/oars/releases/latest/download/oars-native-windows-x86_64-setup.exe) · [**Download for Windows (ARM64)**](https://github.com/onyedikachi-david/oars/releases/latest/download/oars-native-windows-arm64-setup.exe)
+
 These links download the latest release files directly. Public release downloads do not require a GitHub account. See [release notes and checksums](https://github.com/onyedikachi-david/oars/releases) for more details.
 
 On macOS (Apple Silicon or Intel) and Linux x86_64, you can also install Oars with Homebrew:
@@ -92,7 +94,7 @@ Older versions need one normal upgrade to receive the updater. See [update setup
 3. Check the server's host fingerprint against a trusted source, then connect.
 4. Open **Monitor**, **Terminal**, **Logs**, or **Files**, or choose another tool from the server's menu.
 
-Oars runs on macOS and Linux and connects to Linux servers. Windows is not currently supported. Some tools need software on the remote server, such as rclone for backups or a VNC server and desktop environment for remote desktop access.
+Oars runs on macOS, Linux, and Windows, and connects to Linux servers. Some tools need software on the remote server, such as rclone for backups or a VNC server and desktop environment for remote desktop access.
 
 macOS packages are currently unsigned and not notarized. If macOS blocks a download you trust, follow [Apple's instructions for opening an unidentified app](https://support.apple.com/guide/mac-help/mh40616/mac).
 
