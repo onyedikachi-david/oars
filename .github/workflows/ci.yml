@@ -227,6 +227,21 @@ jobs:
       - name: Update older MSI and setup installs
         shell: pwsh
         run: ./scripts/test-windows-update.ps1 -Packages packages
+      - name: TEMPORARY screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/onyedikachi-david/oars/releases/download/v0.10.0/oars-native-v0.10.0-windows-x86_64.zip -OutFile old.zip
+          try { ./scripts/test-windows-titlebar.ps1 -Zip old.zip -Screenshot "$pwd/old" } catch { "OLD: $_" }
+          try { ./scripts/test-windows-titlebar.ps1 -Zip packages/oars-native-windows-x86_64.zip -Screenshot "$pwd/new" } catch { "NEW: $_" }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($png in Get-ChildItem *-*.png) {
+            $image = [System.Drawing.Image]::FromFile($png.FullName)
+            $jpg = [IO.Path]::ChangeExtension($png.FullName, 'jpg')
+            $image.Save($jpg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
+            for ($i = 0; $i -lt $text.Length; $i += 2000) { "SHOT $($png.BaseName) " + $text.Substring($i, [Math]::Min(2000, $text.Length - $i)) }
+          }
       - name: Check the window titlebar
         shell: pwsh
         run: ./scripts/test-windows-titlebar.ps1 -Zip packages/oars-native-windows-x86_64.zip
