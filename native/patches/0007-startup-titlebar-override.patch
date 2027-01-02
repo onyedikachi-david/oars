@@ -1,0 +1,23 @@
+diff --git a/src/app_runner/root.zig b/src/app_runner/root.zig
+index 13578c0..91ed8a0 100644
+--- a/src/app_runner/root.zig
++++ b/src/app_runner/root.zig
+@@ -60,6 +60,9 @@ pub const RunOptions = struct {
+     restore_state: bool = true,
+     restore_policy: native_sdk.WindowRestorePolicy = .clamp_to_visible_screen,
+     initial_placement: native_sdk.WindowInitialPlacement = .default,
++    /// Overrides the manifest's startup titlebar style, which cannot vary
++    /// by platform.
++    titlebar: ?native_sdk.WindowTitlebarStyle = null,
+     bridge: ?native_sdk.BridgeDispatcher = null,
+     builtin_bridge: native_sdk.BridgePolicy = .{},
+     js_window_api: bool = false,
+@@ -125,7 +128,7 @@ pub const RunOptions = struct {
+             // never flashes a blank window.
+             info.main_window.default_frame = manifestShellStartupFrame(info.main_window.default_frame);
+             info.main_window.restore_state = manifestShellStartupRestoreState(info.main_window.restore_state);
+-            info.main_window.titlebar = manifestShellStartupTitlebar();
++            info.main_window.titlebar = self.titlebar orelse manifestShellStartupTitlebar();
+             info.main_window.resizable = manifestShellStartupResizable();
+             info.main_window.restore_policy = manifestShellStartupRestorePolicy(info.main_window.restore_policy);
+             info.main_window.initial_placement = manifestShellStartupInitialPlacement(info.main_window.initial_placement);

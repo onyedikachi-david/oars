@@ -124,10 +124,12 @@ pub const app_permissions = [_][]const u8{ native_sdk.security.permission_comman
 const shell_views = [_]native_sdk.ShellView{
     .{ .label = canvas_label, .kind = .gpu_surface, .fill = true, .role = "Oars workspace", .accessibility_label = "Oars workspace", .gpu_backend = .metal, .gpu_pixel_format = .bgra8_unorm, .gpu_present_mode = .timer, .gpu_alpha_mode = .@"opaque", .gpu_color_space = .srgb, .gpu_vsync = true },
 };
+/// The Mac style lets Windows paint its own caption over the app's header.
+pub const startup_titlebar: native_sdk.WindowTitlebarStyle = if (builtin.os.tag == .windows) .standard else .hidden_inset_tall;
 const shell_windows = [_]native_sdk.ShellWindow{.{
     .label = "main",
     .title = "Oars",
-    .titlebar = if (builtin.os.tag == .windows) .standard else .hidden_inset_tall,
+    .titlebar = if (startup_titlebar == .standard) .standard else .hidden_inset_tall,
     .width = window_width,
     .height = window_height,
     .min_width = 960,

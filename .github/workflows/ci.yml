@@ -227,6 +227,9 @@ jobs:
       - name: Update older MSI and setup installs
         shell: pwsh
         run: ./scripts/test-windows-update.ps1 -Packages packages
+      - name: Check the window titlebar
+        shell: pwsh
+        run: ./scripts/test-windows-titlebar.ps1 -Zip packages/oars-native-windows-x86_64.zip
 
   native-package-extra:
     name: Native ${{ matrix.name }}

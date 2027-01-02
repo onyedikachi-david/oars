@@ -45,6 +45,8 @@ pub fn main(init: std.process.Init) !void {
         .bundle_id = "app.getoars.native",
         .icon_path = "assets/icon.png",
         .default_frame = app.geometry.RectF.init(0, 0, app.window_width, app.window_height),
+        // app.json has one style for every platform; the scene picks per platform.
+        .titlebar = app.startup_titlebar,
         .js_window_api = false,
         .security = .{
             .permissions = &app.app_permissions,
