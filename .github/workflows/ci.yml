@@ -306,13 +306,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
-        run: |
-          set -euo pipefail
-          is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
-          if [ "$is_draft" = "false" ]; then
-            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets --clobber
-            rm -f release-assets/SHA256SUMS
-          fi
+        run: bash scripts/upload-release-packages.sh reuse "$RELEASE_TAG" release-assets
       - name: Generate Winget and Scoop manifests
         env:
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
@@ -325,15 +319,11 @@ jobs:
             --bucket-out bucket/oars.json
           cp "$RUNNER_TEMP/windows-manifests"/oars-scoop*.json release-assets/
           cp "$RUNNER_TEMP/windows-manifests"/oars-winget-manifests-*.zip release-assets/
-      - name: Generate checksums
-        run: |
-          (cd release-assets && sha256sum *) > "$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" release-assets/SHA256SUMS
-      - name: Upload packages to the generated release
+      - name: Upload packages and checksums to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
-        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+        run: bash scripts/upload-release-packages.sh upload "$RELEASE_TAG" release-assets
       # Releases are created as drafts so "latest" download links never point at
       # a release without files. Scoop and Winget need the public URLs, so this
       # comes before them. Re-runs leave a published release as it is.
