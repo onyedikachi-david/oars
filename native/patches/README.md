@@ -105,6 +105,17 @@ The patch appends the missing `reserved` and `reserved1..reserved7` fields
 `native_sdk_load_secret_api` with `g_once_init_enter`/`g_once_init_leave` so
 concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
 
+## 0006 - macOS DMG detach retry
+
+Packaging mounts a temporary disk image so Finder can save its window layout.
+Finder, Spotlight, or malware scanning can still hold the volume afterwards.
+The SDK tried to detach it up to four times without waiting, so a busy volume
+failed the whole macOS package in CI.
+
+The patch tries up to ten times with a two-second wait, forces the detach only
+in the second half, and lets the last attempt print the reason. The SDK test
+runs the retry loop against a stand-in for `hdiutil`.
+
 ## Upstream status
 
 `0001` and `0002` are committed and pushed to the fork `onyedikachi-david/native`, rebased on current `vercel-labs/native` `main`:
@@ -114,7 +125,7 @@ concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
 | `oars/live-media-surface` | `d8340aea` | `zig build test-canvas` 1148/1148 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/live-media-surface?expand=1 |
 | `oars/external-terminal-transport` | `237b7402` | `examples/workbench` tests 27/27 | https://github.com/vercel-labs/native/compare/main...onyedikachi-david:native:oars/external-terminal-transport?expand=1 |
 
-`0003`, `0004`, and `0005` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
+`0003`, `0004`, `0005`, and `0006` are local only. They are applied by `scripts/native-sdk-setup.sh`; they have not been pushed to the fork yet.
 
 Pull requests are not opened yet. Open them from the compare links, or ask for them to be opened.
 

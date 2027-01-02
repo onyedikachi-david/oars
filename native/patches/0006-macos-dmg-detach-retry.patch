@@ -1,0 +1,79 @@
+diff --git a/src/tooling/package.zig b/src/tooling/package.zig
+index 1f12e6c..ca4db5b 100644
+--- a/src/tooling/package.zig
++++ b/src/tooling/package.zig
+@@ -2233,9 +2233,7 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+     var attached = false;
+     defer {
+         if (attached) {
+-            if (runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", mount_path }, null) or
+-                runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null))
+-            {
++            if (runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null)) {
+                 attached = false;
+             } else {
+                 std.debug.print("warning: could not detach temporary DMG at {s}; leaving {s} for manual cleanup\n", .{ mount_path, work_path });
+@@ -2271,13 +2269,60 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+         std.debug.print("warning: Finder returned success but did not persist the DMG window layout; the image still includes its configured items and background\n", .{});
+     }
+ 
+-    if (!runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", mount_path }, null)) {
+-        if (!runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null)) return false;
+-    }
++    if (!detachDmg(io, mount_path, .fromSeconds(2), runArchiveCommand)) return false;
+     attached = false;
+     return runArchiveCommand(io, &.{ "hdiutil", "convert", "-quiet", rw_image_path, "-ov", "-format", "UDZO", "-imagekey", "zlib-level=9", "-o", archive_path }, null);
+ }
+ 
++const dmg_detach_attempts = 10;
++
++/// Finder, Spotlight, and malware scanning can hold a new volume for some
++/// seconds, and even a forced detach reports it as busy. Wait for them, force
++/// only in the second half, and let the last attempt print hdiutil's reason.
++fn detachDmg(io: std.Io, mount_path: []const u8, delay: std.Io.Duration, comptime run: fn (std.Io, []const []const u8, ?[]const u8) bool) bool {
++    for (1..dmg_detach_attempts + 1) |attempt| {
++        const argv: []const []const u8 = if (attempt == dmg_detach_attempts)
++            &.{ "hdiutil", "detach", "-force", mount_path }
++        else if (attempt > dmg_detach_attempts / 2)
++            &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }
++        else
++            &.{ "hdiutil", "detach", "-quiet", mount_path };
++        if (run(io, argv, null)) return true;
++        if (attempt < dmg_detach_attempts) std.Io.sleep(io, delay, .awake) catch return false;
++    }
++    return false;
++}
++
++test "a busy DMG is detached once it is free, and given up on in the end" {
++    const Fake = struct {
++        var calls: usize = 0;
++        var forced: usize = 0;
++        var busy_for: usize = 0;
++
++        fn run(_: std.Io, argv: []const []const u8, _: ?[]const u8) bool {
++            calls += 1;
++            for (argv) |arg| {
++                if (std.mem.eql(u8, arg, "-force")) forced += 1;
++            }
++            return calls > busy_for;
++        }
++    };
++    const cases = [_]struct { busy_for: usize, calls: usize, forced: usize, ok: bool }{
++        .{ .busy_for = 0, .calls = 1, .forced = 0, .ok = true },
++        .{ .busy_for = 3, .calls = 4, .forced = 0, .ok = true },
++        .{ .busy_for = 7, .calls = 8, .forced = 3, .ok = true },
++        .{ .busy_for = 99, .calls = 10, .forced = 5, .ok = false },
++    };
++    for (cases) |case| {
++        Fake.calls = 0;
++        Fake.forced = 0;
++        Fake.busy_for = case.busy_for;
++        try std.testing.expectEqual(case.ok, detachDmg(std.testing.io, "/mount", .zero, Fake.run));
++        try std.testing.expectEqual(case.calls, Fake.calls);
++        try std.testing.expectEqual(case.forced, Fake.forced);
++    }
++}
++
+ fn dmgAppBundleNameAlloc(allocator: std.mem.Allocator, metadata: manifest_tool.Metadata) ![]u8 {
+     var buffer: [255]u8 = undefined;
+     return allocator.dupe(u8, try manifest_tool.dmgAppBundleName(&buffer, metadata));
