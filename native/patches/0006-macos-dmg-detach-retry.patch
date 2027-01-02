@@ -1,74 +1,138 @@
 diff --git a/src/tooling/package.zig b/src/tooling/package.zig
-index 1f12e6c..ca4db5b 100644
+index 1f12e6c..b6cda3d 100644
 --- a/src/tooling/package.zig
 +++ b/src/tooling/package.zig
-@@ -2233,9 +2233,7 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+@@ -2231,11 +2231,12 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+     try work_dir.createDirPath(io, "mount");
+ 
      var attached = false;
++    var device_buffer: [32]u8 = undefined;
++    // Used only if hdiutil does not name the device.
++    var device: []const u8 = mount_path;
      defer {
          if (attached) {
 -            if (runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", mount_path }, null) or
 -                runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null))
 -            {
-+            if (runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null)) {
++            if (runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", device }, null)) {
                  attached = false;
              } else {
                  std.debug.print("warning: could not detach temporary DMG at {s}; leaving {s} for manual cleanup\n", .{ mount_path, work_path });
-@@ -2271,13 +2269,60 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+@@ -2260,8 +2261,17 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
+     // `.DS_Store` on HFS+. With hdiutil's current APFS default, the same
+     // successful AppleScript can leave no metadata in the image at all.
+     if (!runArchiveCommand(io, &.{ "hdiutil", "create", "-quiet", "-volname", volume_name, "-srcfolder", source_path, "-ov", "-format", "UDRW", "-fs", "HFS+", rw_image_path }, null)) return false;
+-    if (!runArchiveCommand(io, &.{ "hdiutil", "attach", "-quiet", rw_image_path, "-mountpoint", mount_path, "-nobrowse", "-noverify", "-noautoopen" }, null)) return false;
++    const attach = try std.process.run(allocator, io, .{
++        .argv = &.{ "hdiutil", "attach", rw_image_path, "-mountpoint", mount_path, "-nobrowse", "-noverify", "-noautoopen" },
++    });
++    defer allocator.free(attach.stdout);
++    defer allocator.free(attach.stderr);
++    if (attach.term != .exited or attach.term.exited != 0) {
++        std.debug.print("{s}", .{attach.stderr});
++        return false;
++    }
+     attached = true;
++    if (attachedDmgDevice(attach.stdout)) |found| device = try std.fmt.bufPrint(&device_buffer, "{s}", .{found});
+ 
+     const finder_script = try dmgFinderScriptAlloc(allocator, dmg, mount_path, app_name, background_name);
+     defer allocator.free(finder_script);
+@@ -2271,13 +2281,100 @@ fn createMacosDmg(allocator: std.mem.Allocator, io: std.Io, options: PackageOpti
          std.debug.print("warning: Finder returned success but did not persist the DMG window layout; the image still includes its configured items and background\n", .{});
      }
  
 -    if (!runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", mount_path }, null)) {
 -        if (!runArchiveCommand(io, &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }, null)) return false;
 -    }
-+    if (!detachDmg(io, mount_path, .fromSeconds(2), runArchiveCommand)) return false;
++    if (!detachDmg(io, device, .fromSeconds(2), runArchiveCommand, pathIsGone)) return false;
      attached = false;
      return runArchiveCommand(io, &.{ "hdiutil", "convert", "-quiet", rw_image_path, "-ov", "-format", "UDZO", "-imagekey", "zlib-level=9", "-o", archive_path }, null);
  }
  
++/// The whole disk ("/dev/disk4") in what `hdiutil attach` prints.
++fn attachedDmgDevice(output: []const u8) ?[]const u8 {
++    const prefix = "/dev/disk";
++    const start = std.mem.indexOf(u8, output, prefix) orelse return null;
++    var end = start + prefix.len;
++    while (end < output.len and std.ascii.isDigit(output[end])) end += 1;
++    return if (end > start + prefix.len) output[start..end] else null;
++}
++
++fn pathIsGone(io: std.Io, path: []const u8) bool {
++    std.Io.Dir.cwd().access(io, path, .{}) catch |err| return err == error.FileNotFound;
++    return false;
++}
++
 +const dmg_detach_attempts = 10;
 +
-+/// Finder, Spotlight, and malware scanning can hold a new volume for some
-+/// seconds, and even a forced detach reports it as busy. Wait for them, force
++/// A busy image can fail to eject after its volume has already unmounted. The
++/// mount path then names nothing, so every retry has to use the device. Force
 +/// only in the second half, and let the last attempt print hdiutil's reason.
-+fn detachDmg(io: std.Io, mount_path: []const u8, delay: std.Io.Duration, comptime run: fn (std.Io, []const []const u8, ?[]const u8) bool) bool {
++fn detachDmg(
++    io: std.Io,
++    device: []const u8,
++    delay: std.Io.Duration,
++    comptime run: fn (std.Io, []const []const u8, ?[]const u8) bool,
++    comptime gone: fn (std.Io, []const u8) bool,
++) bool {
 +    for (1..dmg_detach_attempts + 1) |attempt| {
 +        const argv: []const []const u8 = if (attempt == dmg_detach_attempts)
-+            &.{ "hdiutil", "detach", "-force", mount_path }
++            &.{ "hdiutil", "detach", "-force", device }
 +        else if (attempt > dmg_detach_attempts / 2)
-+            &.{ "hdiutil", "detach", "-quiet", "-force", mount_path }
++            &.{ "hdiutil", "detach", "-quiet", "-force", device }
 +        else
-+            &.{ "hdiutil", "detach", "-quiet", mount_path };
-+        if (run(io, argv, null)) return true;
++            &.{ "hdiutil", "detach", "-quiet", device };
++        if (run(io, argv, null) or gone(io, device)) {
++            if (attempt > 1) std.debug.print("note: detached {s} on attempt {d}\n", .{ device, attempt });
++            return true;
++        }
 +        if (attempt < dmg_detach_attempts) std.Io.sleep(io, delay, .awake) catch return false;
 +    }
 +    return false;
 +}
 +
-+test "a busy DMG is detached once it is free, and given up on in the end" {
++test "the attached DMG device is the whole disk" {
++    const output = "/dev/disk4          \tGUID_partition_scheme          \t\n/dev/disk4s1        \tApple_HFS                      \t/tmp/mount\n";
++    try std.testing.expectEqualStrings("/dev/disk4", attachedDmgDevice(output).?);
++    try std.testing.expectEqualStrings("/dev/disk12", attachedDmgDevice("/dev/disk12s1 \tApple_HFS\n").?);
++    try std.testing.expect(attachedDmgDevice("hdiutil: attach failed\n") == null);
++    try std.testing.expect(attachedDmgDevice("/dev/disk") == null);
++}
++
++test "a busy DMG is detached by device once it is free, and given up on in the end" {
 +    const Fake = struct {
 +        var calls: usize = 0;
 +        var forced: usize = 0;
 +        var busy_for: usize = 0;
++        var gone_after: usize = 0;
 +
 +        fn run(_: std.Io, argv: []const []const u8, _: ?[]const u8) bool {
 +            calls += 1;
 +            for (argv) |arg| {
 +                if (std.mem.eql(u8, arg, "-force")) forced += 1;
 +            }
-+            return calls > busy_for;
++            return calls > busy_for and std.mem.eql(u8, argv[argv.len - 1], "/dev/disk4");
++        }
++
++        fn gone(_: std.Io, _: []const u8) bool {
++            return calls >= gone_after;
 +        }
 +    };
-+    const cases = [_]struct { busy_for: usize, calls: usize, forced: usize, ok: bool }{
++    const never = 99;
++    const cases = [_]struct { busy_for: usize, gone_after: usize = never, calls: usize, forced: usize, ok: bool }{
 +        .{ .busy_for = 0, .calls = 1, .forced = 0, .ok = true },
 +        .{ .busy_for = 3, .calls = 4, .forced = 0, .ok = true },
 +        .{ .busy_for = 7, .calls = 8, .forced = 3, .ok = true },
-+        .{ .busy_for = 99, .calls = 10, .forced = 5, .ok = false },
++        // hdiutil reported a failure, but the device went away.
++        .{ .busy_for = never, .gone_after = 2, .calls = 2, .forced = 0, .ok = true },
++        .{ .busy_for = never, .calls = 10, .forced = 5, .ok = false },
 +    };
 +    for (cases) |case| {
 +        Fake.calls = 0;
 +        Fake.forced = 0;
 +        Fake.busy_for = case.busy_for;
-+        try std.testing.expectEqual(case.ok, detachDmg(std.testing.io, "/mount", .zero, Fake.run));
++        Fake.gone_after = case.gone_after;
++        try std.testing.expectEqual(case.ok, detachDmg(std.testing.io, "/dev/disk4", .zero, Fake.run, Fake.gone));
 +        try std.testing.expectEqual(case.calls, Fake.calls);
 +        try std.testing.expectEqual(case.forced, Fake.forced);
 +    }

@@ -108,13 +108,14 @@ concurrent credential worker threads cannot race during `dlopen`/`dlsym`.
 ## 0006 - macOS DMG detach retry
 
 Packaging mounts a temporary disk image so Finder can save its window layout.
-Finder, Spotlight, or malware scanning can still hold the volume afterwards.
-The SDK tried to detach it up to four times without waiting, so a busy volume
-failed the whole macOS package in CI.
+When the image is still busy, `hdiutil detach` can unmount the volume but fail
+to eject the disk. The SDK retried with the mount path, which no longer named
+anything, so the whole macOS package failed in CI.
 
-The patch tries up to ten times with a two-second wait, forces the detach only
-in the second half, and lets the last attempt print the reason. The SDK test
-runs the retry loop against a stand-in for `hdiutil`.
+The patch detaches by device (`/dev/diskN`), tries up to ten times with a
+two-second wait, and accepts a device that is gone. It forces the detach only
+in the second half and lets the last attempt print the reason. The SDK tests
+cover reading the device name and the retry loop, with a stand-in for `hdiutil`.
 
 ## Upstream status
 
