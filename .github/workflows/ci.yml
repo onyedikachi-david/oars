@@ -46,9 +46,7 @@ jobs:
         run: |
           VERSION="$(tr -d '\r\n' < version.txt)"
           grep -F ".version = \"$VERSION\"" app.zon
-          grep -F "const app_version = \"$VERSION\"" build.zig
           grep -F ".version = \"$VERSION\"" app/native/build.zig.zon
-          grep -F "pub const version = \"$VERSION\"" app/native/src/core/updates.zig
           jq -e --arg v "$VERSION" '.version == $v' app/native/app.json
       - uses: actions/setup-node@v7
         with:
@@ -211,6 +209,22 @@ jobs:
       arch: ${{ matrix.arch }}
       source-ref: ${{ github.sha }}
 
+  windows-update:
+    name: Windows update test
+    needs:
+      - native-package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: oars-native-windows-x86_64
+          path: packages
+      - name: Update older MSI and setup installs
+        shell: pwsh
+        run: ./scripts/test-windows-update.ps1 -Packages packages
+
   native-package-extra:
     name: Native ${{ matrix.name }}
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix')
@@ -266,6 +280,7 @@ jobs:
     if: needs.release-state.outputs.is_release == 'true'
     needs:
       - release-state
+      - windows-update
       - package
       - package-macos-arm64
       - native-package

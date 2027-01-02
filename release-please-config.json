@@ -23,9 +23,7 @@
       "package-name": "oars",
       "extra-files": [
         { "type": "generic", "path": "app.zon" },
-        { "type": "generic", "path": "build.zig" },
         { "type": "generic", "path": "app/native/build.zig.zon" },
-        { "type": "generic", "path": "app/native/src/core/updates.zig" },
         { "type": "json", "path": "app/native/app.json", "jsonpath": "$.version" }
       ]
     }

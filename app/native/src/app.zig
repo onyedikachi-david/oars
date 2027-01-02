@@ -36,6 +36,8 @@ pub const canvas_label = "main-canvas";
 pub const window_width: f32 = 1140;
 pub const window_height: f32 = 720;
 const drain_timer_key: u64 = 1;
+const updates_timer_key: u64 = 2;
+const updates_interval_ms: u64 = 6 * 60 * 60 * 1000;
 
 var data_dir_storage: [1024]u8 = undefined;
 var data_dir: []const u8 = "";
@@ -1446,10 +1448,11 @@ pub const Msg = union(enum) {
     vault_export,
     vault_preview_import,
     vault_apply_import,
-    updates_channel_stable,
-    updates_channel_beta,
-    updates_toggle_auto_check,
+    updates_toggle_automatic,
     updates_check_now,
+    updates_download,
+    updates_restart,
+    updates_tick: native_sdk.EffectTimer,
     overview_filter_group: usize,
     servers_clear_group_filter,
     open_add_profile,
@@ -1619,6 +1622,7 @@ pub const Msg = union(enum) {
     drain: native_sdk.EffectTimer,
 
     pub const view_unbound = .{
+        "updates_tick",
         "drain",
         "chrome_changed",
         "credential_result",
@@ -1941,15 +1945,10 @@ pub const Model = struct {
     vault_error_len: usize = 0,
     vault_import_preview: ?ops_security.VaultImportPreview = null,
     vault_preview_rows_data: []VaultSectionPreviewRow = &.{},
-    updates_channel_is_beta: bool = false,
-    updates_auto_check: bool = true,
-    updates_available: bool = false,
-    updates_latest_version_buf: [64]u8 = [_]u8{0} ** 64,
-    updates_latest_version_len: usize = 0,
-    updates_status_buf: [192]u8 = [_]u8{0} ** 192,
+    updates_automatic: bool = true,
+    updates_state: core.updater.Status = .{},
+    updates_status_buf: [256]u8 = [_]u8{0} ** 256,
     updates_status_len: usize = 0,
-    updates_notes_buf: [384]u8 = [_]u8{0} ** 384,
-    updates_notes_len: usize = 0,
     group_rollup_rows_data: []GroupRollupRow = &.{},
     servers_group_filter_buf: [96]u8 = [_]u8{0} ** 96,
     servers_group_filter_len: usize = 0,
@@ -2306,15 +2305,10 @@ pub const Model = struct {
         "vault_error_len",
         "vault_import_preview",
         "vault_preview_rows_data",
-        "updates_channel_is_beta",
-        "updates_auto_check",
-        "updates_available",
-        "updates_latest_version_buf",
-        "updates_latest_version_len",
+        "updates_automatic",
+        "updates_state",
         "updates_status_buf",
         "updates_status_len",
-        "updates_notes_buf",
-        "updates_notes_len",
         "group_rollup_rows_data",
         "servers_group_filter_buf",
         "servers_group_filter_len",
@@ -4269,44 +4263,47 @@ pub const Model = struct {
         return ops_security.currentVersion();
     }
 
-    pub fn updates_is_stable(model: *const Model) bool {
-        return !model.updates_channel_is_beta;
+    pub fn updates_automatic_enabled(model: *const Model) bool {
+        return model.updates_automatic;
     }
 
-    pub fn updates_is_beta(model: *const Model) bool {
-        return model.updates_channel_is_beta;
-    }
-
-    pub fn updates_auto_check_enabled(model: *const Model) bool {
-        return model.updates_auto_check;
-    }
-
+    /// A newer version exists, whether or not it is downloaded yet.
     pub fn updates_has_available(model: *const Model) bool {
-        return model.updates_available;
+        const latest = model.updates_state.version();
+        return latest.len > 0 and (ops_security.isNewerVersion(latest, ops_security.currentVersion()) catch false);
     }
 
     pub fn updates_latest_known(model: *const Model) bool {
-        return model.updates_latest_version_len > 0;
+        return model.updates_state.version_len > 0;
     }
 
     pub fn updates_latest_version_text(model: *const Model) []const u8 {
-        return if (model.updates_latest_version_len > 0)
-            model.updates_latest_version_buf[0..model.updates_latest_version_len]
-        else
-            ops_security.currentVersion();
+        return model.updates_state.version();
+    }
+
+    pub fn updates_can_check(model: *const Model) bool {
+        return !model.updates_state.busy() and model.updates_state.phase != .ready;
+    }
+
+    pub fn updates_can_download(model: *const Model) bool {
+        return model.updates_state.phase == .available and model.updates_state.kind.canInstall();
+    }
+
+    pub fn updates_can_restart(model: *const Model) bool {
+        return model.updates_state.phase == .ready;
     }
 
     pub fn updates_status_text(model: *const Model) []const u8 {
         if (model.updates_status_len > 0) return model.updates_status_buf[0..model.updates_status_len];
-        return "Ready to check release feed.";
+        return "Not checked yet.";
     }
 
     pub fn updates_has_notes(model: *const Model) bool {
-        return model.updates_notes_len > 0;
+        return model.updates_has_available() and model.updates_state.notes_len > 0;
     }
 
     pub fn updates_notes_text(model: *const Model) []const u8 {
-        return model.updates_notes_buf[0..model.updates_notes_len];
+        return model.updates_state.notes();
     }
 
     pub fn group_rollup_rows(model: *const Model) []const GroupRollupRow {
@@ -11280,67 +11277,117 @@ fn applyVaultImportNow(model: *Model) void {
 
 // --- Updates (20) ----------------------------------------------------------
 
-fn checkForUpdatesNow(model: *Model) void {
-    const alloc = std.heap.page_allocator;
-    const channel_name: []const u8 = if (model.updates_channel_is_beta) "Beta" else "Stable";
-    const feed_filename: []const u8 = if (model.updates_channel_is_beta) "release-feed-beta.json" else "release-feed.json";
+const releases_page = "github.com/onyedikachi-david/oars/releases";
 
-    var owned_feed: ?[]u8 = null;
-    defer if (owned_feed) |f| alloc.free(f);
+/// Outlives the model: a ready package is installed after the app shuts down.
+var app_updater: core.updater.Updater = .{};
+var install_updates_on_quit = true;
 
-    const dir = effectiveSecurityDir();
-    if (dir.len > 0 and (security_io_ready or history_io_ready or automation_io_ready)) {
-        var pbuf: [1280]u8 = undefined;
-        if (std.fmt.bufPrint(&pbuf, "{s}/{s}", .{ dir, feed_filename })) |feed_path| {
-            owned_feed = std.Io.Dir.cwd().readFileAlloc(app_io, feed_path, alloc, .limited(64 * 1024)) catch null;
-        } else |_| {}
+/// Present while the user has automatic updates turned off.
+fn updatesOffPath(buf: []u8) ?[]const u8 {
+    if (data_dir.len == 0) return null;
+    return std.fmt.bufPrint(buf, "{s}{c}updates-off", .{ data_dir, std.fs.path.sep }) catch null;
+}
+
+fn prepareUpdates(init: std.process.Init) void {
+    if (builtin.is_test or data_dir.len == 0) return;
+    switch (builtin.os.tag) {
+        .windows, .macos, .linux => {},
+        else => return,
     }
-
-    const feed_json = owned_feed orelse {
-        // Nothing was compared, so never claim the build is up to date.
-        const msg = "Could not check for updates: no release feed is available.";
-        model.updates_available = false;
-        model.updates_latest_version_len = 0;
-        model.updates_notes_len = 0;
-        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, msg);
-        showToast(model, "Could not check for updates");
-        recordAuditEvent(model, "updates.check", "app", channel_name, "error", msg);
-        return;
-    };
-
-    var res = ops_security.checkReleaseFeed(alloc, feed_json, ops_security.currentVersion()) catch {
-        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, "Release feed payload invalid");
-        showToast(model, "Release feed check failed");
-        return;
-    };
-    defer res.deinit(alloc);
-
-    model.updates_available = res.update_available;
-    copyIntoBuf(&model.updates_latest_version_buf, &model.updates_latest_version_len, res.latest_version);
-
-    var st_buf: [192]u8 = undefined;
-    var notes_buf: [384]u8 = undefined;
-    if (res.update_available) {
-        const st = std.fmt.bufPrint(&st_buf, "Update available: v{s} ({s} channel)", .{ res.latest_version, channel_name }) catch "Update available";
-        const notes = std.fmt.bufPrint(&notes_buf, "New {s} release v{s} is ready (current v{s}). Download from verified release channel.", .{
-            channel_name,
-            res.latest_version,
-            res.current_version,
-        }) catch "New release available.";
-        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, st);
-        copyIntoBuf(&model.updates_notes_buf, &model.updates_notes_len, notes);
-        showToast(model, st);
-    } else {
-        const st = std.fmt.bufPrint(&st_buf, "You are up to date on v{s} ({s} channel)", .{ res.current_version, channel_name }) catch "Up to date";
-        const notes = std.fmt.bufPrint(&notes_buf, "Checked {s} release feed (schema v1). Latest version v{s} matches installed build.", .{
-            channel_name,
-            res.latest_version,
-        }) catch "Up to date.";
-        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, st);
-        copyIntoBuf(&model.updates_notes_buf, &model.updates_notes_len, notes);
-        showToast(model, "Oars is up to date");
+    if (builtin.abi.isAndroid()) return;
+    var path_buf: [1100]u8 = undefined;
+    if (updatesOffPath(&path_buf)) |path| {
+        install_updates_on_quit = if (std.Io.Dir.cwd().access(init.io, path, .{})) false else |_| true;
     }
-    recordAuditEvent(model, "updates.check", "app", channel_name, "ok", model.updates_status_text());
+    app_updater.init(.{}, data_dir, init.environ_map) catch return;
+    // Cmd+Q ends the process without returning to main.
+    if (builtin.os.tag == .macos) _ = atexit(finishUpdatesAtExit);
+}
+
+extern "c" fn atexit(callback: *const fn () callconv(.c) void) c_int;
+
+fn finishUpdatesAtExit() callconv(.c) void {
+    finishUpdates();
+}
+
+/// Installs a downloaded update once the app is closing.
+pub fn finishUpdates() void {
+    if (!install_updates_on_quit or app_updater.installFailedBefore()) return;
+    _ = app_updater.applyPending(false);
+}
+
+fn startUpdateCheck(model: *Model, download: bool) void {
+    if (!app_updater.initialized) {
+        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, "Updates are not available in this build.");
+        return;
+    }
+    _ = app_updater.start(download);
+    pumpUpdates(model);
+}
+
+fn setAutomaticUpdates(model: *Model, enabled: bool) void {
+    model.updates_automatic = enabled;
+    install_updates_on_quit = enabled;
+    var path_buf: [1100]u8 = undefined;
+    if (!builtin.is_test) if (updatesOffPath(&path_buf)) |path| {
+        const cwd = std.Io.Dir.cwd();
+        const saved = if (enabled) cwd.deleteFile(app_io, path) else cwd.writeFile(app_io, .{ .sub_path = path, .data = "" });
+        saved catch |err| if (err != error.FileNotFound) showToast(model, "Could not save the update setting");
+    };
+    if (enabled) startUpdateCheck(model, true);
+}
+
+fn pumpUpdates(model: *Model) void {
+    if (!app_updater.initialized) return;
+    applyUpdateStatus(model, app_updater.snapshot());
+}
+
+pub fn applyUpdateStatus(model: *Model, state: core.updater.Status) void {
+    const previous = model.updates_state.phase;
+    model.updates_state = state;
+    var buf: [256]u8 = undefined;
+    const version = state.version();
+    const text: []const u8 = switch (state.phase) {
+        .idle => "Not checked yet.",
+        .checking => "Checking for updates...",
+        .current => "Oars is up to date.",
+        .available => switch (state.kind) {
+            .managed => "Update Oars with the package manager that installed it.",
+            .development => "This is a development build, so it does not update itself.",
+            .portable => "This copy cannot update itself. Download the new version from " ++ releases_page,
+            .msi, .nsis, .mac_app, .linux_dir => "An update is available.",
+        },
+        .downloading => std.fmt.bufPrint(&buf, "Downloading v{s}: {d}%", .{
+            version, if (state.total == 0) 0 else @min(100, state.received * 100 / state.total),
+        }) catch "Downloading the update...",
+        .ready => ready: {
+            if (app_updater.installFailedBefore()) break :ready "The last try to install this update did not work. Try again, or download it from " ++ releases_page;
+            const effect = if (model.updates_automatic) "It installs when you quit Oars." else "Restart Oars to install it.";
+            break :ready std.fmt.bufPrint(&buf, "v{s} is ready. {s} Restarting closes open connections.", .{ version, effect }) catch "The update is ready.";
+        },
+        .failed => switch (state.failure) {
+            .none, .network => "Could not reach the update server. Check your connection and try again.",
+            .invalid_feed => "The update information could not be verified, so nothing was installed.",
+            .no_package => "This release has no package for your computer.",
+            .bad_package => "The download did not match the published release, so it was discarded.",
+            .storage => "Could not save the update. Check your free disk space.",
+            .install => "Could not start the installer. Download the new version from " ++ releases_page,
+        },
+    };
+    copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, text);
+    if (previous == state.phase) return;
+    if (state.phase == .ready) {
+        showToast(model, "An Oars update is ready to install");
+        recordAuditEvent(model, "updates.ready", "app", version, "ok", text);
+    } else if (state.phase == .failed) {
+        recordAuditEvent(model, "updates.check", "app", version, "error", text);
+    }
+}
+
+fn restartToUpdate(model: *Model, fx: *Effects) void {
+    if (!app_updater.applyPending(true)) return pumpUpdates(model);
+    fx.quitApp();
 }
 
 fn formatTimestampRelative(io: std.Io, ts_ns: i64, buf: *[32]u8) []const u8 {
@@ -15344,18 +15391,11 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .vault_export => exportEncryptedVaultNow(model),
         .vault_preview_import => previewVaultImportNow(model),
         .vault_apply_import => applyVaultImportNow(model),
-        .updates_channel_stable => {
-            model.updates_channel_is_beta = false;
-            showToast(model, "Update channel: Stable");
-        },
-        .updates_channel_beta => {
-            model.updates_channel_is_beta = true;
-            showToast(model, "Update channel: Beta");
-        },
-        .updates_toggle_auto_check => {
-            model.updates_auto_check = !model.updates_auto_check;
-        },
-        .updates_check_now => checkForUpdatesNow(model),
+        .updates_toggle_automatic => setAutomaticUpdates(model, !model.updates_automatic),
+        .updates_check_now => startUpdateCheck(model, model.updates_automatic),
+        .updates_download => startUpdateCheck(model, true),
+        .updates_restart => restartToUpdate(model, fx),
+        .updates_tick => |timer| if (timer.outcome == .fired and model.updates_automatic) startUpdateCheck(model, true),
         .overview_filter_group => |idx| {
             if (idx < model.group_rollup_rows_data.len) {
                 const name = model.group_rollup_rows_data[idx].name;
@@ -15454,6 +15494,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
             }
             if (model.broadcast_running) pumpBroadcastJob(model);
             pumpAiWorkspace(model, &refresh_needed);
+            if (model.updates_state.busy()) pumpUpdates(model);
             reapRetiredConnections(false);
             if (refresh_needed) refreshShell(model);
         },
@@ -16022,7 +16063,7 @@ fn desiredDrainMode(model: *const Model) DrainMode {
             return .fast;
         }
     }
-    if (model.toast_len > 0 or retired_connections_len > 0) return .slow;
+    if (model.toast_len > 0 or retired_connections_len > 0 or model.updates_state.busy()) return .slow;
     return .off;
 }
 
@@ -16054,6 +16095,16 @@ pub fn initFx(model: *Model, fx: *Effects) void {
     app_handle = app;
     model.system_dark = app.system_appearance.color_scheme == .dark;
     if (model.theme_pref == .system) model.dark = model.system_dark;
+    if (app_updater.initialized) {
+        model.updates_automatic = install_updates_on_quit;
+        if (model.updates_automatic) startUpdateCheck(model, true);
+        fx.startTimer(.{
+            .key = updates_timer_key,
+            .interval_ms = updates_interval_ms,
+            .mode = .repeating,
+            .on_fire = Effects.timerMsg(.updates_tick),
+        });
+    }
     syncDrainTimer(model, fx);
     if (ai_workspace != null) {
         requestStoredAiCredentials(model, fx);
@@ -16097,6 +16148,7 @@ pub fn prepare(init: std.process.Init) void {
     profile_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     profile_arena_ready = true;
     profile_store = .{ .allocator = profile_arena.allocator(), .path = servers_path };
+    prepareUpdates(init);
     if (data_dir.len > 0) {
         if (history_journal) |*j| j.deinit();
         history_journal = logs_ops.HistoryJournal.init(std.heap.page_allocator, data_dir) catch null;

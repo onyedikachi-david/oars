@@ -1,13 +1,13 @@
 //! Native updater boundary and bounded release notification-feed parser.
 //!
-//! Pure Zig implementation without WebView `build_options` or platform C
-//! updater linkage: version comparison, strict schema_version=1 release-feed
+//! Pure Zig implementation without platform C updater linkage: version comparison, strict schema_version=1 release-feed
 //! parsing, and JSON status serialization work identically across macOS,
 //! Linux, Windows, and mobile targets.
 
 const std = @import("std");
 
-pub const version = "0.9.1"; // x-release-please-version
+/// Set from app.json by build.zig.
+pub const version: []const u8 = @import("build_options").version;
 pub const state_names = [_][]const u8{
     "unavailable",
     "idle",

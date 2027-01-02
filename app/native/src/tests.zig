@@ -1617,29 +1617,32 @@ test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check,
     main.update(&model, .open_settings, &fx);
     main.update(&model, .settings_updates, &fx);
     try testing.expectEqualStrings(@import("ops_security.zig").currentVersion(), model.updates_current_version());
-    // Without a release feed the check must not report a latest version.
+    // Tests have no updater, so a check must not claim a result.
     main.update(&model, .updates_check_now, &fx);
     try testing.expect(!model.updates_has_available());
     try testing.expect(!model.updates_latest_known());
-    try testing.expect(std.mem.indexOf(u8, model.updates_status_text(), "Could not check") != null);
+    try testing.expect(std.mem.indexOf(u8, model.updates_status_text(), "not available") != null);
     tree = try buildTree(arena, &model);
     _ = try expectByText(tree.root, .button, "Check for updates");
 
-    const feed_path = try std.fs.path.join(testing.allocator, &.{ src_dir, "release-feed.json" });
-    defer testing.allocator.free(feed_path);
-    try std.Io.Dir.cwd().writeFile(io, .{
-        .sub_path = feed_path,
-        .data = "{\"schema_version\":1,\"version\":\"999.0.0\"}",
-    });
-    main.update(&model, .updates_check_now, &fx);
+    var update_state: core.updater.Status = .{ .phase = .downloading, .kind = .msi, .received = 1, .total = 4 };
+    @memcpy(update_state.version_buf[0..7], "999.0.0");
+    update_state.version_len = 7;
+    app_module.applyUpdateStatus(&model, update_state);
+    try testing.expectEqualStrings("Downloading v999.0.0: 25%", model.updates_status_text());
+    update_state.phase = .ready;
+    app_module.applyUpdateStatus(&model, update_state);
     try testing.expect(model.updates_has_available());
-    try testing.expectEqualStrings("999.0.0", model.updates_latest_version_text());
-    main.update(&model, .updates_channel_beta, &fx);
-    try testing.expect(model.updates_is_beta());
-    main.update(&model, .updates_toggle_auto_check, &fx);
-    try testing.expect(!model.updates_auto_check_enabled());
     tree = try buildTree(arena, &model);
     _ = try expectByText(tree.root, .text, "v999.0.0 (Available)");
+    _ = try expectByText(tree.root, .button, "Restart to update");
+    main.update(&model, .updates_toggle_automatic, &fx);
+    try testing.expect(!model.updates_automatic_enabled());
+    // A package manager owns this copy, so there is nothing to download here.
+    update_state.phase = .available;
+    update_state.kind = .managed;
+    app_module.applyUpdateStatus(&model, update_state);
+    try testing.expect(!model.updates_can_download());
 
     // 3. Settings -> Data Encrypted Vault export -> preview -> import round-trip.
     main.update(&model, .settings_data, &fx);

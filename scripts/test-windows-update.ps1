@@ -1,0 +1,72 @@
+# Installs an older release, then updates it with the app's own install helper.
+param([Parameter(Mandatory)][string]$Packages, [string]$From = '0.9.0')
+$ErrorActionPreference = 'Stop'
+$helper = Get-Content -Raw (Join-Path $PSScriptRoot '..\app\native\src\core\update_install\install.ps1')
+$powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$root = Join-Path $env:LOCALAPPDATA 'Oars'
+$exe = Join-Path $root 'bin\oars-native.exe'
+$work = Join-Path $env:RUNNER_TEMP 'oars update test'
+New-Item -ItemType Directory -Force $work | Out-Null
+
+Expand-Archive (Join-Path $Packages 'oars-native-windows-x86_64.zip') (Join-Path $work 'new') -Force
+$expected = (Get-FileHash (Join-Path $work 'new\oars-native-windows\bin\oars-native.exe')).Hash
+
+function Assert($condition, $message) { if (-not $condition) { throw $message } }
+
+function Install($kind, $file) {
+    if ($kind -eq 'msi') {
+        $result = Start-Process msiexec.exe -ArgumentList ('/i "' + $file + '" /qn /norestart') -Wait -PassThru
+    } else {
+        $result = Start-Process $file -ArgumentList '/S' -Wait -PassThru
+    }
+    Assert ($result.ExitCode -eq 0) "$kind install failed: $($result.ExitCode)"
+}
+
+function Update($kind, $file) {
+    # Stands in for a running Oars that exits shortly after starting the helper.
+    $app = Start-Process $powershell -ArgumentList '-NoProfile -Command Start-Sleep 3' -PassThru -WindowStyle Hidden
+    $env:OARS_UPDATE_PID = $app.Id
+    $env:OARS_UPDATE_KIND = $kind
+    $env:OARS_UPDATE_FILE = $file
+    $env:OARS_UPDATE_TARGET = $root
+    $env:OARS_UPDATE_EXE = $exe
+    $env:OARS_UPDATE_DIR = $work
+    $env:OARS_UPDATE_VERSION = '9.9.9'
+    $env:OARS_UPDATE_RELAUNCH = '0'
+    # ArgumentList passes the script the way the app does: one quoted argument.
+    $info = [System.Diagnostics.ProcessStartInfo]::new($powershell)
+    $info.UseShellExecute = $false
+    foreach ($argument in '-NoProfile', '-NonInteractive', '-Command', $helper) { $info.ArgumentList.Add($argument) }
+    $process = [System.Diagnostics.Process]::Start($info)
+    Assert ($process.WaitForExit(180000)) 'The helper did not finish'
+    return $process.ExitCode
+}
+
+foreach ($kind in 'msi', 'nsis') {
+    $suffix = if ($kind -eq 'msi') { 'windows-x86_64.msi' } else { 'windows-x86_64-setup.exe' }
+    $old = Join-Path $work "old-$suffix"
+    Invoke-WebRequest "https://github.com/onyedikachi-david/oars/releases/download/v$From/oars-native-v$From-$suffix" -OutFile $old
+    Install $kind $old
+    Assert ((Get-FileHash $exe).Hash -ne $expected) 'The old and new builds are the same'
+
+    $bad = Join-Path $work "bad-$suffix"
+    Set-Content $bad 'not an installer'
+    Assert ((Update $kind $bad) -ne 0) "$kind accepted a broken package"
+    Assert ((Get-Content (Join-Path $work 'install-failed')) -eq '9.9.9') 'A failed install was not recorded'
+    Assert (Test-Path $exe) 'A failed install removed the app'
+
+    $new = Join-Path $work "new-$suffix"
+    Copy-Item (Join-Path $Packages "oars-native-$suffix") $new
+    Assert ((Update $kind $new) -eq 0) "$kind update failed"
+    Assert ((Get-FileHash $exe).Hash -eq $expected) "$kind update did not replace the app"
+    Assert (-not (Test-Path $new)) 'The installed package was not cleaned up'
+    Assert (-not (Test-Path (Join-Path $work 'install-failed'))) 'The failure marker was not cleared'
+
+    if ($kind -eq 'msi') {
+        $installed = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -eq 'Oars' })
+        Assert ($installed.Count -eq 1) "Expected one installed Oars, found $($installed.Count)"
+        $result = Start-Process msiexec.exe -ArgumentList ('/x ' + $installed[0].PSChildName + ' /qn') -Wait -PassThru
+        Assert ($result.ExitCode -eq 0) 'Uninstall failed'
+    }
+    Write-Host "$kind update: ok"
+}

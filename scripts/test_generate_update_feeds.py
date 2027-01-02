@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -37,6 +38,18 @@ class FeedPublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
                 feeds.generate(root, root, output, "0.7.0", "not-a-real-key")
             self.assertFalse(output.exists())
+
+    def test_native_feed_lists_every_package_with_its_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = [f"oars-native-v0.7.0-{suffix}" for suffix in feeds.NATIVE_PACKAGES]
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            sums = {name: hashlib.sha256(name.encode()).hexdigest() for name in names}
+            payload = json.loads(feeds.native_payload(root, sums, "0.7.0", "notes"))
+            self.assertEqual([item["name"] for item in payload["assets"]], names)
+            self.assertEqual(payload["assets"][0], {"name": names[0], "size": len(names[0]), "sha256": sums[names[0]]})
+            self.assertEqual((payload["schema_version"], payload["version"]), (1, "0.7.0"))
 
     def test_rejects_ambiguous_checksum_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
