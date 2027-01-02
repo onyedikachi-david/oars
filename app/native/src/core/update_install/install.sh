@@ -38,7 +38,14 @@ lock="$stage.lock"
 tries=0
 until ln -sn "$$" "$lock" 2>/dev/null; do
     owner="$(readlink "$lock" 2>/dev/null)"
-    [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null || rm -f "$lock"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+        # Only the helper holding this claim may remove the dead owner's lock, and
+        # only while it is still that lock: another helper may have replaced it.
+        if ln -sn "$$" "$lock.$owner" 2>/dev/null; then
+            [ "$(readlink "$lock" 2>/dev/null)" != "$owner" ] || rm -f "$lock"
+            rm -f "$lock.$owner"
+        fi
+    fi
     tries=$((tries + 1))
     [ "$tries" -lt 600 ] || exit 1
     sleep 0.1

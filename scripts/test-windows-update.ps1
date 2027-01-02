@@ -32,7 +32,7 @@ function AssertKind($kind) {
     Assert ($LASTEXITCODE -eq 0) "The app does not recognize a $kind install"
 }
 
-function Update($kind, $file) {
+function Update($kind, $file, $relaunch = '0') {
     # Stands in for a running Oars that exits shortly after starting the helper.
     $app = Start-Process $powershell -ArgumentList '-NoProfile -Command Start-Sleep 3' -PassThru -WindowStyle Hidden
     $env:OARS_UPDATE_PID = $app.Id
@@ -42,7 +42,7 @@ function Update($kind, $file) {
     $env:OARS_UPDATE_EXE = $exe
     $env:OARS_UPDATE_DIR = $work
     $env:OARS_UPDATE_VERSION = '9.9.9'
-    $env:OARS_UPDATE_RELAUNCH = '0'
+    $env:OARS_UPDATE_RELAUNCH = $relaunch
     # ArgumentList passes the script the way the app does: one quoted argument.
     $info = [System.Diagnostics.ProcessStartInfo]::new($powershell)
     $info.UseShellExecute = $false
@@ -51,6 +51,18 @@ function Update($kind, $file) {
     Assert ($process.WaitForExit(180000)) 'The helper did not finish'
     return $process.ExitCode
 }
+
+# Stands in for an open Oars window.
+$deferred = Join-Path $work 'install-deferred'
+$window = Join-Path $work 'window.exe'
+Set-Content (Join-Path $work 'window.zig') @'
+extern "kernel32" fn Sleep(ms: u32) callconv(.winapi) void;
+pub fn main() void {
+    Sleep(300000);
+}
+'@
+zig build-exe (Join-Path $work 'window.zig') "-femit-bin=$window"
+Assert ($LASTEXITCODE -eq 0) 'Could not build the stand-in window'
 
 foreach ($kind in 'msi', 'nsis') {
     $suffix = if ($kind -eq 'msi') { 'windows-x86_64.msi' } else { 'windows-x86_64-setup.exe' }
@@ -67,10 +79,25 @@ foreach ($kind in 'msi', 'nsis') {
 
     $new = Join-Path $work "new-$suffix"
     Copy-Item (Join-Path $Packages "oars-native-$suffix") $new
+
+    # With another window open, a restart reopens Oars and keeps the request.
+    Copy-Item $exe "$exe.saved"
+    Copy-Item $window $exe -Force
+    Start-Process $exe -WindowStyle Hidden
+    Assert ((Update $kind $new '1') -eq 0) "$kind restart with another window failed"
+    $windows = @(Get-Process -Name 'oars-native')
+    Assert ($windows.Count -eq 2) "Expected Oars to reopen, found $($windows.Count) windows"
+    Assert (Test-Path $new) 'The waiting package was removed'
+    Assert ((Get-Content $deferred) -eq '9.9.9') 'The restart request was not kept'
+    $windows | Stop-Process -Force
+    $windows | Wait-Process -ErrorAction SilentlyContinue
+    Move-Item "$exe.saved" $exe -Force
+
     Assert ((Update $kind $new) -eq 0) "$kind update failed"
     Assert ((Get-FileHash $exe).Hash -eq $expected) "$kind update did not replace the app"
     Assert (-not (Test-Path $new)) 'The installed package was not cleaned up'
     Assert (-not (Test-Path (Join-Path $work 'install-failed'))) 'The failure marker was not cleared'
+    Assert (-not (Test-Path $deferred)) 'The restart request was not cleared'
     AssertKind $kind
 
     if ($kind -eq 'msi') {

@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $file = $env:OARS_UPDATE_FILE
 $exe = $env:OARS_UPDATE_EXE
 $marker = Join-Path $env:OARS_UPDATE_DIR 'install-failed'
+$deferred = Join-Path $env:OARS_UPDATE_DIR 'install-deferred'
 $relaunch = $env:OARS_UPDATE_RELAUNCH -eq '1'
 $version = $env:OARS_UPDATE_VERSION
 $code = 0
@@ -21,6 +22,8 @@ try {
     $others = Get-Process -Name 'oars-native' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
     if ($others -or -not (Test-Path -LiteralPath $file)) {
         $result = $null
+        # Oars reads this when it reopens, and installs the update on its next exit.
+        if ($others -and $relaunch) { Set-Content -LiteralPath $deferred -Value $version -NoNewline -Encoding Ascii }
     } elseif ($env:OARS_UPDATE_KIND -eq 'msi') {
         $quote = [string][char]34
         $log = Join-Path $env:OARS_UPDATE_DIR 'install.log'
@@ -32,9 +35,10 @@ try {
     }
     if ($result) {
         if ($result.ExitCode -notin 0, 1641, 3010) { throw ('Installer exit code ' + $result.ExitCode) }
-        Remove-Item -LiteralPath $file, $marker -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $file, $marker, $deferred -Force -ErrorAction SilentlyContinue
     }
 } catch {
+    Remove-Item -LiteralPath $deferred -Force -ErrorAction SilentlyContinue
     Set-Content -LiteralPath $marker -Value $version -NoNewline -Encoding Ascii
     $code = 1
 } finally {

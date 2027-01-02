@@ -11313,7 +11313,8 @@ fn finishUpdatesAtExit() callconv(.c) void {
 
 /// Installs a downloaded update once the app is closing.
 pub fn finishUpdates() void {
-    if (!install_updates_on_quit or app_updater.installFailedBefore()) return;
+    if (!install_updates_on_quit and !app_updater.installDeferred()) return;
+    if (app_updater.installFailedBefore()) return;
     _ = app_updater.applyPending(false);
 }
 
@@ -11363,7 +11364,7 @@ pub fn applyUpdateStatus(model: *Model, state: core.updater.Status) void {
         }) catch "Downloading the update...",
         .ready => ready: {
             if (app_updater.installFailedBefore()) break :ready "The last try to install this update did not work. Try again, or download it from " ++ releases_page;
-            const effect = if (model.updates_automatic) "It installs when you quit Oars." else "Restart Oars to install it.";
+            const effect = if (model.updates_automatic or app_updater.installDeferred()) "It installs when you quit Oars." else "Restart Oars to install it.";
             break :ready std.fmt.bufPrint(&buf, "v{s} is ready. {s} Restarting closes open connections.", .{ version, effect }) catch "The update is ready.";
         },
         .failed => switch (state.failure) {
@@ -16097,7 +16098,7 @@ pub fn initFx(model: *Model, fx: *Effects) void {
     if (model.theme_pref == .system) model.dark = model.system_dark;
     if (app_updater.initialized) {
         model.updates_automatic = install_updates_on_quit;
-        if (model.updates_automatic) startUpdateCheck(model, true);
+        if (model.updates_automatic or app_updater.installDeferred()) startUpdateCheck(model, true);
         fx.startTimer(.{
             .key = updates_timer_key,
             .interval_ms = updates_interval_ms,

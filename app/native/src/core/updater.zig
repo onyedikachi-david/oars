@@ -447,14 +447,30 @@ pub const Updater = struct {
     /// True when the last attempt to install this version did not work, so it
     /// is only tried again when the user asks.
     pub fn installFailedBefore(self: *Updater) bool {
-        if (!self.initialized) return false;
+        var buf: [32]u8 = undefined;
+        const version = self.readMarker("install-failed", &buf) orelse return false;
+        const status_now = self.snapshot();
+        return std.mem.eql(u8, version, status_now.version());
+    }
+
+    /// The user asked to restart into this version, but another window was
+    /// still open. The request stands until the version is installed.
+    pub fn installDeferred(self: *Updater) bool {
+        var buf: [32]u8 = undefined;
+        const version = self.readMarker("install-deferred", &buf) orelse return false;
+        if (!(updates.newer(version, self.config.current_version) catch false)) return false;
+        const status_now = self.snapshot();
+        return status_now.version_len == 0 or std.mem.eql(u8, version, status_now.version());
+    }
+
+    /// The install helpers leave these files, each holding a version.
+    fn readMarker(self: *Updater, name: []const u8, buf: []u8) ?[]const u8 {
+        if (!self.initialized) return null;
         const io = self.threaded.io();
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const marker = std.fmt.bufPrint(&path_buf, "{s}{c}install-failed", .{ self.dir, std.fs.path.sep }) catch return false;
-        var buf: [32]u8 = undefined;
-        const text = std.Io.Dir.cwd().readFile(io, marker, &buf) catch return false;
-        const status_now = self.snapshot();
-        return std.mem.eql(u8, std.mem.trim(u8, text, " \r\n"), status_now.version());
+        const path = std.fmt.bufPrint(&path_buf, "{s}{c}{s}", .{ self.dir, std.fs.path.sep, name }) catch return null;
+        const text = std.Io.Dir.cwd().readFile(io, path, buf) catch return null;
+        return std.mem.trim(u8, text, " \r\n");
     }
 
     /// Hands a ready package to the install helper. The helper waits for this
@@ -590,6 +606,28 @@ test "the install location decides how to update" {
     defer arena.deinit();
     const location = detect(testing.io, arena.allocator(), environ.get("OARS_TEST_EXE").?, &environ);
     try testing.expectEqualStrings(expected, @tagName(location.kind));
+}
+
+test "a deferred restart stands only for the version the user chose" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPathFile(io, ".", &path_buf)];
+    var updater: Updater = .{ .config = .{ .current_version = "1.0.0" }, .dir = dir, .initialized = true };
+    updater.threaded = .init(testing.allocator, .{});
+    defer updater.threaded.deinit();
+
+    try testing.expect(!updater.installDeferred());
+    try tmp.dir.writeFile(io, .{ .sub_path = "install-deferred", .data = "1.1.0" });
+    try testing.expect(updater.installDeferred());
+    updater.status.version_len = copyText(&updater.status.version_buf, "1.1.0");
+    try testing.expect(updater.installDeferred());
+    updater.status.version_len = copyText(&updater.status.version_buf, "1.2.0");
+    try testing.expect(!updater.installDeferred());
+    updater.status.version_len = 0;
+    updater.config.current_version = "1.1.0";
+    try testing.expect(!updater.installDeferred());
 }
 
 test "copyText keeps whole characters" {
