@@ -6,7 +6,8 @@ relaunch() {
     if [ "$OARS_UPDATE_KIND" = mac_app ]; then
         open "$OARS_UPDATE_TARGET"
     else
-        "$OARS_UPDATE_EXE" >/dev/null 2>&1 &
+        # Not stdin: the new Oars must not keep the install lock.
+        "$OARS_UPDATE_EXE" </dev/null >/dev/null 2>&1 &
     fi
 }
 
@@ -32,25 +33,18 @@ while kill -0 "$OARS_UPDATE_PID" 2>/dev/null; do
     sleep 0.1
 done
 
-# Two closing windows each start a helper. The link names its owner, so a lock
-# left by an interrupted helper can be told apart from one in use.
-lock="$stage.lock"
-tries=0
-until ln -sn "$$" "$lock" 2>/dev/null; do
-    owner="$(readlink "$lock" 2>/dev/null)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-        # Only the helper holding this claim may remove the dead owner's lock, and
-        # only while it is still that lock: another helper may have replaced it.
-        if ln -sn "$$" "$lock.$owner" 2>/dev/null; then
-            [ "$(readlink "$lock" 2>/dev/null)" != "$owner" ] || rm -f "$lock"
-            rm -f "$lock.$owner"
-        fi
-    fi
-    tries=$((tries + 1))
-    [ "$tries" -lt 600 ] || exit 1
-    sleep 0.1
-done
-trap 'rm -f "$lock"' EXIT
+# Oars locks the install folder and passes the lock here as stdin, so it lasts
+# exactly as long as this helper. Without it, another helper is installing this
+# package: leave the files alone and reopen Oars once that helper is done.
+if [ "$OARS_UPDATE_LOCKED" = 0 ]; then
+    tries=0
+    while [ -f "$OARS_UPDATE_FILE" ] && [ "$tries" -lt 600 ]; do
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    relaunch
+    exit 0
+fi
 
 # The other helper already installed this package.
 if [ ! -f "$OARS_UPDATE_FILE" ]; then

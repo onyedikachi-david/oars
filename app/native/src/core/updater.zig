@@ -491,6 +491,17 @@ pub const Updater = struct {
         // The file sat in a user-writable folder since it was verified.
         if (!fileMatches(io, self.package, self.package_size, self.package_sha256)) return error.BadPackage;
 
+        // Windows uses a mutex in the helper instead.
+        const posix = builtin.os.tag != .windows;
+        const install_lock = if (posix) try lockInstall(io, if (self.status.kind == .mac_app)
+            std.fs.path.dirname(self.target) orelse return error.BadPath
+        else
+            self.target) else null;
+        // The helper has its own copy, which keeps the lock held.
+        defer if (install_lock) |file| file.close(io);
+        // Another closing window is already installing this package.
+        if (posix and install_lock == null and !relaunch) return;
+
         var env = try self.environ.clone(std.heap.page_allocator);
         defer env.deinit();
         var pid_buf: [16]u8 = undefined;
@@ -503,6 +514,7 @@ pub const Updater = struct {
         try env.put("OARS_UPDATE_DIR", self.dir);
         try env.put("OARS_UPDATE_VERSION", self.status.version());
         try env.put("OARS_UPDATE_RELAUNCH", if (relaunch) "1" else "0");
+        try env.put("OARS_UPDATE_LOCKED", if (install_lock == null) "0" else "1");
 
         var shell_buf: [std.fs.max_path_bytes]u8 = undefined;
         const argv: []const []const u8 = if (builtin.os.tag == .windows) &.{
@@ -517,7 +529,7 @@ pub const Updater = struct {
             .argv = argv,
             .cwd = .{ .path = self.dir },
             .environ_map = &env,
-            .stdin = .ignore,
+            .stdin = if (install_lock) |file| .{ .file = file } else .ignore,
             .stdout = .ignore,
             .stderr = .ignore,
             .pgid = if (builtin.os.tag == .windows) null else 0,
@@ -525,6 +537,18 @@ pub const Updater = struct {
         });
     }
 };
+
+/// Locks an install folder against other install helpers, or returns null if
+/// one holds it. The system drops the lock when the last copy of the handle
+/// closes, so an interrupted helper cannot leave it behind.
+fn lockInstall(io: std.Io, path: []const u8) !?std.Io.File {
+    const dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+    const file: std.Io.File = .{ .handle = dir.handle, .flags = .{ .nonblocking = false } };
+    errdefer file.close(io);
+    if (try file.tryLock(io, .exclusive)) return file;
+    file.close(io);
+    return null;
+}
 
 fn copyText(out: []u8, text: []const u8) usize {
     var len = @min(out.len, text.len);
@@ -606,6 +630,29 @@ test "the install location decides how to update" {
     defer arena.deinit();
     const location = detect(testing.io, arena.allocator(), environ.get("OARS_TEST_EXE").?, &environ);
     try testing.expectEqualStrings(expected, @tagName(location.kind));
+}
+
+test "the install lock lasts as long as the helper, even if it is killed" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = path_buf[0..try tmp.dir.realPathFile(io, ".", &path_buf)];
+
+    const held = (try lockInstall(io, dir)).?;
+    var helper = try std.process.spawn(io, .{
+        .argv = &.{ "/bin/sh", "-c", "exec sleep 60" },
+        .stdin = .{ .file = held },
+        .stdout = .ignore,
+        .stderr = .ignore,
+    });
+    held.close(io);
+    const while_running = lockInstall(io, dir);
+    helper.kill(io);
+    try testing.expect(try while_running == null);
+    const again = (try lockInstall(io, dir)).?;
+    again.close(io);
 }
 
 test "a deferred restart stands only for the version the user chose" {

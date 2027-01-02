@@ -15396,7 +15396,7 @@ pub fn update(model: *Model, msg: Msg, fx: *Effects) void {
         .updates_check_now => startUpdateCheck(model, model.updates_automatic),
         .updates_download => startUpdateCheck(model, true),
         .updates_restart => restartToUpdate(model, fx),
-        .updates_tick => |timer| if (timer.outcome == .fired and model.updates_automatic) startUpdateCheck(model, true),
+        .updates_tick => |timer| if (timer.outcome == .fired and (model.updates_automatic or app_updater.installDeferred())) startUpdateCheck(model, true),
         .overview_filter_group => |idx| {
             if (idx < model.group_rollup_rows_data.len) {
                 const name = model.group_rollup_rows_data[idx].name;

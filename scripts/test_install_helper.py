@@ -1,4 +1,5 @@
 """Run the native app's POSIX install helper against throwaway installs."""
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -32,7 +33,6 @@ class InstallHelperTests(unittest.TestCase):
         (self.app / "bin/oars-native").write_text("old")
         (self.app / "bin/user-script").write_text("mine")
         self.package = self.updates / "package.tar.gz"
-        self.lock = self.app / ".oars-update.lock"
 
     def pack(self, files):
         source = self.root / "source/oars-native-linux"
@@ -48,22 +48,25 @@ class InstallHelperTests(unittest.TestCase):
         env = {**os.environ, "OARS_UPDATE_PID": DEAD_PID, "OARS_UPDATE_KIND": "linux_dir",
                "OARS_UPDATE_FILE": str(self.package), "OARS_UPDATE_TARGET": str(self.app),
                "OARS_UPDATE_EXE": str(self.app / "bin/oars-native"), "OARS_UPDATE_DIR": str(self.updates),
-               "OARS_UPDATE_VERSION": "9.9.9", "OARS_UPDATE_RELAUNCH": "0", **extra}
-        helper = subprocess.Popen(["/bin/sh", "-c", HELPER.read_text()], env=env, stderr=subprocess.DEVNULL)
+               "OARS_UPDATE_VERSION": "9.9.9", "OARS_UPDATE_RELAUNCH": "0", "OARS_UPDATE_LOCKED": "1", **extra}
+        # As Oars does: hand the locked install folder over as stdin.
+        lock = self.lock() if env["OARS_UPDATE_LOCKED"] == "1" else None
+        helper = subprocess.Popen(["/bin/sh", "-c", HELPER.read_text()], env=env,
+                                  stdin=subprocess.DEVNULL if lock is None else lock, stderr=subprocess.DEVNULL)
+        if lock is not None:
+            os.close(lock)
         self.addCleanup(lambda: helper.poll() is None and (helper.kill(), helper.wait()))
         return helper
 
-    def shim(self, name, body):
-        """Put a wrapper for one command first on PATH.
-
-        Wrappers that wait also watch the test folder, so a failed test leaves none running.
-        """
-        directory = self.root / f"shim-{name}"
-        directory.mkdir()
-        real = subprocess.check_output(["/bin/sh", "-c", f"command -v {name}"], text=True).strip()
-        (directory / name).write_text(f'#!/bin/sh\n{body}\nexec {real} "$@"\n')
-        (directory / name).chmod(0o755)
-        return f"{directory}:{os.environ['PATH']}"
+    def lock(self):
+        """Lock the install folder, or raise BlockingIOError if it is locked."""
+        folder = os.open(self.app, os.O_RDONLY)
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(folder)
+            raise
+        return folder
 
     def test_update_keeps_files_the_package_does_not_ship(self):
         self.pack({"bin/oars-native": "new", "README.txt": "readme"})
@@ -81,28 +84,28 @@ class InstallHelperTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.app.iterdir()), ["bin", "blocked"])
         self.assertEqual((self.updates / "install-failed").read_text(), "9.9.9")
 
-    def test_late_stale_lock_check_cannot_remove_a_new_lock(self):
+    def test_reopened_app_does_not_keep_the_install_lock(self):
+        opened = self.root / "opened"
+        self.pack({"bin/oars-native": f'#!/bin/sh\n: >"{opened}"\nexec sleep 2\n'})
+        self.assertEqual(self.start(OARS_UPDATE_RELAUNCH="1").wait(30), 0)
+        wait_for(opened)
+        os.close(self.lock())
+
+    def test_helper_without_the_lock_only_reopens_the_app(self):
+        opened = self.root / "opened"
         self.pack({"bin/oars-native": "new"})
-        self.lock.symlink_to(DEAD_PID)
-        late_ready, late_go = self.root / "late-ready", self.root / "late-go"
-        first_ready, first_go = self.root / "first-ready", self.root / "first-go"
-        # The late helper has seen the dead owner and pauses before acting on it.
-        late_path = self.shim("ln", f'''case "$3" in *.lock.{DEAD_PID})
-    : >"{late_ready}"; while [ -d "{self.root}" ] && [ ! -e "{late_go}" ]; do sleep 0.01; done ;; esac''')
-        # The first helper pauses while it holds the lock.
-        first_path = self.shim("tar", f': >"{first_ready}"; while [ -d "{self.root}" ] && [ ! -e "{first_go}" ]; do sleep 0.01; done')
-        late = self.start(PATH=late_path)
-        wait_for(late_ready)
-        first = self.start(PATH=first_path)
-        wait_for(first_ready)
-        late_go.touch()
+        old = f'#!/bin/sh\n: >"{opened}"\n'
+        (self.app / "bin/oars-native").write_text(old)
+        (self.app / "bin/oars-native").chmod(0o755)
+        waiting = self.start(OARS_UPDATE_LOCKED="0", OARS_UPDATE_RELAUNCH="1")
         time.sleep(0.5)
-        self.assertEqual(os.readlink(self.lock), str(first.pid))
-        self.assertIsNone(late.poll())
-        first_go.touch()
-        self.assertEqual((first.wait(30), late.wait(30)), (0, 0))
-        self.assertEqual((self.app / "bin/oars-native").read_text(), "new")
-        self.assertEqual([p.name for p in self.app.iterdir()], ["bin"])
+        self.assertIsNone(waiting.poll())
+        self.assertFalse(opened.exists())
+        # The helper with the lock removes the package when it is done.
+        self.package.unlink()
+        self.assertEqual(waiting.wait(30), 0)
+        wait_for(opened)
+        self.assertEqual((self.app / "bin/oars-native").read_text(), old)
 
 
 if __name__ == "__main__":
