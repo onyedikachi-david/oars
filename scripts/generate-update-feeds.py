@@ -43,30 +43,59 @@ def release_notes(changelog, version):
     return text.strip().encode("utf-8")[:3500].decode("utf-8", errors="ignore")
 
 
+# Packages the native app can install over itself.
+NATIVE_PACKAGES = (
+    "windows-x86_64.msi", "windows-x86_64-setup.exe", "windows-arm64.msi", "windows-arm64-setup.exe",
+    "macos-arm64.zip", "macos-x86_64.zip", "linux-x86_64.tar.gz", "linux-arm64.tar.gz",
+)
+
+
+def native_payload(assets, sums, version, notes):
+    """Describe the native packages exactly as the app's updater expects them."""
+    packages = []
+    for suffix in NATIVE_PACKAGES:
+        name = f"oars-native-v{version}-{suffix}"
+        packages.append({"name": name, "size": (assets / name).stat().st_size, "sha256": sums[name]})
+    return json.dumps({"schema_version": 1, "version": version, "notes": notes, "assets": packages})
+
+
+def sign_native_feed(payload, sparkle, key, directory):
+    """The app checks this signature over the payload's exact bytes."""
+    path = Path(directory) / "native-payload.json"
+    path.write_bytes(payload.encode("utf-8"))
+    tool = [str(sparkle / "bin/sign_update"), "--ed-key-file", "-"]
+    signature = subprocess.run([*tool, "-p", str(path)], input=key, text=True, check=True, stdout=subprocess.PIPE).stdout.strip()
+    if len(base64.b64decode(signature, validate=True)) != 64:
+        raise ValueError("Sparkle did not sign the native update feed")
+    subprocess.run([*tool, "--verify", str(path), signature], input=key, text=True, check=True)
+    return json.dumps({"payload": payload, "signature": signature}) + "\n"
+
+
 def generate(assets, sparkle, output, version, key):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Expected a stable release version")
     if not key.strip():
         raise ValueError("SPARKLE_PRIVATE_KEY is required to publish updates")
     expected = [f"oars-v{version}-{suffix}" for suffix in ("macos.zip", "macos-x86_64.zip", "linux-x86_64.tar.gz")]
+    native = [f"oars-native-v{version}-{suffix}" for suffix in NATIVE_PACKAGES]
     sums = {}
     for line in (assets / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split(None, 1)
         if name in sums:
             raise ValueError("Duplicate release checksum")
         sums[name] = digest
-    for name in expected:
+    for name in expected + native:
         if hashlib.sha256((assets / name).read_bytes()).hexdigest() != sums.get(name):
             raise ValueError(f"Release checksum mismatch: {name}")
     assert_signing_key(sparkle, key, (Path(__file__).resolve().parents[1] / "updates/public-key.ed25519").read_text())
     output.mkdir(parents=True, exist_ok=True)
+    changelog = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
+    notes = release_notes(changelog.read_text(encoding="utf-8"), version) if changelog.exists() else ""
     with tempfile.TemporaryDirectory(prefix="oars-appcast-") as directory:
         for arch, name in zip(("arm64", "x86_64"), expected[:2]):
             stage = Path(directory) / arch
             stage.mkdir()
             shutil.copy2(assets / name, stage / name)
-            changelog = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
-            notes = release_notes(changelog.read_text(encoding="utf-8"), version) if changelog.exists() else ""
             if notes:
                 (stage / Path(name).with_suffix(".txt").name).write_text(notes, encoding="utf-8")
             feed = output / f"appcast-macos-{arch}.xml"
@@ -80,6 +109,8 @@ def generate(assets, sparkle, output, version, key):
             # Verify the signed feed with Sparkle's own tool before publishing it.
             subprocess.run([str(sparkle / "bin/sign_update"), "--verify", "--ed-key-file", "-", str(feed)],
                            input=key, text=True, check=True)
+        native_feed = sign_native_feed(native_payload(assets, sums, version, notes), sparkle, key, directory)
+    (output / "native.json").write_text(native_feed, encoding="utf-8")
     (output / "latest.json").write_text(json.dumps({"schema_version": 1, "version": version}) + "\n")
 
 

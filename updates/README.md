@@ -15,6 +15,7 @@ The release workflow builds and tests every package, uploads the archives and ch
 - `appcast-macos-arm64.xml`
 - `appcast-macos-x86_64.xml`
 - `latest.json` (Linux notifications only; it contains no executable URL or command)
+- `native.json` (the native app; see below)
 
 A missing signing secret, incomplete release, checksum mismatch, or unsigned generated archive stops feed publication. The application never accepts an update merely because its checksum matches.
 
@@ -48,3 +49,21 @@ Run `npm --prefix frontend run dev` and open `/preview.html?updates=available`.
 The browser-only fixtures also accept `downloading`, `verifying`, `busy`, and
 `scheduled`. These use simulated versions and notes and cannot install anything.
 The production app does not import this preview code.
+
+## Native app
+
+The native app (`app/native`) has its own updater in `app/native/src/core/updater.zig`. It checks when it starts and every six hours, downloads a newer package in the background, and installs it when the user quits or chooses **Restart to update**. Settings → Updates turns this off.
+
+It reads `native.json` from the `updates` branch. The file holds a payload and its Ed25519 signature, made with the same key as the Mac feeds. The payload lists the version, release notes, and the size and SHA-256 of every package. The app checks the signature first, builds the download URL itself, and checks the package again just before installing it.
+
+| Installed from | Update |
+|---|---|
+| Windows MSI, Windows setup | Runs the new MSI or setup package |
+| macOS app | Replaces the app bundle |
+| Linux archive | Replaces the packaged files and keeps any others |
+| Scoop, Homebrew | Asks the user to update with the package manager |
+| Windows portable zip, read-only locations | Links to the releases page |
+
+The install helpers are in `app/native/src/core/update_install`. If an install fails, the helper records the version and the app waits for the user before trying it again. `scripts/test-windows-update.ps1` updates older MSI and setup installs in CI.
+
+Versions up to 0.9.1 have no native updater and need one manual install.

@@ -53,6 +53,23 @@ fn iosSdkPath(b: *std.Build, target: std.Build.ResolvedTarget) ?[]const u8 {
     return std.mem.trimEnd(u8, result.stdout, "\r\n");
 }
 
+/// The one version source for the native app. Release automation updates it, and
+/// the packager reads the same field.
+fn appVersion(b: *std.Build) []const u8 {
+    const source = b.build_root.handle.readFileAlloc(b.graph.io, "app.json", b.allocator, .limited(1024 * 1024)) catch
+        @panic("cannot read app.json");
+    const Manifest = struct { version: []const u8 };
+    const manifest = std.json.parseFromSliceLeaky(Manifest, b.allocator, source, .{ .ignore_unknown_fields = true }) catch
+        @panic("app.json needs a version");
+    return manifest.version;
+}
+
+fn versionOptions(b: *std.Build) *std.Build.Module {
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", appVersion(b));
+    return options.createModule();
+}
+
 fn coreModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     const c_flags = [_][]const u8{ "-w", "-fno-sanitize=undefined" };
     const mod = b.createModule(.{
@@ -61,6 +78,7 @@ fn coreModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .optimize = optimize,
         .pic = if (target.result.abi.isAndroid()) true else null,
     });
+    mod.addImport("build_options", versionOptions(b));
     mod.link_libc = true;
     mod.addIncludePath(b.path("../../src/c"));
     mod.addIncludePath(b.path("../../third_party/libssh2/include"));
@@ -126,7 +144,18 @@ pub fn build(b: *std.Build) void {
     const session_run = b.addRunArtifact(session_tests);
     const session_step = b.step("test-terminal-session-store", "Run the terminal-session store suite with ghostty enabled");
     session_step.dependOn(&session_run.step);
+    // The updater is a separate module, so the app tests do not reach its tests.
+    const updater_mod = b.createModule(.{
+        .root_source_file = b.path("src/core/updater.zig"),
+        .target = sdk_mod.resolved_target,
+        .optimize = sdk_mod.optimize orelse .Debug,
+        .link_libc = true,
+    });
+    updater_mod.addImport("build_options", versionOptions(b));
+    const updater_run = b.addRunArtifact(b.addTest(.{ .root_module = updater_mod }));
+    b.step("test-updater", "Run the updater tests").dependOn(&updater_run.step);
     if (b.top_level_steps.get("test")) |test_step| {
+        test_step.step.dependOn(&updater_run.step);
         test_step.step.dependOn(&session_run.step);
     }
 }

@@ -1850,7 +1850,7 @@ test "ops_security vault: encrypted export, password verify, preview, and import
 
 test "ops_security updates: version comparison and release feed check" {
     const allocator = testing.allocator;
-    try testing.expectEqualStrings("0.1.0", currentVersion());
+    try testing.expectEqualStrings(updates.version, currentVersion());
     try testing.expect(try isNewerVersion("0.2.0", "0.1.0"));
     try testing.expect(!try isNewerVersion("0.1.0", "0.1.0"));
     try testing.expectEqual(std.math.Order.lt, try compareVersions("0.1.0", "1.0.0"));

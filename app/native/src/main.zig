@@ -36,6 +36,7 @@ pub fn main(init: std.process.Init) !void {
         app.shutdown();
         app_state.destroy();
         app.releaseArena();
+        app.finishUpdates();
     }
 
     try runner.runWithOptions(app_state.app(), .{

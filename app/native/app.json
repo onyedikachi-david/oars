@@ -4,7 +4,7 @@
     "name": "oars-native",
     "display_name": "Oars Native",
     "description": "Oars native shell. Beta build for the Native SDK migration.",
-    "version": "0.1.0",
+    "version": "0.9.1",
     "icons": ["assets/icon.png"],
     "platforms": ["macos", "linux", "windows", "ios", "android"],
     "permissions": ["view", "command", "credentials"],

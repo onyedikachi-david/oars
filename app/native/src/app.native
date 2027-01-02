@@ -3301,19 +3301,28 @@
                               <text foreground="accent">v{updates_latest_version_text} (Available)</text>
                             </if>
                             <else>
-                              <text foreground="success">v{updates_latest_version_text}</text>
+                              <if test="{updates_latest_known}">
+                                <text foreground="success">v{updates_latest_version_text}</text>
+                              </if>
+                              <else>
+                                <text foreground="text_muted">Not checked</text>
+                              </else>
                             </else>
                           </row>
                         </column>
-                        <text foreground="text_muted">RELEASE CHANNEL</text>
-                        <row gap="8" cross="center">
-                          <button size="sm" selected="{updates_is_stable}" on-press="updates_channel_stable">Stable</button>
-                          <button size="sm" selected="{updates_is_beta}" on-press="updates_channel_beta">Beta</button>
-                          <spacer grow="1" />
-                          <button size="sm" variant="primary" icon="refresh-cw" on-press="updates_check_now">Check for updates</button>
-                        </row>
-                        <switch checked="{updates_auto_check_enabled}" on-toggle="updates_toggle_auto_check">Automatically check for updates</switch>
+                        <switch checked="{updates_automatic_enabled}" on-toggle="updates_toggle_automatic">Update Oars automatically</switch>
                         <text foreground="text_muted">{updates_status_text}</text>
+                        <row gap="8" cross="center">
+                          <if test="{updates_can_restart}">
+                            <button size="sm" variant="primary" icon="refresh-cw" on-press="updates_restart">Restart to update</button>
+                          </if>
+                          <if test="{updates_can_download}">
+                            <button size="sm" variant="primary" icon="download" on-press="updates_download">Download update</button>
+                          </if>
+                          <if test="{updates_can_check}">
+                            <button size="sm" icon="refresh-cw" on-press="updates_check_now">Check for updates</button>
+                          </if>
+                        </row>
                         <if test="{updates_has_notes}">
                           <column background="surface_subtle" border-color="border" radius="lg" padding="12">
                             <text foreground="text_muted">{updates_notes_text}</text>
