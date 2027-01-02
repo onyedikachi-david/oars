@@ -63,9 +63,13 @@ foreach ($kind in 'msi', 'nsis') {
     Assert (-not (Test-Path (Join-Path $work 'install-failed'))) 'The failure marker was not cleared'
 
     if ($kind -eq 'msi') {
-        $installed = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object { $_.DisplayName -eq 'Oars' })
+        # The UpgradeCode from packaging/windows/oars.wxs finds every installed version.
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $installed = @($installer.RelatedProducts('{A9F7D2E4-6B31-4C8E-9D15-2F4A8C7B1E03}'))
         Assert ($installed.Count -eq 1) "Expected one installed Oars, found $($installed.Count)"
-        $result = Start-Process msiexec.exe -ArgumentList ('/x ' + $installed[0].PSChildName + ' /qn') -Wait -PassThru
+        $perMachine = $installer.ProductInfo($installed[0], 'AssignmentType')
+        Assert ($perMachine -eq '0') 'The MSI installed for all users, so updates would need an administrator'
+        $result = Start-Process msiexec.exe -ArgumentList ('/x ' + $installed[0] + ' /qn') -Wait -PassThru
         Assert ($result.ExitCode -eq 0) 'Uninstall failed'
     }
     Write-Host "$kind update: ok"
