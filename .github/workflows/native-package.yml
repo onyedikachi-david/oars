@@ -123,25 +123,6 @@ jobs:
             cp "$DMG" "app/native/zig-out/release/oars-native-macos-${PACKAGE_ARCH}.dmg"
           fi
 
-      - name: TEMPORARY - package repeatedly to hit a busy disk image
-        if: inputs.target == 'macos'
-        shell: bash
-        run: |
-          set -uo pipefail
-          cd app/native
-          failed=0
-          for i in $(seq 1 20); do
-            if ../../.native-sdk/bin/native package --target macos --binary zig-out/bin/oars-native \
-              --signing adhoc --archive --output "zig-out/stress/$i/oars-native.app" >"$RUNNER_TEMP/stress.log" 2>&1; then
-              echo "STRESS $i ok $(grep -o 'note: detached.*' "$RUNNER_TEMP/stress.log" || true)"
-            else
-              failed=$((failed + 1)); echo "STRESS $i FAILED"; cat "$RUNNER_TEMP/stress.log"
-            fi
-            rm -rf zig-out/stress
-          done
-          echo "STRESS failures: $failed"
-          test "$failed" -eq 0
-
       - name: Build, smoke-check, and package Linux native app
         if: inputs.target == 'linux'
         shell: bash
