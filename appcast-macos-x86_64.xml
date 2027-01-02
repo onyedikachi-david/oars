@@ -2,23 +2,30 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
-        <title>oars-0.9.1-macos-ReleaseFast</title>
+        <title>oars-0.10.0-macos-ReleaseFast</title>
         <item>
-            <title>0.9.1</title>
-            <pubDate>Fri, 01 Jan 2027 19:16:04 +0000</pubDate>
-            <sparkle:version>0.9.1</sparkle:version>
-            <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+            <title>0.10.0</title>
+            <pubDate>Sat, 02 Jan 2027 10:59:07 +0000</pubDate>
+            <sparkle:version>0.10.0</sparkle:version>
+            <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="plain-text"><![CDATA[Fixed
+            <description sparkle:format="plain-text"><![CDATA[Added
 
-* ci: wait for the first frame in the Linux smoke check (#31) (c2318b7)
-* native: avoid use-after-free when starting a broadcast (#28) (08df943)
-* native: resolve rclone config under $HOME for backup commands (#27) (a33f445)
-* native: support Ed25519 host keys and multi-line text in lists (#30) (2f309da)]]></description>
-            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.9.1/oars-v0.9.1-macos-x86_64.zip" length="5179753" type="application/octet-stream" sparkle:edSignature="tImQ1OZISbouxpn7uNSfeS3HJCYvsby+spr+16Xgt0Qsb3BtQ6ojqtmwTOq98UQUhR/MXqhKMK2hHE1gAMk2Bw=="></enclosure>
+* native: install updates automatically and show the real version (#34) (8f90d24)
+
+
+Fixed
+
+* ci: detach the macOS disk image by device when packaging (#35) (d053e7f)
+
+
+Continuous integration
+
+* keep releases as drafts until their packages are attached (#32) (08456d9)]]></description>
+            <enclosure url="https://github.com/onyedikachi-david/oars/releases/download/v0.10.0/oars-v0.10.0-macos-x86_64.zip" length="5180120" type="application/octet-stream" sparkle:edSignature="ELAvNuVZCleLRnc7UgLN0rRz//QvB2hv3EHdRzjmGYmFCuQPMvDbB0dC5Di16oKwonPSoqqc2OVgz60PhtEnAw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: iqRSIG1rtHJb/JB3Fv00L4UIemashplTmt6undJsp/QFqpxcaUTvSMabdLDVXtrjgOWNjPvqfCoGVnyQvlWBCQ==
-length: 1472
+edSignature: fvPunfTuTvZF5esx0bbnB1BTaxuLBNkefruEzeesvdDEp6FCtkFQGxPCP0Sxm3EegcrdGqK74gnQqbcGPDh2DA==
+length: 1440
 -->
