@@ -162,13 +162,34 @@ fn detectFallible(io: std.Io, arena: Allocator, exe: []const u8, environ: *const
             if (std.ascii.findIgnoreCase(root, "\\scoop\\") != null) return .{ .kind = .managed, .target = root };
             if (exists(io, try path.join(arena, &.{ root, "Uninstall.exe" }))) return .{ .kind = .nsis, .target = root };
             if (environ.get("LOCALAPPDATA")) |local| {
-                if (std.ascii.eqlIgnoreCase(root, try path.join(arena, &.{ local, "Oars" }))) return .{ .kind = .msi, .target = root };
+                const msi_root = try path.join(arena, &.{ local, "Oars" });
+                // A portable copy can sit in the same folder without being installed.
+                if (std.ascii.eqlIgnoreCase(root, msi_root) and msiRegistered()) return .{ .kind = .msi, .target = root };
             }
             return .{ .kind = .portable, .target = root };
         },
         else => return .{ .kind = .development, .target = "" },
     }
 }
+
+/// The MSI writes this value for its executable and removes it on uninstall.
+fn msiRegistered() bool {
+    const key = std.unicode.utf8ToUtf16LeStringLiteral("Software\\Oars\\Install");
+    const value = std.unicode.utf8ToUtf16LeStringLiteral("MainExecutable");
+    const current_user: usize = @bitCast(@as(isize, @as(i32, @bitCast(@as(u32, 0x80000001)))));
+    const accept_dword = 0x10;
+    return RegGetValueW(current_user, key, value, accept_dword, null, null, null) == 0;
+}
+
+extern "advapi32" fn RegGetValueW(
+    key: usize,
+    subkey: [*:0]const u16,
+    value: [*:0]const u16,
+    flags: u32,
+    kind: ?*u32,
+    data: ?*anyopaque,
+    size: ?*u32,
+) callconv(.winapi) i32;
 
 fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.find(u8, haystack, needle) != null;
@@ -407,16 +428,19 @@ pub const Updater = struct {
         if (response.head.content_encoding != .identity) return error.HttpEncoding;
         var transfer_buffer: [16 * 1024]u8 = undefined;
         const reader = response.reader(&transfer_buffer);
-        var chunk: [32 * 1024]u8 = undefined;
         var received: u64 = 0;
         while (true) {
-            const count = try reader.readSliceShort(&chunk);
-            received += count;
+            // Returns whatever has arrived, so a slow transfer still counts as moving.
+            const bytes = reader.peekGreedy(1) catch |err| switch (err) {
+                error.EndOfStream => return,
+                error.ReadFailed => return err,
+            };
+            received += bytes.len;
             if (received > limit) return error.BadPackage;
-            out.writeAll(chunk[0..count]) catch return error.Storage;
+            out.writeAll(bytes) catch return error.Storage;
+            reader.toss(bytes.len);
             state.received.store(received, .monotonic);
             self.progress.store(received, .monotonic);
-            if (count < chunk.len) return;
         }
     }
 
@@ -554,6 +578,18 @@ test "signed feed accepts only payloads signed by the expected key" {
     try testing.expectError(error.InvalidFeed, parseSignedFeed(arena, schema, key));
     const traversal = try testEnvelope(arena, pair, "{\"schema_version\":1,\"version\":\"../../x\",\"notes\":\"\",\"assets\":[]}");
     try testing.expectError(error.InvalidVersion, parseSignedFeed(arena, traversal, key));
+}
+
+test "the install location decides how to update" {
+    // Set by scripts/test-windows-update.ps1, which installs each package first.
+    const allocator = testing.allocator;
+    var environ = try testing.environ.createMap(allocator);
+    defer environ.deinit();
+    const expected = environ.get("OARS_TEST_KIND") orelse return error.SkipZigTest;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const location = detect(testing.io, arena.allocator(), environ.get("OARS_TEST_EXE").?, &environ);
+    try testing.expectEqualStrings(expected, @tagName(location.kind));
 }
 
 test "copyText keeps whole characters" {

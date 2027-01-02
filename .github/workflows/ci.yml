@@ -221,6 +221,9 @@ jobs:
         with:
           name: oars-native-windows-x86_64
           path: packages
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
       - name: Update older MSI and setup installs
         shell: pwsh
         run: ./scripts/test-windows-update.ps1 -Packages packages
@@ -297,6 +300,19 @@ jobs:
           pattern: oars-*
           path: release-assets
           merge-multiple: true
+      # Installed apps hold the published hashes, so a re-run must not replace
+      # packages with rebuilt ones.
+      - name: Reuse packages that are already published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$is_draft" = "false" ]; then
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets --clobber
+            rm -f release-assets/SHA256SUMS
+          fi
       - name: Generate Winget and Scoop manifests
         env:
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
@@ -389,16 +405,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: oars-*
-          path: release-assets
-          merge-multiple: true
-      - name: Get published checksums
+      - name: Get the published packages and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-state.outputs.tag_name }}
-        run: gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir release-assets
+        run: gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
       - name: Generate and verify signed feeds
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}

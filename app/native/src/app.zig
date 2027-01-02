@@ -11335,7 +11335,7 @@ fn setAutomaticUpdates(model: *Model, enabled: bool) void {
         const saved = if (enabled) cwd.deleteFile(app_io, path) else cwd.writeFile(app_io, .{ .sub_path = path, .data = "" });
         saved catch |err| if (err != error.FileNotFound) showToast(model, "Could not save the update setting");
     };
-    if (enabled) startUpdateCheck(model, true);
+    if (enabled) startUpdateCheck(model, true) else pumpUpdates(model);
 }
 
 fn pumpUpdates(model: *Model) void {

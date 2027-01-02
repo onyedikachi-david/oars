@@ -22,6 +22,16 @@ function Install($kind, $file) {
     Assert ($result.ExitCode -eq 0) "$kind install failed: $($result.ExitCode)"
 }
 
+function AssertKind($kind) {
+    $env:OARS_TEST_KIND = $kind
+    $env:OARS_TEST_EXE = $exe
+    $core = Join-Path $PSScriptRoot '..\app\native\src\core\updater.zig'
+    $options = Join-Path $work 'options.zig'
+    Set-Content $options 'pub const version: []const u8 = "0.0.1";'
+    zig test --dep build_options "-Mroot=$core" "-Mbuild_options=$options" -lc --test-filter 'the install location'
+    Assert ($LASTEXITCODE -eq 0) "The app does not recognize a $kind install"
+}
+
 function Update($kind, $file) {
     # Stands in for a running Oars that exits shortly after starting the helper.
     $app = Start-Process $powershell -ArgumentList '-NoProfile -Command Start-Sleep 3' -PassThru -WindowStyle Hidden
@@ -61,6 +71,7 @@ foreach ($kind in 'msi', 'nsis') {
     Assert ((Get-FileHash $exe).Hash -eq $expected) "$kind update did not replace the app"
     Assert (-not (Test-Path $new)) 'The installed package was not cleaned up'
     Assert (-not (Test-Path (Join-Path $work 'install-failed'))) 'The failure marker was not cleared'
+    AssertKind $kind
 
     if ($kind -eq 'msi') {
         # The UpgradeCode from packaging/windows/oars.wxs finds every installed version.
@@ -71,6 +82,10 @@ foreach ($kind in 'msi', 'nsis') {
         Assert ($perMachine -eq '0') 'The MSI installed for all users, so updates would need an administrator'
         $result = Start-Process msiexec.exe -ArgumentList ('/x ' + $installed[0] + ' /qn') -Wait -PassThru
         Assert ($result.ExitCode -eq 0) 'Uninstall failed'
+
+        Copy-Item (Join-Path $work 'new\oars-native-windows') $root -Recurse -Force
+        AssertKind 'portable'
+        Remove-Item $root -Recurse -Force
     }
     Write-Host "$kind update: ok"
 }
