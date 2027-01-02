@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/onyedikachi-david/oars/compare/v0.9.1...v0.10.0) (2027-01-02)
+
+
+### Added
+
+* **native:** install updates automatically and show the real version ([#34](https://github.com/onyedikachi-david/oars/issues/34)) ([8f90d24](https://github.com/onyedikachi-david/oars/commit/8f90d2448bd8917ccbeeaff8067305e16560634b))
+
+
+### Fixed
+
+* **ci:** detach the macOS disk image by device when packaging ([#35](https://github.com/onyedikachi-david/oars/issues/35)) ([d053e7f](https://github.com/onyedikachi-david/oars/commit/d053e7fad718b3528024f6a80dc6d581d739a9c5))
+
+
+### Continuous integration
+
+* keep releases as drafts until their packages are attached ([#32](https://github.com/onyedikachi-david/oars/issues/32)) ([08456d9](https://github.com/onyedikachi-david/oars/commit/08456d918b16ed9e8d19518b6e50a537f9ff0728))
+
 ## [0.9.1](https://github.com/onyedikachi-david/oars/compare/v0.9.0...v0.9.1) (2027-01-01)
 
 

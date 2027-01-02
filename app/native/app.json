@@ -4,11 +4,27 @@
     "name": "oars-native",
     "display_name": "Oars Native",
     "description": "Oars native shell. Beta build for the Native SDK migration.",
-    "version": "0.9.1",
-    "icons": ["assets/icon.png"],
-    "platforms": ["macos", "linux", "windows", "ios", "android"],
-    "permissions": ["view", "command", "credentials"],
-    "capabilities": ["native_views", "gpu_surfaces", "credentials"],
+    "version": "0.10.0",
+    "icons": [
+        "assets/icon.png"
+    ],
+    "platforms": [
+        "macos",
+        "linux",
+        "windows",
+        "ios",
+        "android"
+    ],
+    "permissions": [
+        "view",
+        "command",
+        "credentials"
+    ],
+    "capabilities": [
+        "native_views",
+        "gpu_surfaces",
+        "credentials"
+    ],
     "shell": {
         "windows": [
             {
@@ -39,8 +55,13 @@
     },
     "security": {
         "navigation": {
-            "allowed_origins": ["zero://app", "zero://inline"],
-            "external_links": { "action": "deny" }
+            "allowed_origins": [
+                "zero://app",
+                "zero://inline"
+            ],
+            "external_links": {
+                "action": "deny"
+            }
         }
     }
 }
