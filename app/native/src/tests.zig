@@ -1616,9 +1616,12 @@ test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check,
     // 2. Settings -> Updates release check (up-to-date and update-available).
     main.update(&model, .open_settings, &fx);
     main.update(&model, .settings_updates, &fx);
-    try testing.expectEqualStrings("0.1.0", model.updates_current_version());
+    try testing.expectEqualStrings(@import("ops_security.zig").currentVersion(), model.updates_current_version());
+    // Without a release feed the check must not report a latest version.
     main.update(&model, .updates_check_now, &fx);
     try testing.expect(!model.updates_has_available());
+    try testing.expect(!model.updates_latest_known());
+    try testing.expect(std.mem.indexOf(u8, model.updates_status_text(), "Could not check") != null);
     tree = try buildTree(arena, &model);
     _ = try expectByText(tree.root, .button, "Check for updates");
 
@@ -1626,17 +1629,17 @@ test "Slice 3.3: Settings Vault export/preview/import round-trip, Updates check,
     defer testing.allocator.free(feed_path);
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = feed_path,
-        .data = "{\"schema_version\":1,\"version\":\"0.4.0\"}",
+        .data = "{\"schema_version\":1,\"version\":\"999.0.0\"}",
     });
     main.update(&model, .updates_check_now, &fx);
     try testing.expect(model.updates_has_available());
-    try testing.expectEqualStrings("0.4.0", model.updates_latest_version_text());
+    try testing.expectEqualStrings("999.0.0", model.updates_latest_version_text());
     main.update(&model, .updates_channel_beta, &fx);
     try testing.expect(model.updates_is_beta());
     main.update(&model, .updates_toggle_auto_check, &fx);
     try testing.expect(!model.updates_auto_check_enabled());
     tree = try buildTree(arena, &model);
-    _ = try expectByText(tree.root, .text, "v0.4.0 (Available)");
+    _ = try expectByText(tree.root, .text, "v999.0.0 (Available)");
 
     // 3. Settings -> Data Encrypted Vault export -> preview -> import round-trip.
     main.update(&model, .settings_data, &fx);

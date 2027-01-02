@@ -47,6 +47,9 @@ jobs:
           VERSION="$(tr -d '\r\n' < version.txt)"
           grep -F ".version = \"$VERSION\"" app.zon
           grep -F "const app_version = \"$VERSION\"" build.zig
+          grep -F ".version = \"$VERSION\"" app/native/build.zig.zon
+          grep -F "pub const version = \"$VERSION\"" app/native/src/core/updates.zig
+          jq -e --arg v "$VERSION" '.version == $v' app/native/app.json
       - uses: actions/setup-node@v7
         with:
           node-version: 24

@@ -4285,6 +4285,10 @@ pub const Model = struct {
         return model.updates_available;
     }
 
+    pub fn updates_latest_known(model: *const Model) bool {
+        return model.updates_latest_version_len > 0;
+    }
+
     pub fn updates_latest_version_text(model: *const Model) []const u8 {
         return if (model.updates_latest_version_len > 0)
             model.updates_latest_version_buf[0..model.updates_latest_version_len]
@@ -11292,8 +11296,17 @@ fn checkForUpdatesNow(model: *Model) void {
         } else |_| {}
     }
 
-    const fallback_feed = "{\"schema_version\":1,\"version\":\"0.1.0\"}";
-    const feed_json = owned_feed orelse fallback_feed;
+    const feed_json = owned_feed orelse {
+        // Nothing was compared, so never claim the build is up to date.
+        const msg = "Could not check for updates: no release feed is available.";
+        model.updates_available = false;
+        model.updates_latest_version_len = 0;
+        model.updates_notes_len = 0;
+        copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, msg);
+        showToast(model, "Could not check for updates");
+        recordAuditEvent(model, "updates.check", "app", channel_name, "error", msg);
+        return;
+    };
 
     var res = ops_security.checkReleaseFeed(alloc, feed_json, ops_security.currentVersion()) catch {
         copyIntoBuf(&model.updates_status_buf, &model.updates_status_len, "Release feed payload invalid");

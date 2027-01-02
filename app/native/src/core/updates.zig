@@ -7,7 +7,7 @@
 
 const std = @import("std");
 
-pub const version = "0.1.0";
+pub const version = "0.9.1"; // x-release-please-version
 pub const state_names = [_][]const u8{
     "unavailable",
     "idle",
@@ -164,7 +164,7 @@ test "notification feed rejects invalid versions, schemas, and unexpected payloa
     try std.testing.expect(try parseFeed(std.testing.allocator, "{\"schema_version\":1,\"version\":\"0.7.0\"}", "0.6.0", &out));
     try std.testing.expectEqualStrings("0.7.0", std.mem.sliceTo(&out, 0));
     try std.testing.expect(!try parseFeed(std.testing.allocator, "{\"schema_version\":1,\"version\":\"0.5.0\"}", "0.6.0", &out));
-    try std.testing.expectEqual(std.math.Order.eq, try compareVersions("0.1.0", version));
+    try std.testing.expectEqual(std.math.Order.eq, try compareVersions(version, version));
     for ([_][]const u8{ "1.0.0-beta", "01.0.0", "1.0", "1.0.0.1", "1.0.<script>", "4294967296.0.0" }) |bad| {
         try std.testing.expectError(error.InvalidVersion, parseVersion(bad));
     }
@@ -180,7 +180,7 @@ test "writeStatus serializes native update status json" {
         .latest_version = "0.2.0",
         .can_check = true,
     }, false);
-    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"current_version\":\"0.1.0\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json_str, "\"current_version\":\"" ++ version ++ "\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_str, "\"latest_version\":\"0.2.0\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_str, "\"state\":\"available\"") != null);
 }

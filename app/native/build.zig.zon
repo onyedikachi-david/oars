@@ -1,7 +1,7 @@
 .{
     .name = .oars_native,
     .fingerprint = 0xced3e4365a707070,
-    .version = "0.1.0",
+    .version = "0.9.1", // x-release-please-version
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .native_sdk = .{ .path = "../../.native-sdk/source" },

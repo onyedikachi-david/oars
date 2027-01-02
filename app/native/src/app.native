@@ -3301,7 +3301,12 @@
                               <text foreground="accent">v{updates_latest_version_text} (Available)</text>
                             </if>
                             <else>
-                              <text foreground="success">v{updates_latest_version_text}</text>
+                              <if test="{updates_latest_known}">
+                                <text foreground="success">v{updates_latest_version_text}</text>
+                              </if>
+                              <else>
+                                <text foreground="text_muted">Not checked</text>
+                              </else>
                             </else>
                           </row>
                         </column>
